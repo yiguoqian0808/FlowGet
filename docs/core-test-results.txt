@@ -1,0 +1,19 @@
+PASS Chinese and nested path preserved
+PASS unsafe paths rejected
+PASS URL validation and share recognition
+PASS batch TSV import and unknown length
+PASS task and batch status never reports 100% with failures
+PASS old and new batches separate, multiple directories stay one batch
+PASS concurrency bounded including preparing and unknown
+PASS range plans exactly cover file with no overlap
+PASS strict Content-Range validation
+PASS 3825 unique, 3286 present, 539 missing with duplicate entries
+PASS active and uncertain native tasks reserved
+PASS unknown file size is not silently skipped; same-size zero valid
+PASS case and directory/file conflicts detected
+PASS different directories with same basename stay distinct
+PASS 10000 file preflight bounded without duplicates
+PASS cloud scan pagination, repeated entries, no download-link calls
+PASS cloud repeated cursor and cancellation fail closed
+PASS cloud cycle and target collision fail closed
+TOTAL 18 passed

@@ -1,0 +1,12 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "FlowGet"
+    },
+    {
+      "name": "module_desc",
+      "value": "FlowGet 下载管理器"
+    }
+  ]
+}

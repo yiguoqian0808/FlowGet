@@ -1,0 +1,15 @@
+# 参考项目与实现依据
+
+- PC: tidain/YunX-Desktop，用户上传的 YunX-Desktop-main.zip。检查 `DownloadManager.kt` 中入队、共享 Semaphore、任务运行与结束机制，`DownloadPathPolicy.kt` 的路径规则，`QuarkResolveRepository.kt` 的分享会话、分页及取链职责。此次没有复制 Kotlin 实现、账号凭证、签名地址、上游品牌图标或用户文件。保留 AGPL-3.0 许可证文本作为本项目许可。
+  https://github.com/tidain/YunX-Desktop
+- Android: CYQawa/YunX，master 分支 README、Agent.md 和 `HttpRangePolicy.kt`、`DownloadPathPolicy.kt`。参考单文件任务、分片边界、续传数据、持久化及安全路径的设计。没有完整检出 Android 仓库，也没有移植安卓专用接口或私有网盘协议代码。
+  https://github.com/CYQawa/YunX
+  https://github.com/CYQawa/YunX/blob/master/Agent.md
+  https://github.com/CYQawa/YunX/blob/master/app/src/main/kotlin/com/yunx/app/data/download/HttpRangePolicy.kt
+- 原生接口文档（查阅用于编写适配层，尚未用 SDK 编译）：
+  - Request Kit: https://developer.huawei.com/consumer/cn/doc/harmonyos-references/js-apis-request/
+  - RCP: https://developer.huawei.com/consumer/cn/doc/harmonyos-references/remote-communication-rcp/
+  - RDB: https://developer.huawei.com/consumer/cn/doc/harmonyos-references/arkts-apis-data-relationalstore-f/
+  - 文件操作: https://developer.huawei.com/consumer/cn/doc/harmonyos-references/js-apis-file-fs/
+  - 保存文件: https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/save-user-file/
+- UI: 用户发送的两批设计规范，以极简纯色与信息密度优先，部分动效留到后续。示例使用“资料”，不引用私人文件名。

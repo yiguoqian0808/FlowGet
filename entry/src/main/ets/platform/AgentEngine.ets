@@ -1,0 +1,29 @@
+import { request } from '@kit.BasicServicesKit';
+import { common } from '@kit.AbilityKit';
+import { DownloadTask, TaskState } from '../core/Models';
+export class AgentSnapshot { status: TaskState = TaskState.Unknown; received: number = 0; total: number = -1; error: string = ''; }
+export class AgentEngine {
+  constructor(private context: common.UIAbilityContext) {}
+  async create(task: DownloadTask, path: string): Promise<string> {
+    const config: request.agent.Config = { action: request.agent.Action.DOWNLOAD, url: task.sourceUrl, title: 'FlowGet 文件下载', mode: request.agent.Mode.BACKGROUND, method: 'GET', saveas: path, overwrite: false, network: request.agent.Network.ANY, metered: false, roaming: false, retry: false, redirect: true, gauge: false };
+    const native = await request.agent.create(this.context, config); return native.tid;
+  }
+  async start(id: string): Promise<void> { const t = await request.agent.getTask(this.context,id); await t.start(); }
+  async pause(id: string): Promise<void> { const t = await request.agent.getTask(this.context,id); await t.pause(); }
+  async resume(id: string): Promise<void> { const t = await request.agent.getTask(this.context,id); await t.resume(); }
+  async remove(id: string): Promise<void> { await request.agent.remove(id); }
+  async inspect(id: string): Promise<AgentSnapshot> {
+    const info = await request.agent.show(id); const p = info.progress; const out = new AgentSnapshot();
+    out.received = p.processed; out.total = p.sizes.length > 0 ? p.sizes[0] : -1;
+    switch (p.state) {
+      case request.agent.State.INITIALIZED: out.status = TaskState.Preparing; break;
+      case request.agent.State.RUNNING: case request.agent.State.RETRYING: out.status = TaskState.Running; break;
+      case request.agent.State.WAITING: out.status = TaskState.Waiting; break;
+      case request.agent.State.PAUSED: out.status = TaskState.Paused; break;
+      case request.agent.State.COMPLETED: out.status = TaskState.Completed; break;
+      case request.agent.State.FAILED: case request.agent.State.STOPPED: case request.agent.State.REMOVED: out.status = TaskState.Failed; out.error = '系统下载未完成，请检查链接、网络和账号权限'; break;
+      default: out.status = TaskState.Unknown;
+    }
+    return out;
+  }
+}

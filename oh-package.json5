@@ -1,0 +1,7 @@
+{
+  "modelVersion": "6.0.0",
+  "name": "flowget",
+  "version": "0.0.1",
+  "description": "HarmonyOS native download manager",
+  "dependencies": {}
+}
