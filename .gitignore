@@ -1,0 +1,16 @@
+.idea/
+.hvigor/
+.ohpm/
+oh_modules/
+build/
+entry/build/
+local.properties
+*.p12
+*.cer
+*.p7b
+*.hap
+*.app
+*.db
+*.db-wal
+*.db-shm
+*.log
