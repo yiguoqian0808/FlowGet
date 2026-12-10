@@ -1,6 +1,6 @@
 # 参考项目与实现依据
 
-- PC: tidain/YunX-Desktop，用户上传的 YunX-Desktop-main.zip。检查 `DownloadManager.kt` 中入队、共享 Semaphore、任务运行与结束机制，`DownloadPathPolicy.kt` 的路径规则，`QuarkResolveRepository.kt` 的分享会话、分页及取链职责。此次没有复制 Kotlin 实现、账号凭证、签名地址、上游品牌图标或用户文件。保留 AGPL-3.0 许可证文本作为本项目许可。
+- PC: tidain/YunX-Desktop，用户上传的 YunX-Desktop-main.zip。检查 `DownloadManager.kt` 中入队、共享 Semaphore、任务运行与结束机制，`DownloadPathPolicy.kt` 的路径规则，`QuarkResolveRepository.kt` 的分享会话、分页及取链职责。此次没有复制 Kotlin 实现、账号凭证、签名地址、上游品牌图标或用户文件。上游项目采用 AGPL-3.0；FlowGet 自有原创内容现采用 CC BY-NC-SA 4.0。该变更不改变上游许可或此前已授予的 AGPL 权利。若实际引入受 AGPL 约束的代码，必须遵守上游许可，不得直接改为非商业许可。
   https://github.com/tidain/YunX-Desktop
 - Android: CYQawa/YunX，master 分支 README、Agent.md 和 `HttpRangePolicy.kt`、`DownloadPathPolicy.kt`。参考单文件任务、分片边界、续传数据、持久化及安全路径的设计。没有完整检出 Android 仓库，也没有移植安卓专用接口或私有网盘协议代码。
   https://github.com/CYQawa/YunX
