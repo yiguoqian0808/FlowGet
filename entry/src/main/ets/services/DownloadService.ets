@@ -31,7 +31,7 @@ export class DownloadService {
       const plan = await planRecovery(specs,this.tasks,this.files);
       if (plan.conflicts.length > 0) throw new Error('存在同名或大小不符的文件，请修改目标名称；不会覆盖原文件');
       const batch = util.generateRandomUUID(); const added: DownloadTask[] = [];
-      for (const spec of plan.candidates) { const t = new DownloadTask(); t.id = util.generateRandomUUID(); t.batchId = batch; t.fileId = spec.fileId; t.sourceUrl = spec.url; t.relativePath = spec.path; t.expectedBytes = spec.size; t.total = spec.size; t.createdAt = Date.now(); t.updatedAt = t.createdAt; added.push(t); }
+      for (const spec of plan.candidates) { const t = new DownloadTask(); t.id = util.generateRandomUUID(); t.batchId = batch; t.provider = spec.provider; t.fileId = spec.fileId; t.sourceUrl = spec.url; t.relativePath = spec.path; t.expectedBytes = spec.size; t.total = spec.size; t.createdAt = Date.now(); t.updatedAt = t.createdAt; added.push(t); }
       await this.store.addBatch(added); for (const task of added) this.tasks.push(task); return plan;
     } finally { this.locked = false; }
   }
@@ -77,7 +77,7 @@ export class DownloadService {
       const t = this.tasks.find((x: DownloadTask) => x.id === id);
       if (!t || t.status !== TaskState.Failed || !t.sourceUrl) throw new Error('该任务不可重试');
       const other = this.tasks.filter((x: DownloadTask) => x.id !== id);
-      const spec = new TransferSpec(); spec.fileId=t.fileId; spec.url=t.sourceUrl;spec.path=t.relativePath;spec.size=t.expectedBytes;
+      const spec = new TransferSpec(); spec.provider=t.provider; spec.fileId=t.fileId; spec.url=t.sourceUrl;spec.path=t.relativePath;spec.size=t.expectedBytes;
       const p = await planRecovery([spec], other, this.files);
       if (p.candidates.length !== 1 || p.conflicts.length > 0) throw new Error('目标已存在或由其他任务占用');
       if (t.engineId) { await this.engine.remove(t.engineId); t.engineId=''; await this.save(t); }
