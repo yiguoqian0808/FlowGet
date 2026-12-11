@@ -3,6 +3,8 @@ import { rcp } from '@kit.RemoteCommunicationKit';
 import { resolveGitHub } from './GitHubResolver';
 import { resolveQuark } from './QuarkResolver';
 import { resolveBilibili } from './BilibiliResolver';
+import { resolveLocalVideo } from './VideoResolver';
+import { MediaSite, mediaSite } from '../core/VideoPage';
 import { TransferSpec } from '../core/Models';
 import { LinkInput, parseInputs } from '../core/ShareText';
 import { validateDirectUrl, safeRelativePath, urlFileName } from '../core/PathPolicy';
@@ -108,16 +110,20 @@ export async function resolveInputBatch(text: string): Promise<TransferSpec[]> {
         result.push(await resolvePeerTube(entry));
       } else if (/^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\//i.test(entry.url)) {
         result.push(await resolveBilibili(entry));
+      } else if (mediaSite(entry.url) !== MediaSite.Unknown) {
+        // 抖音 / 快手 / B 站短链：本地解析，不再跳转网页。
+        const files = await resolveLocalVideo(entry);
+        for (const file of files) result.push(file);
       } else if (kind === LinkKind.VideoPage) {
-        throw new Error('已识别视频平台；自动解析尚未接入，可使用网页授权下载');
+        throw new Error(platformLabel(entry.url) + ' 本地解析尚未接入');
       } else {
-        throw new Error(platformLabel(entry.url) + (entry.code ? '（已识别提取码）' : '') + '；自动解析尚未接入，可使用网页授权下载');
+        throw new Error(platformLabel(entry.url) + (entry.code ? '（已识别提取码）' : '') + ' 本地解析尚未接入');
       }
     } catch (e) {
       // 不将服务器异常、签名地址或提取码写入日志和用户提示。
       if (kindForError(entry.url) === LinkKind.Direct) throw new Error('第 ' + (i + 1).toString() + ' 个链接或文件路径无效，请检查输入');
-      if (e instanceof Error && (e.message.includes('尚未接入') || e.message.startsWith('夸克') || e.message.startsWith('UC 网盘') || e.message.startsWith('分享中没有文件'))) throw new Error('第 ' + (i + 1).toString() + ' 个链接：' + e.message);
-      throw new Error('第 ' + (i + 1).toString() + ' 个链接无法确认可下载文件，请检查权限或使用网页授权下载');
+      if (e instanceof Error && (e.message.includes('尚未接入') || e.message.startsWith('夸克') || e.message.startsWith('UC 网盘') || e.message.startsWith('分享中没有文件') || e.message.startsWith('抖音') || e.message.startsWith('快手') || e.message.startsWith('微博') || e.message.startsWith('小红书'))) throw new Error('第 ' + (i + 1).toString() + ' 个链接：' + e.message);
+      throw new Error('第 ' + (i + 1).toString() + ' 个链接解析失败，请检查链接是否有效或需要登录');
     }
   }
   if (result.length > 10000) throw new Error('单批最多 10000 个文件');

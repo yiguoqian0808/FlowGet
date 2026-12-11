@@ -1,6 +1,10 @@
 import { request } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import { quarkLease } from './QuarkResolver';
+import { DOUYIN_REFERER, DOUYIN_UA_DESKTOP, DOUYIN_UA_MEDIA } from './DouyinWeb';
+import { WEIBO_REFERER } from './WeiboResolver';
+import { XHS_REFERER } from './XhsResolver';
+import { MediaSite, mediaHostAllowed } from '../core/VideoPage';
 import { DownloadTask, TaskState } from '../core/Models';
 export class AgentSnapshot { status: TaskState = TaskState.Unknown; received: number = 0; total: number = -1; error: string = ''; }
 export class AgentEngine {
@@ -13,6 +17,19 @@ export class AgentEngine {
     const config: request.agent.Config = { action: request.agent.Action.DOWNLOAD, url: task.sourceUrl, title: 'FlowGet 文件下载', mode: request.agent.Mode.BACKGROUND, method: 'GET', saveas: path, overwrite: false, network: request.agent.Network.ANY, metered: false, roaming: false, retry: false, redirect: true, gauge: false };
     if (task.provider === 'bilibili' && /^https:\/\/(?:[a-z0-9-]+\.)+bilivideo\.com(?:[/:?]|$)/i.test(task.sourceUrl)) {
       config.headers = { 'Referer': 'https://www.bilibili.com/' };
+    }
+    // 与安卓版 buildMediaHeaders 一致：抖音 CDN 只需 Referer + 移动端 UA，不带 Cookie。
+    if (task.provider === 'douyin' && mediaHostAllowed(task.sourceUrl, MediaSite.Douyin)) {
+      config.headers = { 'Referer': DOUYIN_REFERER, 'User-Agent': DOUYIN_UA_MEDIA };
+    }
+    if (task.provider === 'kuaishou' && mediaHostAllowed(task.sourceUrl, MediaSite.Kuaishou)) {
+      config.headers = { 'Referer': 'https://v.kuaishou.com/', 'User-Agent': DOUYIN_UA_MEDIA };
+    }
+    if (task.provider === 'weibo' && mediaHostAllowed(task.sourceUrl, MediaSite.Weibo)) {
+      config.headers = { 'Referer': WEIBO_REFERER, 'User-Agent': DOUYIN_UA_DESKTOP };
+    }
+    if (task.provider === 'xhs' && mediaHostAllowed(task.sourceUrl, MediaSite.Xhs)) {
+      config.headers = { 'Referer': XHS_REFERER, 'User-Agent': DOUYIN_UA_DESKTOP };
     }
     if ((task.provider === 'quark-guest' || task.provider === 'uc-guest')) {
       const lease = await quarkLease(task.fileId);

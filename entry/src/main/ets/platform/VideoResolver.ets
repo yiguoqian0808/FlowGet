@@ -2,60 +2,175 @@ import { http } from '@kit.NetworkKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { TransferSpec } from '../core/Models';
 import { LinkInput } from '../core/ShareText';
-import { MediaSite, mediaSite, videoId, douyinMedia, kuaishouMedia } from '../core/VideoPage';
+import { MediaSite, mediaSite, isShortVideoUrl, videoId, kuaishouResult, mediaHostAllowed } from '../core/VideoPage';
 import { resolveBilibili } from './BilibiliResolver';
+import { resolveWeibo } from './WeiboResolver';
+import { resolveXhs } from './XhsResolver';
 import { resolvedSpec } from '../providers/Provider';
+import { decodePayload, douyinExtractor, normalizeMediaUrl, safeTitle, DOUYIN_REFERER, DOUYIN_UA_DESKTOP, DOUYIN_UA_MEDIA } from './DouyinWeb';
 
+const KUAISHOU_REFERER = 'https://v.kuaishou.com/';
+
+/**
+ * 展开短链（与 YunX VideoParseRepository.expandShortLink 一致）：
+ * 抖音/快手必须用移动端 UA（iPhone UA），B 站/小红书用桌面 UA；
+ * 拿到重定向终址后只提取干净的作品 ID（小红书保留 xsec_token 查询串），其余平台丢弃埋点。
+ */
 async function expand(url: string, site: MediaSite): Promise<string> {
-  if (videoId(url, site)) return url;
+  const normalized = normalizeMediaUrl(url);
+  if (!isShortVideoUrl(normalized, site) && videoId(normalized, site)) return normalized;
   const session = rcp.createSession();
   try {
-    const reply = await session.fetch(new rcp.Request(url, 'HEAD'));
-    const effective = reply.effectiveUrl;
-    if (!effective || typeof effective !== 'string' || mediaSite(effective) !== site ||
-      reply.statusCode < 200 || reply.statusCode >= 400 || !videoId(effective, site)) {
+    const ua = (site === MediaSite.Douyin || site === MediaSite.Kuaishou) ? DOUYIN_UA_MEDIA : DOUYIN_UA_DESKTOP;
+    const headers: rcp.RequestHeaders = site === MediaSite.Kuaishou
+      ? { 'user-agent': ua, 'referer': KUAISHOU_REFERER }
+      : { 'user-agent': ua };
+    const reply = await session.fetch(new rcp.Request(normalized, 'GET', headers));
+    const effective = reply.effectiveUrl ? reply.effectiveUrl.toString() : '';
+    if (!effective || mediaSite(effective) !== site || reply.statusCode < 200 || reply.statusCode >= 400) {
+      throw new Error('短链接未返回对应平台的作品地址');
+    }
+    if (site !== MediaSite.Kuaishou && !videoId(effective, site)) {
       throw new Error('短链接未返回对应平台的作品地址');
     }
     return effective;
   } finally { session.close(); }
 }
-async function publicPage(address: string): Promise<string> {
+
+async function fetchPage(address: string, referer: string): Promise<string> {
   const client = http.createHttp();
   try {
     const reply = await client.request(address, {
-      method: http.RequestMethod.GET, expectDataType: http.HttpDataType.STRING,
-      connectTimeout: 10000, readTimeout: 15000, maxLimit: 4194304,
+      method: http.RequestMethod.GET,
+      expectDataType: http.HttpDataType.STRING,
+      header: { 'User-Agent': DOUYIN_UA_MEDIA, 'Referer': referer },
+      connectTimeout: 10000,
+      readTimeout: 15000,
+      maxLimit: 4194304,
       usingCache: false
     });
     if (reply.responseCode !== 200 || typeof reply.result !== 'string') throw new Error('作品页面暂不可访问');
     return reply.result;
   } finally { client.destroy(); }
 }
-export async function resolveLocalVideo(input: LinkInput): Promise<TransferSpec> {
-  const site = mediaSite(input.url);
-  if (site === MediaSite.Unknown || input.code) throw new Error('不支持此视频链接');
-  const url = await expand(input.url, site);
-  const id = videoId(url, site);
-  if (!id) throw new Error('未识别到作品 ID');
-  if (site === MediaSite.Bilibili) {
-    const full = new LinkInput(); full.url = 'https://www.bilibili.com/video/' + id;
-    full.name = input.name; full.size = input.size;
-    const part = /[?&]p=([0-9]+)(?:[&#]|$)/.exec(url);
-    if (part) full.url += '?p=' + part[1];
-    return resolveBilibili(full);
-  }
-  const html = await publicPage(url);
-  const media = site === MediaSite.Douyin ? douyinMedia(html, id) : kuaishouMedia(html, id);
-  if (!media) throw new Error('作品页未提供可用单文件地址，请使用网页授权下载');
-  // Confirm the actual content type, not just the URL suffix.
+
+/** 尽力探测视频大小（Range 0-1）；不因部分 CDN 拒绝 Range 而阻断下载。 */
+async function probeDouyinVideo(url: string): Promise<number> {
   const session = rcp.createSession();
   try {
-    const reply = await session.fetch(new rcp.Request(media, 'HEAD'));
+    const headers: rcp.RequestHeaders = { 'range': 'bytes=0-1', 'referer': DOUYIN_REFERER, 'user-agent': DOUYIN_UA_MEDIA };
+    const reply = await session.fetch(new rcp.Request(url, 'GET', headers));
+    if (reply.statusCode < 200 || reply.statusCode >= 300) return -1;
     const type = String(reply.headers['content-type'] || '').toLowerCase();
-    if (reply.statusCode < 200 || reply.statusCode >= 300 || !type.includes('video/mp4')) throw new Error('未确认完整 MP4 文件');
-    const rawSize = String(reply.headers['content-length'] || '');
-    const n = Number(rawSize);
-    const size = rawSize && Number.isSafeInteger(n) && n > 0 ? n : -1;
-    return resolvedSpec(input, media, site, site + '-' + id + '.mp4', size, site + ':' + id);
+    if (type.includes('text/html') || type.includes('json')) throw new Error('抖音返回的不是视频文件');
+    const range = /\/([0-9]+)\s*$/.exec(String(reply.headers['content-range'] || ''));
+    const raw = range ? range[1] : (reply.statusCode === 200 ? String(reply.headers['content-length'] || '') : '');
+    const n = Number(raw);
+    return raw && Number.isSafeInteger(n) && n > 2 ? n : -1;
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith('抖音返回')) throw e;
+    return -1;
   } finally { session.close(); }
+}
+
+function imageExt(url: string): string {
+  if (url.includes('.webp')) return 'webp';
+  if (url.includes('.png')) return 'png';
+  return 'jpg';
+}
+
+async function resolveDouyin(input: LinkInput): Promise<TransferSpec[]> {
+  const run = douyinExtractor();
+  if (!run) throw new Error('抖音解析组件未就绪，请回到首页重试');
+  let targetUrl = normalizeMediaUrl(input.url);
+  let id = videoId(targetUrl, MediaSite.Douyin);
+  if (!id) {
+    try {
+      targetUrl = await expand(targetUrl, MediaSite.Douyin);
+      id = videoId(targetUrl, MediaSite.Douyin);
+    } catch (_) { id = ''; }
+  }
+  // 与安卓版 YunX DouyinParser 一致：只用提取出的干净 ID 重拼无埋点地址 www.douyin.com/{note|video}/{id}；
+  // 短链展开失败时退回原短链让隐藏页跟随跳转。
+  const type = /\/(?:share\/|m\/)?note\//i.test(targetUrl) ? 'note' : 'video';
+  const page = id ? 'https://www.douyin.com/' + type + '/' + id : targetUrl;
+  const payload = decodePayload(await run(page));
+  if (payload.error) throw new Error('抖音页面脚本出错，请稍后重试');
+  if (!id && /^[0-9]{10,24}$/.test(payload.id)) id = payload.id;
+  if (!id) throw new Error('抖音未识别到作品 ID');
+  if (id && payload.id && payload.id !== id) throw new Error('抖音页面返回的作品与链接不一致');
+  const base = safeTitle(payload.title, 'douyin_' + id);
+  const out: TransferSpec[] = [];
+  if (payload.images.length > 0) {
+    let n = 0;
+    for (const raw of payload.images) {
+      const url = normalizeMediaUrl(String(raw));
+      if (!mediaHostAllowed(url, MediaSite.Douyin)) continue;
+      n++;
+      out.push(resolvedSpec(input, url, 'douyin', base + '_' + n.toString() + '.' + imageExt(url), -1, 'douyin:' + id + ':' + n.toString()));
+    }
+    if (out.length === 0) throw new Error('抖音图集没有可用的图片地址');
+    return out;
+  }
+  const video = normalizeMediaUrl(payload.video);
+  if (!video) throw new Error('抖音页面没有给出视频地址（可能需要登录或作品已删除）');
+  if (!mediaHostAllowed(video, MediaSite.Douyin)) throw new Error('抖音视频地址来自未知域名，已拒绝');
+  const size = await probeDouyinVideo(video);
+  out.push(resolvedSpec(input, video, 'douyin', base + '.mp4', size, 'douyin:' + id));
+  return out;
+}
+
+async function resolveKuaishou(input: LinkInput): Promise<TransferSpec[]> {
+  let url = await expand(input.url, MediaSite.Kuaishou);
+  url = url.replace('/fw/long-video/', '/fw/photo/').split('?')[0].split('#')[0];
+  const id = videoId(url, MediaSite.Kuaishou) || videoId(input.url, MediaSite.Kuaishou) || Date.now().toString(36);
+  const html = await fetchPage(url, KUAISHOU_REFERER);
+  const parsed = kuaishouResult(html, id);
+  const base = safeTitle(parsed.caption, 'kuaishou_' + id);
+  const out: TransferSpec[] = [];
+  if (parsed.video) {
+    const cleanUrl = normalizeMediaUrl(parsed.video);
+    let size = -1;
+    const session = rcp.createSession();
+    try {
+      const headHeaders: rcp.RequestHeaders = { 'user-agent': DOUYIN_UA_MEDIA, 'referer': KUAISHOU_REFERER };
+      const reply = await session.fetch(new rcp.Request(cleanUrl, 'HEAD', headHeaders));
+      const rawSize = String(reply.headers['content-length'] || '');
+      const n = Number(rawSize);
+      if (reply.statusCode >= 200 && reply.statusCode < 300 && rawSize && Number.isSafeInteger(n) && n > 0) size = n;
+    } catch (_) { size = -1; }
+    finally { session.close(); }
+    out.push(resolvedSpec(input, cleanUrl, 'kuaishou', base + '.mp4', size, 'kuaishou:' + id));
+  }
+  if (parsed.images.length > 0) {
+    let n = 0;
+    for (const img of parsed.images) {
+      const cleanImg = normalizeMediaUrl(img);
+      if (!mediaHostAllowed(cleanImg, MediaSite.Kuaishou)) continue;
+      n++;
+      out.push(resolvedSpec(input, cleanImg, 'kuaishou', base + '_' + n.toString() + '.jpg', -1, 'kuaishou:' + id + ':' + n.toString()));
+    }
+  }
+  if (out.length === 0) throw new Error('快手作品页未提供可用视频或图集地址');
+  return out;
+}
+
+export async function resolveLocalVideo(input: LinkInput): Promise<TransferSpec[]> {
+  const site = mediaSite(input.url);
+  if (site === MediaSite.Unknown) throw new Error('不支持此视频链接');
+  if (site === MediaSite.Douyin) return resolveDouyin(input);
+  if (site === MediaSite.Weibo) return resolveWeibo(input);
+  if (site === MediaSite.Kuaishou) return resolveKuaishou(input);
+  if (site === MediaSite.Xhs) {
+    const expanded = await expand(input.url, MediaSite.Xhs);
+    return resolveXhs(input, expanded);
+  }
+  const url = await expand(input.url, site);
+  const id = videoId(url, site) || videoId(input.url, site);
+  if (!id) throw new Error('未识别到作品 ID');
+  const full = new LinkInput(); full.url = 'https://www.bilibili.com/video/' + id;
+  full.name = input.name; full.size = input.size;
+  const part = /[?&]p=([0-9]+)(?:[&#]|$)/.exec(url);
+  if (part) full.url += '?p=' + part[1];
+  return [await resolveBilibili(full)];
 }

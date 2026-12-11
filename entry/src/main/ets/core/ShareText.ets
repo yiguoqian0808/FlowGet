@@ -38,9 +38,9 @@ export function parseInputs(text: string): LinkInput[] {
     let match: RegExpExecArray | null = re.exec(line);
     while (match !== null) {
       let value = match[0];
-      // Markdown 链接的外层右括号不属于 URL，保留配对括号。
+      // Markdown 链接的外层右括号不属于 URL，保留配对括号；同时去掉中英文分享文案尾标点。
       while (value.endsWith(')') && value.split(')').length > value.split('(').length) value = value.slice(0, -1);
-      if (!value.includes('?')) value = value.replace(/[.,;!]+$/, '');
+      value = value.replace(/[.,;!?\]}"'。，；！？、…]+$/, '');
       const item = new LinkInput(); item.url = value;
       items.push(item); starts.push(match.index); ends.push(match.index + match[0].length);
       match = re.exec(line);

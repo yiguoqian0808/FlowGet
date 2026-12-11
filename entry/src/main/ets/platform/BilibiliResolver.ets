@@ -46,7 +46,7 @@ async function fetchText(address: string): Promise<string> {
 
 export async function resolveBilibili(input: LinkInput): Promise<TransferSpec> {
   const id = /^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\/(BV[0-9A-Za-z]{10}|av[0-9]+)(?:[/?#]|$)/i.exec(input.url);
-  if (!id || input.code) throw new Error('本版仅支持普通 B 站视频完整地址');
+  if (!id) throw new Error('本版仅支持普通 B 站视频完整地址');
   const key = id[1].toLowerCase().startsWith('av') ? 'aid=' + id[1].substring(2) : 'bvid=' + id[1];
   const info = JSON.parse(await fetchText('https://api.bilibili.com/x/web-interface/view?' + key)) as InfoReply;
   if (info.code !== 0 || !info.data || !/^BV[0-9A-Za-z]{10}$/.test(info.data.bvid) ||
