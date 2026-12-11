@@ -1,11 +1,12 @@
 import { http } from '@kit.NetworkKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
+import { resolveGitHub } from './GitHubResolver';
 import { resolveQuark } from './QuarkResolver';
 import { resolveBilibili } from './BilibiliResolver';
 import { TransferSpec } from '../core/Models';
 import { LinkInput, parseInputs } from '../core/ShareText';
 import { validateDirectUrl, safeRelativePath, urlFileName } from '../core/PathPolicy';
-import { LinkKind, classifyLink, directSpec, dropboxDownloadUrl, peerTubeApi, resolvedSpec } from '../providers/Provider';
+import { LinkKind, classifyLink, platformLabel, directSpec, dropboxDownloadUrl, peerTubeApi, resolvedSpec } from '../providers/Provider';
 
 class VideoResolution {
   id: number = 0;
@@ -98,6 +99,9 @@ export async function resolveInputBatch(text: string): Promise<TransferSpec[]> {
       } else if (kind === LinkKind.Quark) {
         const files = await resolveQuark(entry);
         for (const file of files) result.push(file);
+      } else if (kind === LinkKind.GitHub) {
+        const files = await resolveGitHub(entry);
+        for (const file of files) result.push(file);
       } else if (kind === LinkKind.Dropbox) {
         result.push(await resolveDropbox(entry));
       } else if (kind === LinkKind.PeerTube) {
@@ -105,15 +109,15 @@ export async function resolveInputBatch(text: string): Promise<TransferSpec[]> {
       } else if (/^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\//i.test(entry.url)) {
         result.push(await resolveBilibili(entry));
       } else if (kind === LinkKind.VideoPage) {
-        throw new Error('已识别视频平台；此平台本地解析尚未接入');
+        throw new Error('已识别视频平台；自动解析尚未接入，可使用网页授权下载');
       } else {
-        throw new Error('已识别网盘分享链接' + (entry.code ? '及提取码' : '') + '；此平台授权解析尚未接入');
+        throw new Error(platformLabel(entry.url) + (entry.code ? '（已识别提取码）' : '') + '；自动解析尚未接入，可使用网页授权下载');
       }
     } catch (e) {
       // 不将服务器异常、签名地址或提取码写入日志和用户提示。
       if (kindForError(entry.url) === LinkKind.Direct) throw new Error('第 ' + (i + 1).toString() + ' 个链接或文件路径无效，请检查输入');
       if (e instanceof Error && (e.message.includes('尚未接入') || e.message.startsWith('夸克') || e.message.startsWith('分享中没有文件'))) throw new Error('第 ' + (i + 1).toString() + ' 个链接：' + e.message);
-      throw new Error('第 ' + (i + 1).toString() + ' 个链接无法确认可下载文件，请检查链接、权限或平台支持情况');
+      throw new Error('第 ' + (i + 1).toString() + ' 个链接无法确认可下载文件，请检查权限或使用网页授权下载');
     }
   }
   if (result.length > 10000) throw new Error('单批最多 10000 个文件');
