@@ -1,5 +1,6 @@
 import { http } from '@kit.NetworkKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
+import { resolveBilibili } from './BilibiliResolver';
 import { TransferSpec } from '../core/Models';
 import { LinkInput, parseInputs } from '../core/ShareText';
 import { validateDirectUrl, safeRelativePath, urlFileName } from '../core/PathPolicy';
@@ -97,8 +98,10 @@ export async function resolveInputBatch(text: string): Promise<TransferSpec[]> {
         result.push(await resolveDropbox(entry));
       } else if (kind === LinkKind.PeerTube) {
         result.push(await resolvePeerTube(entry));
+      } else if (/^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\//i.test(entry.url)) {
+        result.push(await resolveBilibili(entry));
       } else if (kind === LinkKind.VideoPage) {
-        throw new Error('已识别视频平台；此平台授权下载 API 尚未接入');
+        throw new Error('已识别视频平台；此平台本地解析尚未接入');
       } else {
         throw new Error('已识别网盘分享链接' + (entry.code ? '及提取码' : '') + '；此平台授权解析尚未接入');
       }
