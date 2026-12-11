@@ -14,11 +14,11 @@ export class AgentEngine {
     if (task.provider === 'bilibili' && /^https:\/\/(?:[a-z0-9-]+\.)+bilivideo\.com(?:[/:?]|$)/i.test(task.sourceUrl)) {
       config.headers = { 'Referer': 'https://www.bilibili.com/' };
     }
-    if (task.provider === 'quark-guest') {
+    if ((task.provider === 'quark-guest' || task.provider === 'uc-guest')) {
       const lease = await quarkLease(task.fileId);
       config.url = lease.url;
       config.redirect = false;
-      const headers: Record<string, string> = { 'Referer': 'https://pan.quark.cn/' };
+      const headers: Record<string, string> = { 'Referer': task.provider === 'uc-guest' ? 'https://drive.uc.cn/' : 'https://pan.quark.cn/' };
       if (lease.cookie) headers['Cookie'] = lease.cookie;
       config.headers = headers;
     }
