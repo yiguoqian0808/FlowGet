@@ -1,3 +1,4 @@
+import { safeRelativePath } from '../core/PathPolicy';
 import { releaseQuark } from '../platform/QuarkResolver';
 import { common } from '@kit.AbilityKit';
 import { DownloadTask, TaskState, TransferSpec, isLive } from '../core/Models';
@@ -7,6 +8,7 @@ import { TaskStore } from '../platform/TaskStore';
 import { LocalStorage } from '../platform/LocalStorage';
 import { AgentEngine } from '../platform/AgentEngine';
 import { util } from '@kit.ArkTS';
+export class WebTarget { id: string = ''; path: string = ''; }
 export class DownloadService {
   private store = new TaskStore(); private files: LocalStorage; private engine: AgentEngine;
   private tasks: DownloadTask[] = []; private locked: boolean = false;
@@ -85,6 +87,54 @@ export class DownloadService {
       await this.files.clearTemp(t.id);
       t.status=TaskState.Pending;t.received=0;t.total=t.expectedBytes;t.error='';await this.save(t);
     } finally { this.locked=false; }
+  }
+
+  // The browser owns its own authorized network session. Persist only task metadata, never its URL or cookies.
+  async beginWeb(name: string, expected: number): Promise<WebTarget> {
+    this.acquire();
+    try {
+      const basename = safeRelativePath(name);
+      if (basename.includes('/')) throw new Error('网页提供的文件名不合法');
+      if (this.tasks.filter((t: DownloadTask) => isLive(t.status) || t.status === TaskState.Unknown).length >= 3) throw new Error('当前下载并发已满');
+      const spec = new TransferSpec(); spec.provider = 'web'; spec.path = '网页下载/' + basename;
+      spec.size = Number.isSafeInteger(expected) && expected >= 0 ? expected : -1;
+      const plan = await planRecovery([spec], this.tasks, this.files);
+      if (plan.candidates.length !== 1 || plan.conflicts.length) throw new Error('目标已存在或正在下载，不覆盖原文件');
+      const t = new DownloadTask(); t.id = util.generateRandomUUID(); t.batchId = util.generateRandomUUID();
+      t.provider = 'web'; t.relativePath = spec.path; t.expectedBytes = spec.size; t.total = spec.size;
+      t.status = TaskState.Running; t.createdAt = Date.now(); t.updatedAt = t.createdAt;
+      const target = new WebTarget(); target.id = t.id; target.path = await this.files.prepare(t.id);
+      await this.store.save(t); this.tasks.push(t); return target;
+    } finally { this.locked = false; }
+  }
+  updateWeb(id: string, received: number, total: number): void {
+    const t = this.tasks.find((x: DownloadTask) => x.id === id && x.provider === 'web');
+    if (!t || t.status !== TaskState.Running) return;
+    if (Number.isSafeInteger(received) && received >= 0) t.received = received;
+    if (Number.isSafeInteger(total) && total >= 0) t.total = total;
+    t.updatedAt = Date.now();
+  }
+  async finishWeb(id: string, total: number): Promise<boolean> {
+    const t = this.tasks.find((x: DownloadTask) => x.id === id && x.provider === 'web');
+    if (!t || t.status !== TaskState.Running) return false;
+    t.status = TaskState.Preparing;
+    try {
+      const expected = t.expectedBytes >= 0 ? t.expectedBytes : (Number.isSafeInteger(total) && total >= 0 ? total : -1);
+      const n = await this.files.finish(id, t.relativePath, expected);
+      t.received = n; t.total = n; t.status = TaskState.Completed; t.error = '';
+      await this.save(t); return true;
+    } catch (_) {
+      t.status = TaskState.Unknown; t.error = '网页下载结束，但本地文件未确认；保留文件以供核查';
+      await this.save(t); return false;
+    }
+  }
+  async failWeb(id: string): Promise<void> {
+    const t = this.tasks.find((x: DownloadTask) => x.id === id && x.provider === 'web');
+    if (!t || t.status !== TaskState.Running) return;
+    t.status = TaskState.Failed; t.error = '网页下载取消或失败，请返回官方页面重新发起';
+    // Only called on a confirmed native failure or cancellation; no other task writes this temp path.
+    try { await this.files.clearTemp(id); } catch (_) { /* preserve record on cleanup failure */ }
+    await this.save(t);
   }
   async export(id: string): Promise<boolean> { const t = this.tasks.find((x: DownloadTask) => x.id === id); if (!t || t.status !== TaskState.Completed) throw new Error('文件尚未完成'); return this.files.export(t.relativePath); }
 }
