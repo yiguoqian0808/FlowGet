@@ -1,3 +1,4 @@
+import { releaseQuark } from '../platform/QuarkResolver';
 import { common } from '@kit.AbilityKit';
 import { DownloadTask, TaskState, TransferSpec, isLive } from '../core/Models';
 import { nextTasks } from '../core/Scheduler';
@@ -49,7 +50,7 @@ export class DownloadService {
             // 先验证并保存最终文件，再标记任务完成，完成前不移除系统任务。
             try {
               const n = await this.files.finish(t.id,t.relativePath,t.expectedBytes >= 0 ? t.expectedBytes : p.total);
-              t.received = n; t.total = n; t.sourceUrl = ''; t.fileId = ''; await this.save(t);
+              t.received = n; t.total = n; if (t.provider === 'quark-guest') releaseQuark(t.fileId); t.sourceUrl = ''; t.fileId = ''; await this.save(t);
             } catch (_) { t.status = TaskState.Unknown; t.error = '下载结束但文件保存未确认，请检查存储；不会覆盖已有文件'; await this.save(t); continue; }
             try { await this.engine.remove(t.engineId); t.engineId = ''; await this.save(t); await this.files.clearTemp(t.id); } catch (_) { /* 已完成记录保留 */ }
           } else if (before !== t.status || oldReceived !== t.received || oldTotal !== t.total) await this.save(t);
@@ -58,7 +59,7 @@ export class DownloadService {
       for (const t of nextTasks(this.tasks,3)) {
         t.status = TaskState.Preparing; await this.save(t);
         try { const path = await this.files.prepare(t.id); t.engineId = await this.engine.create(t,path); await this.save(t); await this.engine.start(t.engineId); t.status = TaskState.Running; await this.save(t); }
-        catch (_) { t.status = t.engineId ? TaskState.Unknown : TaskState.Failed; t.error = '创建或启动下载失败，请检查网络及存储'; await this.save(t); }
+        catch (_) { t.status = t.engineId ? TaskState.Unknown : TaskState.Failed; t.error = t.provider === 'quark-guest' ? '夸克取链或下载启动失败：可能需要重新解析、登录或受服务端限制' : '创建或启动下载失败，请检查网络及存储'; await this.save(t); }
       }
     } finally { this.locked = false; }
   }
