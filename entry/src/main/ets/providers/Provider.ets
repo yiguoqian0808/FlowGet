@@ -1,16 +1,22 @@
 import { TransferSpec } from '../core/Models';
 import { LinkInput, parseInputs } from '../core/ShareText';
 import { validateDirectUrl, urlFileName, safeRelativePath } from '../core/PathPolicy';
-export enum LinkKind { Direct='direct', Quark='quark', Baidu='baidu', UC='uc', Xunlei='xunlei', OtherCloud='cloud', Dropbox='dropbox', PeerTube='peertube', VideoPage='video-page' }
+export enum LinkKind { Direct='direct', Quark='quark', Baidu='baidu', UC='uc', Xunlei='xunlei', OtherCloud='cloud', C139='139', Pan123='123', Pan115='115', Guangya='guangya', ILanzou='ilanzou', Lanzou='lanzou', GitHub='github-release', Dropbox='dropbox', PeerTube='peertube', VideoPage='video-page' }
 export function classifyLink(url: string): LinkKind {
   const u = validateDirectUrl(url);
   if (/^https?:\/\/pan\.quark\.cn(?:[/:?]|$)/i.test(u)) return LinkKind.Quark;
   if (/^https?:\/\/pan\.baidu\.com(?:[/:?]|$)/i.test(u)) return LinkKind.Baidu;
   if (/^https?:\/\/drive\.uc\.cn(?:[/:?]|$)/i.test(u)) return LinkKind.UC;
   if (/^https?:\/\/pan\.xunlei\.com(?:[/:?]|$)/i.test(u)) return LinkKind.Xunlei;
-  if (/^https?:\/\/(?:www\.)?(?:123pan\.com|123pan\.cn|115\.com|lanzou[a-z]*\.com)(?:[/:?]|$)/i.test(u)) return LinkKind.OtherCloud;
+  if (/^https?:\/\/yun\.139\.com(?:[/:?]|$)/i.test(u)) return LinkKind.C139;
+  if (/^https?:\/\/(?:[a-z0-9-]+\.)*(?:123pan|123865)\.(?:com|cn)(?:[/:?]|$)/i.test(u)) return LinkKind.Pan123;
+  if (/^https?:\/\/(?:[a-z0-9-]+\.)*115(?:cdn|rc)?\.com(?:[/:?]|$)/i.test(u)) return LinkKind.Pan115;
+  if (/^https?:\/\/(?:www\.)?guangyapan\.com(?:[/:?]|$)/i.test(u)) return LinkKind.Guangya;
+  if (/^https?:\/\/(?:[a-z0-9-]+\.)*ilanzou\.(?:com|net|org|cn)(?:[/:?]|$)/i.test(u)) return LinkKind.ILanzou;
+  if (/^https?:\/\/(?:[a-z0-9-]+\.)*(?:lanzou[a-z0-9-]*|lan[zs]o[ux]|lanzn)\.(?:com|net|org|cn)(?:[/:?]|$)/i.test(u)) return LinkKind.Lanzou;
+  if (/^https?:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/releases(?:\/(?:tag\/[^?#]+|latest))?\/?(?:\?|$)/i.test(u)) return LinkKind.GitHub;
   if (/^https?:\/\/(?:www\.)?dropbox\.com(?:[/:?]|$)/i.test(u)) return LinkKind.Dropbox;
-  if (/^https?:\/\/(?:[A-Za-z0-9-]+\.)*(?:bilibili\.com|b23\.tv|douyin\.com|iesdouyin\.com|tiktok\.com|youtube\.com|youtu\.be|vimeo\.com|kuaishou\.com|gifshow\.com|ixigua\.com|youku\.com|iqiyi\.com|mgtv\.com|qq\.com)(?:[/:?]|$)/i.test(u)) return LinkKind.VideoPage;
+  if (/^https?:\/\/(?:[A-Za-z0-9-]+\.)*(?:bilibili\.com|b23\.tv|bili2233\.cn|xiaohongshu\.com|xhslink\.com|xhslink\.cn|weibo\.com|weibo\.cn|acfun\.cn|pixiv\.net|chenzhongtech\.com|douyin\.com|iesdouyin\.com|tiktok\.com|youtube\.com|youtu\.be|vimeo\.com|kuaishou\.com|gifshow\.com|ixigua\.com|youku\.com|iqiyi\.com|mgtv\.com|v\.qq\.com)(?:[/:?]|$)/i.test(u)) return LinkKind.VideoPage;
   if (peerTubeApi(u) !== '') return LinkKind.PeerTube;
   return LinkKind.Direct;
 }
@@ -58,4 +64,34 @@ export function resolvedSpec(input: LinkInput, url: string, provider: string, na
 // 兼容原有纯逻辑 API；真实网盘和视频联网解析由平台层负责。
 export function parseBatch(text: string): TransferSpec[] {
   return parseInputs(text).map((item: LinkInput) => directSpec(item.url, item.name, item.size));
+}
+
+export function platformLabel(url: string): string {
+  const kind = classifyLink(url);
+  switch (kind) {
+    case LinkKind.Quark: return '夸克网盘';
+    case LinkKind.Baidu: return '百度网盘';
+    case LinkKind.UC: return 'UC 网盘';
+    case LinkKind.Xunlei: return '迅雷网盘';
+    case LinkKind.C139: return '中国移动云盘';
+    case LinkKind.Pan123: return '123 云盘';
+    case LinkKind.Pan115: return '115 网盘';
+    case LinkKind.Guangya: return '光鸭云盘';
+    case LinkKind.ILanzou: return '蓝奏优享';
+    case LinkKind.Lanzou: return '蓝奏云';
+    case LinkKind.GitHub: return 'GitHub Releases';
+    case LinkKind.Dropbox: return 'Dropbox';
+    case LinkKind.PeerTube: return 'PeerTube';
+    case LinkKind.VideoPage:
+      if (/^https?:\/\/(?:[a-z0-9-]+\.)*(?:douyin\.com|iesdouyin\.com)(?:[/:?]|$)/i.test(url)) return '抖音';
+      if (/^https?:\/\/(?:[a-z0-9-]+\.)*(?:bilibili\.com|b23\.tv|bili2233\.cn)(?:[/:?]|$)/i.test(url)) return '哔哩哔哩';
+      if (/^https?:\/\/(?:[a-z0-9-]+\.)*(?:xiaohongshu\.com|xhslink\.com|xhslink\.cn)(?:[/:?]|$)/i.test(url)) return '小红书';
+      if (/^https?:\/\/(?:[a-z0-9-]+\.)*(?:kuaishou\.com|gifshow\.com|chenzhongtech\.com)(?:[/:?]|$)/i.test(url)) return '快手';
+      if (/^https?:\/\/(?:[a-z0-9-]+\.)*(?:weibo\.com|weibo\.cn)(?:[/:?]|$)/i.test(url)) return '微博';
+      if (/^https?:\/\/(?:[a-z0-9-]+\.)*acfun\.cn(?:[/:?]|$)/i.test(url)) return 'AcFun';
+      if (/^https?:\/\/(?:[a-z0-9-]+\.)*pixiv\.net(?:[/:?]|$)/i.test(url)) return 'Pixiv';
+      return '视频平台';
+    case LinkKind.Direct: return '直接下载';
+    default: return '网盘';
+  }
 }
