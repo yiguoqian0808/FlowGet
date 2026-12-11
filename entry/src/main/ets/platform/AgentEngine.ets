@@ -10,6 +10,9 @@ export class AgentEngine {
   }
   async create(task: DownloadTask, path: string): Promise<string> {
     const config: request.agent.Config = { action: request.agent.Action.DOWNLOAD, url: task.sourceUrl, title: 'FlowGet 文件下载', mode: request.agent.Mode.BACKGROUND, method: 'GET', saveas: path, overwrite: false, network: request.agent.Network.ANY, metered: false, roaming: false, retry: false, redirect: true, gauge: false };
+    if (task.provider === 'bilibili' && /^https:\/\/(?:[a-z0-9-]+\.)+bilivideo\.com(?:[/:?]|$)/i.test(task.sourceUrl)) {
+      config.headers = { 'Referer': 'https://www.bilibili.com/' };
+    }
     const native = await request.agent.create(this.context, config); return native.tid;
   }
   async start(id: string): Promise<void> { const t = await request.agent.getTask(this.context,id); await t.start(); }
