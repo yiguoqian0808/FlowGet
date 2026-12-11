@@ -96,8 +96,8 @@ export async function resolveInputBatch(text: string): Promise<TransferSpec[]> {
       const kind = classifyLink(entry.url);
       if (kind === LinkKind.Direct) {
         result.push(directSpec(entry.url, entry.name, entry.size));
-      } else if (kind === LinkKind.Quark) {
-        const files = await resolveQuark(entry);
+      } else if (kind === LinkKind.Quark || kind === LinkKind.UC) {
+        const files = await resolveQuark(entry, kind === LinkKind.UC);
         for (const file of files) result.push(file);
       } else if (kind === LinkKind.GitHub) {
         const files = await resolveGitHub(entry);
@@ -116,7 +116,7 @@ export async function resolveInputBatch(text: string): Promise<TransferSpec[]> {
     } catch (e) {
       // 不将服务器异常、签名地址或提取码写入日志和用户提示。
       if (kindForError(entry.url) === LinkKind.Direct) throw new Error('第 ' + (i + 1).toString() + ' 个链接或文件路径无效，请检查输入');
-      if (e instanceof Error && (e.message.includes('尚未接入') || e.message.startsWith('夸克') || e.message.startsWith('分享中没有文件'))) throw new Error('第 ' + (i + 1).toString() + ' 个链接：' + e.message);
+      if (e instanceof Error && (e.message.includes('尚未接入') || e.message.startsWith('夸克') || e.message.startsWith('UC 网盘') || e.message.startsWith('分享中没有文件'))) throw new Error('第 ' + (i + 1).toString() + ' 个链接：' + e.message);
       throw new Error('第 ' + (i + 1).toString() + ' 个链接无法确认可下载文件，请检查权限或使用网页授权下载');
     }
   }
