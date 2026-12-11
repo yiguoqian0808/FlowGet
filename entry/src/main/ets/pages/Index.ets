@@ -1,12 +1,15 @@
 import { webview } from '@kit.ArkWeb';
-import { classifyLink, LinkKind, platformLabel } from '../providers/Provider';
+import { platformLabel } from '../providers/Provider';
 import { common } from '@kit.AbilityKit';
-import { DownloadService, WebTarget } from '../services/DownloadService';
+import { DownloadService } from '../services/DownloadService';
 import { DownloadTask, TaskState, Snapshot, summarize, batchPercent, TransferSpec, BatchSummary, groupBatches } from '../core/Models';
 import { resolveInputBatch } from '../platform/LinkResolver';
 import { parseInputs } from '../core/ShareText';
 import { RecoveryPlan } from '../core/Recovery';
 import { Tokens as T } from '../design/Tokens';
+import { setDouyinExtractor, isReady, DOUYIN_HOOK_JS, DOUYIN_READY_JS, DOUYIN_EXTRACT_JS, DOUYIN_DIAG_JS, DOUYIN_UA_DESKTOP, DOUYIN_TIMEOUT_MS } from '../platform/DouyinWeb';
+import { ACCOUNT_OPTIONS, AccountOption, initAccounts, hasAccountCookie, setAccountCookie, clearAccountCookie } from '../platform/AccountStore';
+
 @Entry
 @Component
 struct Index {
@@ -16,165 +19,848 @@ struct Index {
   @State stats: Snapshot = new Snapshot();
   @State input: string = '';
   @State notice: string = '';
+  @State noticeError: boolean = false;
   @State ready: boolean = false;
   @State busy: boolean = false;
-  @State previewText: string = '';
   @State previewOpen: boolean = false;
+  @State previewScanned: number = 0;
+  @State previewReady: number = 0;
+  @State previewExisting: number = 0;
+  @State previewConflicts: number = 0;
   @State inputCount: number = 0;
-  @State inputPlatforms: string = '';
-  @State webOpen: boolean = false;
-  @State webUrl: string = '';
-  @State webOrigin: string = '';
-  @State webStatus: string = '';
-  @State webBusy: boolean = false;
-  @State webAllow: boolean = false;
-  @State webPercent: number = 0;
-  private webController: webview.WebviewController = new webview.WebviewController();
-  private webDelegate: webview.WebDownloadDelegate | undefined = undefined;
-  private webEpoch: number = 0;
-  private webGuid: string = '';
-  private webId: string = '';
-  private webItem: webview.WebDownloadItem | undefined = undefined;
+  @State inputTags: string[] = [];
   @State filter: number = 0;
   @State batch: string = '';
   @State page: number = 0;
   @State batches: BatchSummary[] = [];
-  @State labels: string[] = ['首页','下载','文件','账号'];
+  @State peekId: string = '';
+  @State labels: string[] = ['首页', '下载', '文件', '账号'];
+  @State editingAccount: string = '';
+  @State accountDraft: string = '';
+  @State accountVersion: number = 0;
   private service: DownloadService | undefined = undefined;
   private timer: number = -1;
   private specs: TransferSpec[] = [];
-  aboutToAppear(): void { this.init(); }
-  aboutToDisappear(): void { if (this.timer >= 0) clearInterval(this.timer); this.timer = -1; }
-  private async init(): Promise<void> {
-    try { const context = this.getUIContext().getHostContext() as common.UIAbilityContext; this.service = new DownloadService(context); await this.service.initialize(context); this.ready = true; await this.refresh(); this.timer = setInterval(() => { this.refresh(); }, 1000); }
-    catch (_) { this.notice = '初始化失败，请重启应用检查存储权限'; }
+  // 隐藏抖音解析组件（对应 YunX HeadlessWebView：透明、不可点击，不向用户展示浏览器）。
+  @State dyActive: boolean = false;
+  private dySrc: string = '';
+  private dyController: webview.WebviewController = new webview.WebviewController();
+  private dyBusy: boolean = false;
+
+  aboutToAppear(): void {
+    setDouyinExtractor((url: string): Promise<string> => this.extractDouyin(url));
+    this.init();
   }
-  private async refresh(): Promise<void> { if (!this.service || this.busy) return; this.busy = true; try { await this.service.tick(); this.rows = this.service.list(); this.stats = summarize(this.rows); this.batches = groupBatches(this.rows); } catch (_) { this.notice = '任务状态同步失败，稍后自动重试'; } finally { this.busy = false; } }
+
+  aboutToDisappear(): void {
+    setDouyinExtractor(undefined);
+    if (this.timer >= 0) clearInterval(this.timer);
+    this.timer = -1;
+  }
+
+  private setNotice(text: string, isError: boolean = false): void {
+    this.notice = text;
+    this.noticeError = isError;
+  }
+
+  private extractDouyin(url: string): Promise<string> {
+    return new Promise<string>((resolve: (v: string) => void, reject: (e: Error) => void) => {
+      if (this.dyBusy) { reject(new Error('抖音解析进行中，请稍候')); return; }
+      this.dyBusy = true;
+      this.dySrc = url;
+      this.dyController = new webview.WebviewController();
+      this.dyActive = true;
+      this.setNotice('正在本地解析抖音链接（最长约 40 秒）…', false);
+      const started = Date.now();
+      let done = false;
+      let polling = false;
+      let timer = -1;
+      const finish = (value: string, error: string): void => {
+        if (done) return;
+        done = true;
+        clearInterval(timer);
+        try { this.dyController.stop(); } catch (_) {}
+        this.dyActive = false;
+        this.dySrc = '';
+        this.dyBusy = false;
+        if (this.notice.startsWith('正在本地解析抖音')) this.notice = '';
+        if (error) reject(new Error(error));
+        else resolve(value);
+      };
+      const poll = async (): Promise<void> => {
+        try {
+          const ready = await this.dyController.runJavaScript(DOUYIN_READY_JS);
+          if (done || !isReady(ready)) return;
+          const out = await this.dyController.runJavaScript(DOUYIN_EXTRACT_JS);
+          finish(out, '');
+        } catch (_) { /* 页面尚未挂载或正在重载，下次再试 */ }
+        finally { polling = false; }
+      };
+      timer = setInterval(() => {
+        if (done || polling) return;
+        if (Date.now() - started > DOUYIN_TIMEOUT_MS) {
+          polling = true;
+          this.dyController.runJavaScript(DOUYIN_DIAG_JS).then((diag: string) => {
+            finish('', '抖音解析超时（' + diag.replace(/^"|"$/g, '') + '）');
+          }).catch(() => {
+            finish('', '抖音解析超时（页面未就绪）');
+          });
+          return;
+        }
+        polling = true;
+        poll();
+      }, 400);
+    });
+  }
+
+  private async init(): Promise<void> {
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      await initAccounts(context);
+      this.accountVersion++;
+      this.service = new DownloadService(context);
+      await this.service.initialize(context);
+      this.ready = true;
+      await this.refresh();
+      this.timer = setInterval(() => { this.refresh(); }, 1000);
+    } catch (_) {
+      this.setNotice('初始化失败，请重启应用检查存储权限', true);
+    }
+  }
+
+  private async refresh(): Promise<void> {
+    if (!this.service || this.busy) return;
+    this.busy = true;
+    try {
+      await this.service.tick();
+      this.rows = this.service.list();
+      this.stats = summarize(this.rows);
+      this.batches = groupBatches(this.rows);
+    } catch (_) {
+      this.setNotice('任务状态同步失败，稍后自动重试', true);
+    } finally {
+      this.busy = false;
+    }
+  }
 
   private inputChanged(value: string): void {
-    this.input = value; this.previewOpen = false;
+    this.input = value;
+    this.previewOpen = false;
     try {
-      const items = parseInputs(value); this.inputCount = items.length;
+      const items = parseInputs(value);
+      this.inputCount = items.length;
       const labels: string[] = [];
-      for (const item of items) { const label = platformLabel(item.url); if (!labels.includes(label)) labels.push(label); }
-      this.inputPlatforms = labels.join(' · ');
-    } catch (_) { this.inputCount = 0; this.inputPlatforms = ''; }
+      for (const item of items) {
+        const label = platformLabel(item.url);
+        if (!labels.includes(label)) labels.push(label);
+      }
+      this.inputTags = labels;
+    } catch (_) {
+      this.inputCount = 0;
+      this.inputTags = [];
+    }
   }
-  private openWeb(): void {
-    if (!this.ready || this.busy || this.webBusy) return;
-    try {
-      const entries = parseInputs(this.input);
-      if (entries.length !== 1 || classifyLink(entries[0].url) === LinkKind.Direct || !/^https:\/\//i.test(entries[0].url)) throw new Error('请选择一个 HTTPS 平台分享链接');
-      this.webUrl = entries[0].url;
-      const host = /^https:\/\/([^/?#]+)/i.exec(this.webUrl);
-      this.webOrigin = host ? host[1] : '';
-      this.webController = new webview.WebviewController();
-      this.webEpoch++; this.webAllow = false; this.webGuid = ''; this.webId = ''; this.webPercent = 0;
-      this.webStatus = '在官方网页完成登录或提取码验证，然后允许一次下载。';
-      this.previewOpen = false; this.notice = ''; this.webOpen = true;
-    } catch (_) { this.notice = '网页授权下载仅接受一个已识别的 HTTPS 平台分享链接'; }
-  }
-  private closeWeb(): void {
-    if (this.webBusy) return;
-    this.webEpoch++; this.webAllow = false; this.webOpen = false; this.webUrl = ''; this.webOrigin = ''; this.webDelegate = undefined; this.webItem = undefined;
-  }
-  private setupWeb(): void {
-    const epoch = this.webEpoch;
-    const delegate = new webview.WebDownloadDelegate();
-    delegate.onBeforeDownload((item: webview.WebDownloadItem) => { this.beginWebDownload(item, epoch); });
-    delegate.onDownloadUpdated((item: webview.WebDownloadItem) => {
-      if (epoch !== this.webEpoch || item.getGuid() !== this.webGuid) return;
-      this.webItem = item;
-      const n = item.getPercentComplete(); this.webPercent = n < 0 ? 0 : Math.min(99, n);
-      if (this.service && this.webId) this.service.updateWeb(this.webId, item.getReceivedBytes(), item.getTotalBytes());
-    });
-    delegate.onDownloadFinish((item: webview.WebDownloadItem) => { this.endWebDownload(item, epoch, true); });
-    delegate.onDownloadFailed((item: webview.WebDownloadItem) => { this.endWebDownload(item, epoch, false); });
-    this.webDelegate = delegate; this.webController.setDownloadDelegate(delegate);
-  }
-  private async beginWebDownload(item: webview.WebDownloadItem, epoch: number): Promise<void> {
-    if (epoch !== this.webEpoch || !this.webOpen || !this.webAllow || this.webBusy || !this.service || !/^https:\/\//i.test(item.getUrl())) {
-      try { item.cancel(); } catch (_) {}
+
+  private async preview(): Promise<void> {
+    if (!this.service || !this.ready || this.busy) return;
+    if (!this.input.trim()) {
+      this.setNotice('请先粘贴分享文案或下载链接', true);
       return;
     }
-    this.webAllow = false; this.webBusy = true; this.webGuid = item.getGuid(); this.webItem = item;
-    this.webStatus = '正在准备网页下载'; this.webPercent = 0;
+    this.busy = true;
+    this.notice = '';
+    this.previewOpen = false;
+    const submitted = this.input;
     try {
-      const target: WebTarget = await this.service.beginWeb(item.getSuggestedFileName(), item.getTotalBytes());
-      if (epoch !== this.webEpoch || this.webGuid !== item.getGuid()) { await this.service.failWeb(target.id); try { item.cancel(); } catch (_) {} return; }
-      this.webId = target.id;
-      item.start(target.path); this.webStatus = '网页下载中';
-    } catch (_) {
-      try { item.cancel(); } catch (_) {}
-      if (this.webId && this.service) { try { await this.service.failWeb(this.webId); } catch (_) {} }
-      if (epoch !== this.webEpoch || this.webGuid !== item.getGuid()) return;
-      this.webBusy = false; this.webGuid = ''; this.webId = ''; this.webItem = undefined;
-      this.webStatus = '无法启动下载：检查文件名、已有文件或并发数量，再重新允许下载。';
+      const parsed = await resolveInputBatch(submitted);
+      if (this.input !== submitted) return;
+      const p = await this.service.preview(parsed);
+      if (this.input !== submitted) return;
+      this.specs = parsed;
+      this.previewScanned = p.scanned;
+      this.previewReady = p.candidates.length;
+      this.previewExisting = p.complete + p.active;
+      this.previewConflicts = p.conflicts.length;
+      animateTo({ duration: T.motion, curve: Curve.EaseOut }, () => {
+        this.previewOpen = true;
+      });
+    } catch (e) {
+      this.setNotice((e as Error).message || '无法解析输入', true);
+    } finally {
+      this.busy = false;
     }
   }
-  private async endWebDownload(item: webview.WebDownloadItem, epoch: number, success: boolean): Promise<void> {
-    if (epoch !== this.webEpoch || item.getGuid() !== this.webGuid) return;
-    const id = this.webId;
-    this.webGuid = ''; this.webId = ''; this.webItem = undefined;
+
+  private async confirm(): Promise<void> {
+    if (!this.service || this.busy || !this.previewOpen) return;
+    this.busy = true;
     try {
-      if (id && this.service) {
-        if (success && await this.service.finishWeb(id, item.getTotalBytes())) {
-          this.webPercent = 100; this.webStatus = '已完成，可在下载和文件页面查看并导出。';
-        } else if (success) { this.webStatus = '网页完成，但本地文件待确认。'; }
-        else { await this.service.failWeb(id); this.webStatus = '网页下载失败或取消，请重新发起。'; }
-      } else { this.webStatus = '网页下载未开始。'; }
-    } catch (_) { this.webStatus = '网页任务状态同步失败，请检查下载列表。'; }
-    finally { this.webBusy = false; }
+      const p: RecoveryPlan = await this.service.enqueue(this.specs);
+      this.previewOpen = false;
+      this.input = '';
+      this.inputCount = 0;
+      this.inputTags = [];
+      this.setNotice(`已加入下载队列：${p.candidates.length} 个文件`, false);
+      this.rows = this.service.list();
+      this.stats = summarize(this.rows);
+      this.batches = groupBatches(this.rows);
+      animateTo({ duration: T.motion, curve: Curve.EaseOut }, () => {
+        this.tab = 1;
+        this.batch = '';
+        this.filter = 0;
+        this.page = 0;
+      });
+    } catch (e) {
+      this.setNotice((e as Error).message || '入队失败', true);
+    } finally {
+      this.busy = false;
+    }
   }
-  private stopWeb(): void {
-    if (!this.webItem || !this.webBusy) return;
+
+  private async toggle(id: string): Promise<void> {
+    if (!this.service || this.busy) return;
+    this.busy = true;
     try {
-      this.webItem.cancel();
-      this.webStatus = '正在取消网页下载';
-    } catch (_) { this.webStatus = '取消未确认，等待浏览器状态回调。'; }
+      await this.service.toggle(id);
+      this.rows = this.service.list();
+      this.stats = summarize(this.rows);
+      this.batches = groupBatches(this.rows);
+    } catch (_) {
+      this.setNotice('操作未完成，请检查任务状态', true);
+    } finally {
+      this.busy = false;
+    }
   }
-  @Builder webPage() {
-    Column({space:8}) {
-      Row({space:8}) {
-        Button('返回').enabled(!this.webBusy).onClick(()=>{this.closeWeb();});
-        Text(this.webOrigin).fontSize(13).fontColor(T.muted).layoutWeight(1).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis});
-      }.width('100%').padding(8)
-      Text(this.webStatus).fontSize(13).fontColor(T.ink).width('100%').padding(8)
-      Row({space:8}) {
-        Button(this.webAllow ? '已允许一次下载' : '允许下一次网页下载').enabled(!this.webBusy && !this.webAllow).onClick(()=>{this.webAllow=true; this.webStatus='请点击官方网页的下载按钮。';})
-        if(this.webBusy) { Button('取消下载').onClick(()=>{this.stopWeb();}); }
-      }.padding(8)
-      if(this.webBusy || this.webPercent===100) { Progress({value:this.webPercent,total:100,type:ProgressType.Linear}).color(T.accent); }
-      Web({src:this.webUrl,controller:this.webController})
-        .javaScriptAccess(true).domStorageAccess(true).fileAccess(false).mixedMode(MixedMode.None)
-        .onControllerAttached(()=>{this.setupWeb();})
-        .onLoadIntercept((event)=>{
-          if (!event) return true;
-          const address=event.data.getRequestUrl();
-          return address !== 'about:blank' && !/^https:\/\//i.test(address);
-        })
-        .onPageBegin((event)=>{
-          if (!event) return;
-          const host=/^https:\/\/([^/?#]+)/i.exec(event.url);
-          this.webOrigin=host ? host[1] : '';
-        })
-        .layoutWeight(1).width('100%')
-    }.width('100%').height('100%').backgroundColor(T.surface)
+
+  private async retry(id: string): Promise<void> {
+    if (!this.service || this.busy) return;
+    this.busy = true;
+    try {
+      await this.service.retry(id);
+      this.rows = this.service.list();
+      this.stats = summarize(this.rows);
+      this.batches = groupBatches(this.rows);
+    } catch (_) {
+      this.setNotice('无法重试：目标文件已存在或原系统任务未释放', true);
+    } finally {
+      this.busy = false;
+    }
   }
-  private async preview(): Promise<void> { if (!this.service || !this.ready || this.busy) return; this.busy = true; this.notice = ''; this.previewOpen = false; const submitted = this.input; try { const parsed = await resolveInputBatch(submitted); if (this.input !== submitted) return; const p = await this.service.preview(parsed); if (this.input !== submitted) return; this.specs = parsed; this.previewText = `唯一文件 ${p.scanned} 个 · 已存在 ${p.complete} 个 · 队列中 ${p.active} 个 · 重复条目 ${p.duplicates} 个 · 冲突 ${p.conflicts.length} 个 · 待下载 ${p.candidates.length} 个`; this.previewOpen = true; } catch (e) { this.notice = (e as Error).message || '无法解析输入'; } finally { this.busy = false; } }
-  private async confirm(): Promise<void> { if (!this.service || this.busy || !this.previewOpen) return; this.busy = true; try { const p: RecoveryPlan = await this.service.enqueue(this.specs); this.previewOpen = false; this.input = ''; this.inputCount = 0; this.inputPlatforms = ''; this.notice = `已入队 ${p.candidates.length} 个文件`; this.rows = this.service.list(); this.stats = summarize(this.rows); this.batches = groupBatches(this.rows); this.tab = 1; this.batch = ''; this.page = 0; } catch (e) { this.notice = (e as Error).message || '入队失败'; } finally { this.busy = false; } }
-  private async toggle(id: string): Promise<void> { if (!this.service || this.busy) return; this.busy = true; try { await this.service.toggle(id); this.rows = this.service.list(); this.stats = summarize(this.rows); this.batches = groupBatches(this.rows); } catch (_) { this.notice = '操作未完成，请检查任务状态'; } finally { this.busy = false; } }
-  private async retry(id: string): Promise<void> { if (!this.service || this.busy) return; this.busy=true; try { await this.service.retry(id); this.rows=this.service.list();this.stats=summarize(this.rows);this.batches=groupBatches(this.rows); } catch (_) { this.notice='无法重试：目标文件已存在或原系统任务未释放'; } finally {this.busy=false;} }
-  private async exportFile(id: string): Promise<void> { if (!this.service || this.busy) return; this.busy = true; try { if (await this.service.export(id)) this.notice = '已导出文件'; } catch (_) { this.notice = '导出失败，请重新选择保存位置'; } finally { this.busy = false; } }
-  private displayState(t: DownloadTask): string { switch(t.status) { case TaskState.Pending: return '排队中'; case TaskState.Preparing: return '准备下载'; case TaskState.Running: return '下载中'; case TaskState.Waiting: return '等待网络或系统资源'; case TaskState.Paused: return '已暂停'; case TaskState.Completed: return '已完成'; case TaskState.Failed: return '失败'; default: return '状态待确认'; } }
-  private percent(t: DownloadTask): number { return t.status === TaskState.Completed ? 100 : (t.total > 0 ? Math.max(0,Math.min(99,Math.floor(t.received * 100 / t.total))) : 0); }
-  private visible(): DownloadTask[] { return this.rows.filter((t: DownloadTask) => this.tab === 2 ? t.status === TaskState.Completed : (this.batch === '' || t.batchId === this.batch) && (this.filter === 0 || (this.filter === 1 && t.status !== TaskState.Completed && t.status !== TaskState.Failed) || (this.filter === 2 && t.status === TaskState.Completed) || (this.filter === 3 && t.status === TaskState.Failed))); }
-  @Builder nav() { Flex({direction: this.wide ? FlexDirection.Column : FlexDirection.Row, justifyContent: FlexAlign.SpaceEvenly}) { ForEach(this.labels,(label: string,index: number) => { Button(label).type(ButtonType.Normal).borderRadius(16).backgroundColor(this.tab === index ? T.progress : Color.Transparent).fontColor(this.tab === index ? T.accent : T.muted).fontSize(15).height(48).onClick(() => { animateTo({duration:T.motion,curve:Curve.EaseOut},() => {this.tab=index; this.page=0; this.batch='';}); }); },(label: string) => label) }.padding(8).backgroundColor(T.surface).width(this.wide ? 132 : '100%').height(this.wide ? '100%' : 64) }
-  @Builder stat(label: string, value: number) { Column({space:8}) { Text(value.toString()).fontSize(36).fontWeight(FontWeight.Bold).fontColor(T.ink); Text(label).fontSize(14).fontColor(T.muted); }.alignItems(HorizontalAlign.Start).padding(T.padding).backgroundColor(T.surface).borderRadius(T.radius).layoutWeight(1) }
-  @Builder home() { Scroll() { Column({space:T.gap}) { Text('FlowGet').fontSize(36).fontWeight(FontWeight.Bold).fontColor(T.ink); Column({space:12}) { Text('新建下载').fontSize(24).fontWeight(FontWeight.Bold).fontColor(T.ink); Text('可直接粘贴带中文说明的分享文本，自动分离多个链接。也支持 URL + Tab + 相对路径 + Tab + 字节大小。').fontSize(14).fontColor(T.muted); TextArea({placeholder:'粘贴下载链接',text:this.input}).height(120).backgroundColor(T.background).borderRadius(12).onChange((value:string)=>{this.inputChanged(value);}); Text('已识别 ' + this.inputCount.toString() + ' 个链接').fontSize(13).fontColor(T.accent); if(this.inputPlatforms) { Text(this.inputPlatforms).fontSize(12).fontColor(T.muted); } Text('路径示例：资料/文件.zip').fontSize(12).fontColor(T.muted); Button(this.busy ? '正在检查…' : '解析并检查').width('100%').height(48).backgroundColor(T.ink).enabled(this.ready && !this.busy).onClick(()=>{this.preview();}); Button('网页授权下载').width('100%').height(44).backgroundColor(T.surface).fontColor(T.accent).enabled(this.ready && !this.busy && this.inputCount===1).onClick(()=>{this.openWeb();}); if(this.previewOpen) { Text(this.previewText).fontSize(14).fontColor(T.ink); Row({space:12}) { Button('取消').backgroundColor(T.line).fontColor(T.ink).onClick(()=>{this.previewOpen=false;}); Button('确认下载').backgroundColor(T.ink).enabled(!this.busy).onClick(()=>{this.confirm();}); } } }.alignItems(HorizontalAlign.Start).padding(T.padding).width('100%').backgroundColor(T.surface).borderRadius(T.radius); Row({space:T.gap}) { this.stat('活动任务',this.stats.active); this.stat('排队文件',this.stats.waiting); }.width('100%'); Row({space:T.gap}) { this.stat('已完成',this.stats.completed); this.stat('失败',this.stats.failed); }.width('100%'); Text('系统托管下载 · 当前原型默认最多同时提交 3 个任务').fontSize(13).fontColor(T.muted); }.alignItems(HorizontalAlign.Start).width('100%').padding(T.padding) }.layoutWeight(1) }
-  @Builder taskRow(t: DownloadTask) { Stack({alignContent:Alignment.Start}) { Row().height('100%').width(`${this.percent(t)}%`).backgroundColor(T.progress); Column({space:6}) { Text(t.relativePath).fontSize(16).fontColor(T.ink).maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis}); Text(`${this.displayState(t)} · ${t.total >= 0 ? this.percent(t)+'%' : '大小未知'} · 批次 ${t.batchId.slice(0,8)}`).fontSize(12).fontColor(T.muted); if(t.error) { Text(t.error).fontSize(12).fontColor(T.error); } Row({space:8}) { if(t.status===TaskState.Completed) { Button('导出').fontSize(13).height(36).backgroundColor(T.ink).onClick(()=>{this.exportFile(t.id);}); } else if(t.status===TaskState.Failed && t.provider!=='web') { Button('重试').fontSize(13).height(36).backgroundColor(T.ink).onClick(()=>{this.retry(t.id);}); } else if(t.provider!=='web' && (t.status===TaskState.Pending || t.status===TaskState.Paused || t.status===TaskState.Running || t.status===TaskState.Waiting)) { Button(t.status===TaskState.Paused?'继续':'暂停').fontSize(13).height(36).backgroundColor(T.ink).onClick(()=>{this.toggle(t.id);}); } } }.alignItems(HorizontalAlign.Start).padding(12).width('100%'); }.width('100%').height(128).clip(true).border({width:{bottom:1},color:T.line}) }
-  @Builder pagination(count: number) { Row({space:12}) { Button('上一页').enabled(this.page>0).onClick(()=>{this.page--;}); Text(`${this.page+1} / ${Math.max(1,Math.ceil(count/50))}`).fontColor(T.muted); Button('下一页').enabled((this.page+1)*50<count).onClick(()=>{this.page++;}); }.width('100%').justifyContent(FlexAlign.Center) }
-  @Builder downloads() { Column({space:12}) { Text(this.tab===2?'文件':'下载').fontSize(30).fontWeight(FontWeight.Bold).fontColor(T.ink); if(this.tab===1) { if(this.batch!=='') { Button('返回全部批次').backgroundColor(T.surface).fontColor(T.ink).onClick(()=>{this.batch='';this.page=0;}); } Text(`${this.stats.completed}/${this.stats.total} 已完成 · ${this.stats.failed} 失败 · ${this.stats.unknown} 待确认`).fontSize(14).fontColor(T.muted); Progress({value:batchPercent(this.stats),total:100,type:ProgressType.Linear}).color(T.accent); if(this.batch!=='') { Row({space:8}) { ForEach(['全部','未完成','完成','失败'],(label:string,index:number)=>{ Button(label).fontSize(12).height(36).backgroundColor(this.filter===index?T.ink:T.surface).fontColor(this.filter===index?Color.White:T.ink).onClick(()=>{this.filter=index; this.page=0;}); },(label:string)=>label) } } } if(this.tab===1 && this.batch==='') { List({space:8}) { ForEach(this.batches.slice(this.page*50,(this.page+1)*50),(item:BatchSummary)=>{ ListItem(){ Column({space:8}) { Text(item.title).fontSize(18).fontWeight(FontWeight.Medium).fontColor(T.ink).maxLines(1).textOverflow({overflow:TextOverflow.Ellipsis}); Text(`独立批次 ${item.id.slice(0,8)} · ${item.stats.completed}/${item.stats.total} 已完成 · ${item.stats.failed} 失败`).fontSize(13).fontColor(T.muted); Progress({value:batchPercent(item.stats),total:100,type:ProgressType.Linear}).color(T.accent); }.alignItems(HorizontalAlign.Start).padding(16).width('100%').backgroundColor(T.surface).borderRadius(12).onClick(()=>{this.batch=item.id;this.page=0;}); } },(item:BatchSummary)=>item.id+':'+item.stats.completed+':'+item.stats.failed+':'+item.stats.active+':'+item.stats.total) }.layoutWeight(1).width('100%'); if(this.batches.length===0) { Text('还没有下载批次').fontColor(T.muted); } this.pagination(this.batches.length); } else if(this.visible().length===0) { Text('这里还没有文件。').fontColor(T.muted).padding(16); Button('新建下载').backgroundColor(T.ink).onClick(()=>{this.tab=0;}); } else { List({space:0}) { ForEach(this.visible().slice(this.page*50,(this.page+1)*50),(task:DownloadTask)=>{ ListItem(){ this.taskRow(task); } },(task:DownloadTask)=>task.id+':'+task.updatedAt.toString()) }.layoutWeight(1).width('100%'); this.pagination(this.visible().length); } }.alignItems(HorizontalAlign.Start).padding(T.padding).width('100%').layoutWeight(1) }
-  @Builder body() { Column(){ if(this.notice) { Text(this.notice).fontSize(13).fontColor(T.muted).padding(12).width('100%'); } if(this.tab===0) { this.home(); } else if(this.tab===1 || this.tab===2) { this.downloads(); } else { Column({space:12}) { Text('账号').fontSize(30).fontWeight(FontWeight.Bold); Text('支持平台识别与官方网页授权下载。夸克及 UC 游客、GitHub Release、普通 B 站、Dropbox、PeerTube 自动解析处于测试阶段；其余平台通过官方网页操作，暂不提供账号凭证导出。').fontColor(T.muted); Text('FlowGet 0.0.1-dev · 开发测试版').fontColor(T.muted); }.alignItems(HorizontalAlign.Start).padding(T.padding).layoutWeight(1).width('100%'); } }.layoutWeight(1).height('100%') }
-  build() { if(this.webOpen) { this.webPage(); } else { Flex({direction:this.wide?FlexDirection.Row:FlexDirection.Column}) { if(this.wide) { this.nav(); } this.body(); if(!this.wide) { this.nav(); } }.width('100%').height('100%').backgroundColor(T.background).onAreaChange((oldArea:Area,newArea:Area)=>{this.wide=Number(newArea.width)>=720;}) } }
+
+  private async exportFile(id: string): Promise<void> {
+    if (!this.service || this.busy) return;
+    this.busy = true;
+    try {
+      if (await this.service.export(id)) this.setNotice('已导出到所选位置', false);
+    } catch (_) {
+      this.setNotice('导出失败，请重新选择保存位置', true);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private jumpDownloads(filterIndex: number): void {
+    animateTo({ duration: T.motion, curve: Curve.EaseOut }, () => {
+      this.tab = 1;
+      this.batch = this.batches.length > 0 ? this.batches[0].id : '';
+      this.filter = filterIndex;
+      this.page = 0;
+    });
+  }
+
+  private formatBytes(bytes: number): string {
+    if (bytes < 0) return '大小未知';
+    if (bytes < 1024) return bytes.toString() + ' B';
+    if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+    if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' MB';
+    return (bytes / 1073741824).toFixed(2) + ' GB';
+  }
+
+  private fileExt(path: string): string {
+    const idx = path.lastIndexOf('.');
+    if (idx < 0 || idx >= path.length - 1) return 'FILE';
+    const ext = path.substring(idx + 1).toUpperCase();
+    return ext.length <= 5 ? ext : 'FILE';
+  }
+
+  private displayState(t: DownloadTask): string {
+    switch (t.status) {
+      case TaskState.Pending: return '排队中';
+      case TaskState.Preparing: return '准备中';
+      case TaskState.Running: return '下载中';
+      case TaskState.Waiting: return '等待网络';
+      case TaskState.Paused: return '已暂停';
+      case TaskState.Completed: return '已完成';
+      case TaskState.Failed: return '失败';
+      default: return '待确认';
+    }
+  }
+
+  private stateColor(t: DownloadTask): string {
+    if (t.status === TaskState.Completed) return T.success;
+    if (t.status === TaskState.Failed) return T.error;
+    if (t.status === TaskState.Running || t.status === TaskState.Preparing) return T.accent;
+    if (t.status === TaskState.Waiting || t.status === TaskState.Unknown) return T.warning;
+    return T.muted;
+  }
+
+  private stateBg(t: DownloadTask): string {
+    if (t.status === TaskState.Completed) return T.successBg;
+    if (t.status === TaskState.Failed) return T.errorBg;
+    if (t.status === TaskState.Running || t.status === TaskState.Preparing) return T.progress;
+    if (t.status === TaskState.Waiting || t.status === TaskState.Unknown) return T.warningBg;
+    return T.surfaceAlt;
+  }
+
+  private percent(t: DownloadTask): number {
+    return t.status === TaskState.Completed ? 100 : (t.total > 0 ? Math.max(0, Math.min(99, Math.floor(t.received * 100 / t.total))) : 0);
+  }
+
+  private visible(): DownloadTask[] {
+    return this.rows.filter((t: DownloadTask) => this.tab === 2
+      ? t.status === TaskState.Completed
+      : (this.batch === '' || t.batchId === this.batch) && (
+        this.filter === 0
+        || (this.filter === 1 && t.status !== TaskState.Completed && t.status !== TaskState.Failed)
+        || (this.filter === 2 && t.status === TaskState.Completed)
+        || (this.filter === 3 && t.status === TaskState.Failed)
+      ));
+  }
+
+  private recentTasks(): DownloadTask[] {
+    return this.rows.slice().sort((a: DownloadTask, b: DownloadTask) => b.updatedAt - a.updatedAt).slice(0, 3);
+  }
+
+  private completedBytes(): number {
+    let total = 0;
+    for (const r of this.rows) {
+      if (r.status === TaskState.Completed && r.total > 0) total += r.total;
+    }
+    return total;
+  }
+
+  @Builder nav() {
+    if (this.wide) {
+      Column({ space: 8 }) {
+        Column({ space: 4 }) {
+          Text('FlowGet').fontSize(22).fontWeight(FontWeight.Bold).fontColor(T.ink);
+          Text('1.0.0').fontSize(11).fontColor(T.accent)
+            .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+            .backgroundColor(T.progress).borderRadius(999);
+        }.alignItems(HorizontalAlign.Start).width('100%').padding({ left: 12, top: 12, bottom: 16 });
+        ForEach(this.labels, (label: string, index: number) => {
+          Button(label).type(ButtonType.Normal).width('100%').height(T.touchMin).borderRadius(T.radiusSm)
+            .backgroundColor(this.tab === index ? T.progress : Color.Transparent)
+            .fontColor(this.tab === index ? T.accent : T.muted)
+            .fontWeight(this.tab === index ? FontWeight.Medium : FontWeight.Normal)
+            .fontSize(15)
+            .onClick(() => {
+              animateTo({ duration: T.motionNav, curve: Curve.EaseOut }, () => {
+                this.tab = index;
+                this.page = 0;
+                this.batch = '';
+              });
+            });
+        }, (label: string) => label)
+        Blank()
+        Text(this.stats.active > 0 ? `${this.stats.active} 个下载中` : '空闲')
+          .fontSize(12).fontColor(this.stats.active > 0 ? T.accent : T.muted).padding({ left: 12, bottom: 12 });
+      }.alignItems(HorizontalAlign.Start).padding(12).backgroundColor(T.surface)
+        .border({ width: { right: 1 }, color: T.line }).width(168).height('100%')
+    } else {
+      Row() {
+        ForEach(this.labels, (label: string, index: number) => {
+          Button(label).type(ButtonType.Normal).layoutWeight(1).height(T.touchMin).borderRadius(T.radiusMd)
+            .backgroundColor(this.tab === index ? T.progress : Color.Transparent)
+            .fontColor(this.tab === index ? T.accent : T.muted)
+            .fontWeight(this.tab === index ? FontWeight.Medium : FontWeight.Normal)
+            .fontSize(14)
+            .onClick(() => {
+              animateTo({ duration: T.motionNav, curve: Curve.EaseOut }, () => {
+                this.tab = index;
+                this.page = 0;
+                this.batch = '';
+              });
+            });
+        }, (label: string) => label)
+      }.padding({ left: 12, right: 12, top: 8, bottom: 8 }).backgroundColor(T.surface)
+        .border({ width: { top: 1 }, color: T.line }).width('100%').height(64)
+    }
+  }
+
+  @Builder statCard(label: string, value: number, accentColor: string, filterIndex: number) {
+    Column({ space: 6 }) {
+      Text(value.toString()).fontSize(32).fontWeight(FontWeight.Bold).fontColor(value > 0 ? accentColor : T.ink);
+      Text(label).fontSize(13).fontColor(T.muted);
+    }.alignItems(HorizontalAlign.Start).padding(20).backgroundColor(T.surface)
+      .borderRadius(T.radius).layoutWeight(1)
+      .onClick(() => { this.jumpDownloads(filterIndex); })
+  }
+
+  @Builder home() {
+    Scroll() {
+      Column({ space: T.gap }) {
+        Row({ space: 10 }) {
+          Text('FlowGet').fontSize(32).fontWeight(FontWeight.Bold).fontColor(T.ink);
+          Text('1.0.0').fontSize(12).fontWeight(FontWeight.Medium).fontColor(T.accent)
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+            .backgroundColor(T.progress).borderRadius(999);
+          Blank()
+          Text(this.stats.active > 0 ? `下载中 ${this.stats.active}` : '就绪')
+            .fontSize(12).fontColor(this.stats.active > 0 ? T.accent : T.success)
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+            .backgroundColor(this.stats.active > 0 ? T.progress : T.successBg).borderRadius(999);
+        }.width('100%').alignItems(VerticalAlign.Center);
+
+        // 链接解析主卡片（2x1 大卡片）
+        Column({ space: 14 }) {
+          Row() {
+            Text('新建下载').fontSize(20).fontWeight(FontWeight.Bold).fontColor(T.ink);
+            Blank()
+            if (this.input.length > 0) {
+              Text('清空').fontSize(13).fontColor(T.muted).padding({ left: 8, right: 4, top: 4, bottom: 4 })
+                .onClick(() => { this.inputChanged(''); this.notice = ''; });
+            }
+          }.width('100%');
+
+          Text('直接粘贴抖音、快手、微博、小红书、B 站、夸克、UC 或直链分享文案，自动分离链接并去除埋点。')
+            .fontSize(13).fontColor(T.muted).lineHeight(19);
+
+          TextArea({ placeholder: '粘贴分享文案或下载链接…', text: this.input })
+            .height(112).backgroundColor(T.background).borderRadius(T.radiusSm)
+            .fontSize(14).fontColor(T.ink).placeholderColor(T.muted)
+            .onChange((value: string) => { this.inputChanged(value); });
+
+          Row({ space: 8 }) {
+            Text(this.inputCount > 0 ? `已识别 ${this.inputCount} 个链接` : '等待粘贴链接')
+              .fontSize(12).fontWeight(FontWeight.Medium)
+              .fontColor(this.inputCount > 0 ? T.accent : T.muted);
+            ForEach(this.inputTags, (tag: string) => {
+              Text(tag).fontSize(11).fontColor(T.accent)
+                .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+                .backgroundColor(T.progress).borderRadius(999);
+            }, (tag: string) => tag)
+          }.width('100%');
+
+          Button() {
+            Row({ space: 8 }) {
+              if (this.busy) {
+                LoadingProgress().width(18).height(18).color(Color.White);
+              }
+              Text(this.busy ? '正在解析…' : '解析并检查')
+                .fontSize(15).fontWeight(FontWeight.Medium).fontColor(Color.White);
+            }
+          }.width('100%').height(T.touchMin).borderRadius(T.radiusSm)
+            .backgroundColor(T.ink).enabled(this.ready && !this.busy)
+            .onClick(() => { this.preview(); });
+
+          if (this.previewOpen) {
+            Column({ space: 12 }) {
+              Row({ space: 8 }) {
+                Column({ space: 2 }) {
+                  Text(this.previewReady.toString()).fontSize(20).fontWeight(FontWeight.Bold).fontColor(T.accent);
+                  Text('待下载').fontSize(11).fontColor(T.muted);
+                }.layoutWeight(1).alignItems(HorizontalAlign.Center);
+                Column({ space: 2 }) {
+                  Text(this.previewScanned.toString()).fontSize(20).fontWeight(FontWeight.Bold).fontColor(T.ink);
+                  Text('解析总数').fontSize(11).fontColor(T.muted);
+                }.layoutWeight(1).alignItems(HorizontalAlign.Center);
+                Column({ space: 2 }) {
+                  Text(this.previewExisting.toString()).fontSize(20).fontWeight(FontWeight.Bold).fontColor(T.success);
+                  Text('已存在').fontSize(11).fontColor(T.muted);
+                }.layoutWeight(1).alignItems(HorizontalAlign.Center);
+                Column({ space: 2 }) {
+                  Text(this.previewConflicts.toString()).fontSize(20).fontWeight(FontWeight.Bold)
+                    .fontColor(this.previewConflicts > 0 ? T.error : T.muted);
+                  Text('冲突').fontSize(11).fontColor(T.muted);
+                }.layoutWeight(1).alignItems(HorizontalAlign.Center);
+              }.width('100%').padding(12).backgroundColor(T.background).borderRadius(T.radiusSm);
+
+              Row({ space: 12 }) {
+                Button('取消').layoutWeight(1).height(44).borderRadius(T.radiusSm)
+                  .backgroundColor(T.surfaceAlt).fontColor(T.ink)
+                  .onClick(() => { this.previewOpen = false; });
+                Button('确认下载').layoutWeight(2).height(44).borderRadius(T.radiusSm)
+                  .backgroundColor(T.accent).fontColor(Color.White)
+                  .enabled(!this.busy && this.previewReady > 0 && this.previewConflicts === 0)
+                  .onClick(() => { this.confirm(); });
+              }.width('100%');
+            }.width('100%').padding({ top: 4 });
+          }
+        }.alignItems(HorizontalAlign.Start).padding(T.padding).width('100%')
+          .backgroundColor(T.surface).borderRadius(T.radius);
+
+        // 便当格统计卡片（窄屏 2x2，宽屏 4x1）
+        if (this.wide) {
+          Row({ space: T.gap }) {
+            this.statCard('活动任务', this.stats.active, T.accent, 1);
+            this.statCard('排队文件', this.stats.waiting, T.ink, 1);
+            this.statCard('已完成', this.stats.completed, T.success, 2);
+            this.statCard('失败', this.stats.failed, T.error, 3);
+          }.width('100%');
+        } else {
+          Row({ space: T.gap }) {
+            this.statCard('活动任务', this.stats.active, T.accent, 1);
+            this.statCard('排队文件', this.stats.waiting, T.ink, 1);
+          }.width('100%');
+          Row({ space: T.gap }) {
+            this.statCard('已完成', this.stats.completed, T.success, 2);
+            this.statCard('失败', this.stats.failed, T.error, 3);
+          }.width('100%');
+        }
+
+        // 最近下载卡片（2x1）
+        Column({ space: 12 }) {
+          Row() {
+            Text('最近下载').fontSize(16).fontWeight(FontWeight.Bold).fontColor(T.ink);
+            Blank()
+            if (this.rows.length > 0) {
+              Text('查看全部').fontSize(13).fontColor(T.accent)
+                .onClick(() => { this.tab = 1; this.batch = ''; this.page = 0; });
+            }
+          }.width('100%');
+          if (this.recentTasks().length === 0) {
+            Text('暂无下载记录，粘贴链接即可开始。').fontSize(13).fontColor(T.muted).padding({ top: 4, bottom: 4 });
+          } else {
+            ForEach(this.recentTasks(), (item: DownloadTask) => {
+              Row({ space: 10 }) {
+                Column({ space: 4 }) {
+                  Text(item.relativePath).fontSize(14).fontColor(T.ink).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                  Text(`${this.displayState(item)} · ${this.formatBytes(item.total)}`).fontSize(12).fontColor(T.muted);
+                }.alignItems(HorizontalAlign.Start).layoutWeight(1);
+                Text(`${this.percent(item)}%`).fontSize(12).fontWeight(FontWeight.Medium)
+                  .fontColor(this.stateColor(item))
+                  .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                  .backgroundColor(this.stateBg(item)).borderRadius(999);
+              }.width('100%').padding(12).backgroundColor(T.background).borderRadius(T.radiusSm)
+                .onClick(() => { this.tab = 1; this.batch = item.batchId; this.filter = 0; this.page = 0; });
+            }, (item: DownloadTask) => item.id + ':' + item.updatedAt.toString())
+          }
+        }.alignItems(HorizontalAlign.Start).padding(T.padding).width('100%')
+          .backgroundColor(T.surface).borderRadius(T.radius);
+
+        Text('系统托管引擎 · 默认 3 并发 · 路径自动去重，不覆盖已有文件')
+          .fontSize(12).fontColor(T.muted).padding({ left: 4, bottom: 8 });
+      }.alignItems(HorizontalAlign.Start).width('100%').padding(this.wide ? T.padding : 16)
+    }.layoutWeight(1).scrollBar(BarState.Auto)
+  }
+
+  @Builder taskRow(t: DownloadTask) {
+    Column() {
+      Stack({ alignContent: Alignment.Start }) {
+        // Progress Fill 进度底色
+        Row().height('100%').width(`${this.percent(t)}%`)
+          .backgroundColor(t.status === TaskState.Completed ? T.successBg : (t.status === TaskState.Failed ? T.errorBg : T.progress))
+          .opacity(t.status === TaskState.Completed ? 0.35 : 0.75);
+        Row({ space: 10 }) {
+          // 左侧语义状态色条
+          Row().width(4).height(56).borderRadius(2).backgroundColor(this.stateColor(t));
+          Column({ space: 4 }) {
+            Text(t.relativePath).fontSize(15).fontWeight(FontWeight.Medium).fontColor(T.ink)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+            Row({ space: 8 }) {
+              Text(this.displayState(t)).fontSize(11).fontWeight(FontWeight.Medium)
+                .fontColor(this.stateColor(t)).padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .backgroundColor(this.stateBg(t)).borderRadius(6);
+              Text(t.total >= 0 ? `${this.percent(t)}% · ${this.formatBytes(t.received)} / ${this.formatBytes(t.total)}` : '大小未知')
+                .fontSize(12).fontColor(T.muted).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+            }.width('100%');
+            if (t.error) {
+              Text(t.error).fontSize(12).fontColor(T.error).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+            }
+          }.alignItems(HorizontalAlign.Start).layoutWeight(1);
+
+          // 右侧操作按钮
+          if (t.status === TaskState.Completed) {
+            Button('导出').fontSize(13).height(38).borderRadius(10).backgroundColor(T.ink).fontColor(Color.White)
+              .onClick(() => { this.exportFile(t.id); });
+          } else if (t.status === TaskState.Failed) {
+            Button('重试').fontSize(13).height(38).borderRadius(10).backgroundColor(T.error).fontColor(Color.White)
+              .onClick(() => { this.retry(t.id); });
+          } else if (t.status === TaskState.Pending || t.status === TaskState.Paused || t.status === TaskState.Running || t.status === TaskState.Waiting) {
+            Button(t.status === TaskState.Paused ? '继续' : '暂停').fontSize(13).height(38).borderRadius(10)
+              .backgroundColor(t.status === TaskState.Paused ? T.accent : T.surfaceAlt)
+              .fontColor(t.status === TaskState.Paused ? Color.White : T.ink)
+              .onClick(() => { this.toggle(t.id); });
+          }
+        }.padding({ left: 12, right: 14, top: 14, bottom: 14 }).width('100%').alignItems(VerticalAlign.Center);
+      }.width('100%').backgroundColor(T.surface).clip(true)
+        .onClick(() => {
+          animateTo({ duration: T.motionFast, curve: Curve.EaseOut }, () => {
+            this.peekId = this.peekId === t.id ? '' : t.id;
+          });
+        });
+
+      // Peek 详情抽屉
+      if (this.peekId === t.id) {
+        Column({ space: 4 }) {
+          Text(`来源：${t.provider}   ·   批次：${t.batchId.slice(0, 8)}`).fontSize(12).fontColor(T.muted);
+          Text(`路径：${t.relativePath}`).fontSize(12).fontColor(T.muted);
+          if (t.error) {
+            Text(`原因：${t.error}`).fontSize(12).fontColor(T.error);
+          }
+        }.alignItems(HorizontalAlign.Start).width('100%')
+          .padding({ left: 24, right: 16, top: 10, bottom: 12 })
+          .backgroundColor(T.background);
+      }
+    }.width('100%').border({ width: { bottom: 1 }, color: T.line })
+  }
+
+  @Builder fileRow(t: DownloadTask) {
+    Row({ space: 12 }) {
+      Text(this.fileExt(t.relativePath)).fontSize(11).fontWeight(FontWeight.Bold).fontColor(T.accent)
+        .width(46).height(46).textAlign(TextAlign.Center).backgroundColor(T.progress).borderRadius(T.radiusSm);
+      Column({ space: 4 }) {
+        Text(t.relativePath).fontSize(15).fontWeight(FontWeight.Medium).fontColor(T.ink)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        Text(`${this.formatBytes(t.total)} · 来源 ${t.provider}`).fontSize(12).fontColor(T.muted);
+      }.alignItems(HorizontalAlign.Start).layoutWeight(1);
+      Button('导出').fontSize(13).height(38).borderRadius(10).backgroundColor(T.ink).fontColor(Color.White)
+        .onClick(() => { this.exportFile(t.id); });
+    }.width('100%').padding(14).backgroundColor(T.surface).borderRadius(T.radiusMd)
+  }
+
+  @Builder pagination(count: number) {
+    if (count > 50) {
+      Row({ space: 12 }) {
+        Button('上一页').height(38).borderRadius(10).backgroundColor(T.surface).fontColor(T.ink)
+          .enabled(this.page > 0).onClick(() => { this.page--; });
+        Text(`${this.page + 1} / ${Math.max(1, Math.ceil(count / 50))}`).fontSize(13).fontColor(T.muted);
+        Button('下一页').height(38).borderRadius(10).backgroundColor(T.surface).fontColor(T.ink)
+          .enabled((this.page + 1) * 50 < count).onClick(() => { this.page++; });
+      }.width('100%').justifyContent(FlexAlign.Center).padding({ top: 4 })
+    }
+  }
+
+  @Builder downloads() {
+    Column({ space: T.gap }) {
+      Row() {
+        Text(this.tab === 2 ? '文件' : '下载').fontSize(30).fontWeight(FontWeight.Bold).fontColor(T.ink);
+        Blank()
+        if (this.tab === 1 && this.batch !== '') {
+          Button('全部批次').fontSize(13).height(36).borderRadius(10)
+            .backgroundColor(T.surface).fontColor(T.ink)
+            .onClick(() => { this.batch = ''; this.page = 0; });
+        }
+      }.width('100%').alignItems(VerticalAlign.Center);
+
+      if (this.tab === 1) {
+        Column({ space: 10 }) {
+          Row() {
+            Text(`${batchPercent(this.stats)}%`).fontSize(26).fontWeight(FontWeight.Bold).fontColor(T.ink);
+            Blank()
+            Text(`${this.stats.completed}/${this.stats.total} 完成 · ${this.stats.active} 进行中 · ${this.stats.failed} 失败`)
+              .fontSize(12).fontColor(T.muted);
+          }.width('100%').alignItems(VerticalAlign.Bottom);
+          Progress({ value: batchPercent(this.stats), total: 100, type: ProgressType.Linear })
+            .color(T.accent).backgroundColor(T.progress).height(6).borderRadius(3);
+          if (this.batch !== '') {
+            Row({ space: 8 }) {
+              ForEach(['全部', '未完成', '完成', '失败'], (label: string, index: number) => {
+                Button(label).fontSize(12).height(34).borderRadius(999)
+                  .backgroundColor(this.filter === index ? T.ink : T.background)
+                  .fontColor(this.filter === index ? Color.White : T.ink)
+                  .onClick(() => {
+                    animateTo({ duration: T.motionFast, curve: Curve.EaseOut }, () => {
+                      this.filter = index;
+                      this.page = 0;
+                    });
+                  });
+              }, (label: string) => label)
+            }.width('100%').padding({ top: 2 });
+          }
+        }.padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radius);
+      } else {
+        Row() {
+          Text(`共 ${this.stats.completed} 个已完成文件`).fontSize(13).fontColor(T.muted);
+          Blank()
+          Text(`总计 ${this.formatBytes(this.completedBytes())}`).fontSize(13).fontWeight(FontWeight.Medium).fontColor(T.ink);
+        }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
+          .backgroundColor(T.surface).borderRadius(T.radiusMd);
+      }
+
+      if (this.tab === 1 && this.batch === '') {
+        if (this.batches.length === 0) {
+          Column({ space: 12 }) {
+            Text('还没有下载批次').fontSize(16).fontWeight(FontWeight.Medium).fontColor(T.ink);
+            Text('在首页粘贴链接即可创建独立下载批次。').fontSize(13).fontColor(T.muted);
+            Button('去新建下载').height(44).borderRadius(T.radiusSm).backgroundColor(T.ink).fontColor(Color.White)
+              .onClick(() => { this.tab = 0; });
+          }.alignItems(HorizontalAlign.Center).justifyContent(FlexAlign.Center)
+            .width('100%').layoutWeight(1).backgroundColor(T.surface).borderRadius(T.radius);
+        } else {
+          List({ space: 10 }) {
+            ForEach(this.batches.slice(this.page * 50, (this.page + 1) * 50), (item: BatchSummary) => {
+              ListItem() {
+                Column({ space: 10 }) {
+                  Row() {
+                    Text(item.title).fontSize(16).fontWeight(FontWeight.Medium).fontColor(T.ink)
+                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
+                    Text(`${batchPercent(item.stats)}%`).fontSize(13).fontWeight(FontWeight.Medium)
+                      .fontColor(item.stats.failed > 0 ? T.error : (item.stats.completed === item.stats.total ? T.success : T.accent));
+                  }.width('100%');
+                  Text(`批次 ${item.id.slice(0, 8)} · ${item.stats.completed}/${item.stats.total} 已完成 · ${item.stats.failed} 失败`)
+                    .fontSize(12).fontColor(T.muted);
+                  Progress({ value: batchPercent(item.stats), total: 100, type: ProgressType.Linear })
+                    .color(item.stats.failed > 0 ? T.error : T.accent).backgroundColor(T.progress).height(5);
+                }.alignItems(HorizontalAlign.Start).padding(16).width('100%')
+                  .backgroundColor(T.surface).borderRadius(T.radiusMd)
+                  .onClick(() => { this.batch = item.id; this.filter = 0; this.page = 0; });
+              }
+            }, (item: BatchSummary) => item.id + ':' + item.stats.completed + ':' + item.stats.failed + ':' + item.stats.active + ':' + item.stats.total)
+          }.layoutWeight(1).width('100%');
+          this.pagination(this.batches.length);
+        }
+      } else if (this.visible().length === 0) {
+        Column({ space: 12 }) {
+          Text(this.tab === 2 ? '还没有已完成的文件' : '当前筛选下没有任务').fontSize(16).fontWeight(FontWeight.Medium).fontColor(T.ink);
+          Button('新建下载').height(44).borderRadius(T.radiusSm).backgroundColor(T.ink).fontColor(Color.White)
+            .onClick(() => { this.tab = 0; });
+        }.alignItems(HorizontalAlign.Center).justifyContent(FlexAlign.Center)
+          .width('100%').layoutWeight(1).backgroundColor(T.surface).borderRadius(T.radius);
+      } else if (this.tab === 2) {
+        List({ space: 10 }) {
+          ForEach(this.visible().slice(this.page * 50, (this.page + 1) * 50), (task: DownloadTask) => {
+            ListItem() { this.fileRow(task); }
+          }, (task: DownloadTask) => task.id + ':' + task.updatedAt.toString())
+        }.layoutWeight(1).width('100%');
+        this.pagination(this.visible().length);
+      } else {
+        List({ space: 0 }) {
+          ForEach(this.visible().slice(this.page * 50, (this.page + 1) * 50), (task: DownloadTask) => {
+            ListItem() { this.taskRow(task); }
+          }, (task: DownloadTask) => task.id + ':' + task.updatedAt.toString() + ':' + (this.peekId === task.id ? '1' : '0'))
+        }.layoutWeight(1).width('100%').borderRadius(T.radiusMd).clip(true);
+        this.pagination(this.visible().length);
+      }
+    }.alignItems(HorizontalAlign.Start).padding(this.wide ? T.padding : 16).width('100%').layoutWeight(1)
+  }
+
+  private async saveAccount(key: string): Promise<void> {
+    try {
+      if (!this.accountDraft.trim()) { this.setNotice('请先粘贴 Cookie 内容', true); return; }
+      await setAccountCookie(key, this.accountDraft);
+      this.editingAccount = '';
+      this.accountDraft = '';
+      this.accountVersion++;
+      this.setNotice('已保存该平台 Cookie（仅存于本机应用沙箱）', false);
+    } catch (e) {
+      this.setNotice((e as Error).message || '保存 Cookie 失败', true);
+    }
+  }
+
+  private async removeAccount(key: string): Promise<void> {
+    try {
+      await clearAccountCookie(key);
+      if (this.editingAccount === key) { this.editingAccount = ''; this.accountDraft = ''; }
+      this.accountVersion++;
+      this.setNotice('已清除该平台 Cookie', false);
+    } catch (_) {
+      this.setNotice('清除 Cookie 失败', true);
+    }
+  }
+
+  @Builder accounts() {
+    Scroll() {
+      Column({ space: T.gap }) {
+        Text('账号').fontSize(30).fontWeight(FontWeight.Bold).fontColor(T.ink);
+        Text('仅保存你本人合法授权的 Cookie 于本机沙箱，不导出、不上传。配置后对应网盘与平台自动走登录态解析。')
+          .fontSize(13).fontColor(T.muted).lineHeight(19);
+
+        ForEach(ACCOUNT_OPTIONS, (opt: AccountOption) => {
+          Column({ space: 10 }) {
+            Row({ space: 8 }) {
+              Text(opt.label).fontSize(16).fontWeight(FontWeight.Medium).fontColor(T.ink).layoutWeight(1);
+              Text(hasAccountCookie(opt.key) ? '已登录' : '未登录')
+                .fontSize(11).fontWeight(FontWeight.Medium)
+                .fontColor(hasAccountCookie(opt.key) ? T.success : T.muted)
+                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                .backgroundColor(hasAccountCookie(opt.key) ? T.successBg : T.surfaceAlt)
+                .borderRadius(999);
+            }.width('100%');
+            Text(opt.hint).fontSize(12).fontColor(T.muted);
+            if (this.editingAccount === opt.key) {
+              TextArea({ placeholder: '粘贴该平台完整 Cookie 字符串', text: this.accountDraft })
+                .height(88).backgroundColor(T.background).borderRadius(T.radiusSm).fontSize(13)
+                .onChange((v: string) => { this.accountDraft = v; });
+              Row({ space: 10 }) {
+                Button('取消').fontSize(13).height(38).borderRadius(10).backgroundColor(T.surfaceAlt).fontColor(T.ink)
+                  .onClick(() => { this.editingAccount = ''; this.accountDraft = ''; });
+                Button('保存').fontSize(13).height(38).borderRadius(10).backgroundColor(T.accent).fontColor(Color.White)
+                  .onClick(() => { this.saveAccount(opt.key); });
+              }
+            } else {
+              Row({ space: 10 }) {
+                Button(hasAccountCookie(opt.key) ? '更新 Cookie' : '填写 Cookie')
+                  .fontSize(13).height(38).borderRadius(10).backgroundColor(T.ink).fontColor(Color.White)
+                  .onClick(() => { this.editingAccount = opt.key; this.accountDraft = ''; });
+                if (hasAccountCookie(opt.key)) {
+                  Button('清除').fontSize(13).height(38).borderRadius(10).backgroundColor(T.surfaceAlt).fontColor(T.error)
+                    .onClick(() => { this.removeAccount(opt.key); });
+                }
+              }
+            }
+          }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radiusMd)
+        }, (opt: AccountOption) => opt.key + ':' + this.accountVersion.toString() + ':' + (this.editingAccount === opt.key ? '1' : '0'))
+
+        // 关于与测试版说明
+        Column({ space: 8 }) {
+          Row() {
+            Text('关于 FlowGet').fontSize(16).fontWeight(FontWeight.Medium).fontColor(T.ink);
+            Blank()
+            Text('v1.0.0').fontSize(12).fontColor(T.accent);
+          }.width('100%');
+          Text('支持免登录解析：直链、抖音（视频/图集）、快手（视频/图集）、微博（视频/原图）、普通 B 站、夸克/UC 游客、GitHub Release、Dropbox、PeerTube。')
+            .fontSize(12).fontColor(T.muted).lineHeight(18);
+          Text('仅支持本人合法授权的公开或个人内容下载，遵守各平台服务端限制。').fontSize(12).fontColor(T.muted);
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radiusMd);
+      }.alignItems(HorizontalAlign.Start).padding(this.wide ? T.padding : 16).width('100%')
+    }.layoutWeight(1).width('100%').scrollBar(BarState.Auto)
+  }
+
+  @Builder body() {
+    Column() {
+      if (this.notice) {
+        Row({ space: 8 }) {
+          Text(this.notice).fontSize(13)
+            .fontColor(this.noticeError ? T.error : T.accent).layoutWeight(1)
+            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+          Text('关闭').fontSize(12).fontColor(T.muted).padding({ left: 8, top: 4, bottom: 4 })
+            .onClick(() => { this.notice = ''; });
+        }.width('100%').padding({ left: 16, right: 16, top: 10, bottom: 10 })
+          .backgroundColor(this.noticeError ? T.errorBg : T.progress);
+      }
+      if (this.tab === 0) { this.home(); }
+      else if (this.tab === 1 || this.tab === 2) { this.downloads(); }
+      else { this.accounts(); }
+    }.layoutWeight(1).height('100%')
+  }
+
+  @Builder douyinProbe() {
+    Web({ src: this.dySrc, controller: this.dyController })
+      .javaScriptAccess(true).domStorageAccess(true).databaseAccess(true).fileAccess(false).mixedMode(MixedMode.None)
+      .javaScriptOnDocumentStart([{ script: DOUYIN_HOOK_JS, scriptRules: ['*'] }])
+      .onControllerAttached(() => {
+        try { this.dyController.setCustomUserAgent(DOUYIN_UA_DESKTOP); } catch (_) {}
+      })
+      .onLoadIntercept((event) => {
+        // 只允许 HTTPS 页面；拦截 snssdk1128:// 等唤起抖音 App 的跳转。
+        if (!event) return true;
+        const address = event.data.getRequestUrl();
+        return address !== 'about:blank' && !/^https:\/\//i.test(address);
+      })
+      .width(390).height(700).opacity(0).hitTestBehavior(HitTestMode.None)
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Flex({ direction: this.wide ? FlexDirection.Row : FlexDirection.Column }) {
+        if (this.wide) { this.nav(); }
+        this.body();
+        if (!this.wide) { this.nav(); }
+      }.width('100%').height('100%').backgroundColor(T.background)
+        .onAreaChange((oldArea: Area, newArea: Area) => { this.wide = Number(newArea.width) >= 720; })
+      if (this.dyActive) { this.douyinProbe(); }
+    }.width('100%').height('100%')
+  }
 }

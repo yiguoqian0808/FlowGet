@@ -13,3 +13,6 @@
   - 文件操作: https://developer.huawei.com/consumer/cn/doc/harmonyos-references/js-apis-file-fs/
   - 保存文件: https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/save-user-file/
 - UI: 用户发送的两批设计规范，以极简纯色与信息密度优先，部分动效留到后续。示例使用“资料”，不引用私人文件名。
+
+- 抖音/微博/小红书本地解析移植自用户提供的 YunX-master 源码（AGPL-3.0，commit ca44fc2），对应 `entry/src/main/ets/platform/DouyinWeb.ets`、`WeiboResolver.ets`、`XhsResolver.ets`，这些派生文件保持 AGPL-3.0。
+  https://github.com/CYQawa/YunX/tree/master/app/src/main/kotlin/com/yunx/app/data/network/video

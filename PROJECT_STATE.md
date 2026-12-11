@@ -61,3 +61,18 @@
 - 夸克安卓实现含游客、登录免转存、转存三条路径；游客服务端有大小/登录限制，且 CDN 需要服务端会话。后续优先实现正常游客/用户登录会话、按目录列文件、用户确认后按文件即时取链。当前未移植游客取链、Cookie 保存或转存逻辑，不能下载夸克分享。
 - 抖音上游注释记录纯 HTTP 分享页受 JS 验证阻挡。后续考虑正常 Web 登录/公开页面和允许下载的媒体，不移植风控规避与水印规避。无需用户提供第三方解析站 API Key。
 - 源码参考路径：https://github.com/CYQawa/YunX/tree/master/app/src/main/kotlin/com/yunx/app/data/network/video 、https://github.com/CYQawa/YunX/blob/master/app/src/main/kotlin/com/yunx/app/data/repository/QuarkResolveRepository.kt 。此轮按接口事实独立实现，不直接复制 AGPL 代码；若以后直接移植，需解决 FlowGet 当前许可证与上游 AGPL 兼容性。
+
+## 抖音本地解析（2026-12-11，移植 YunX 安卓版）
+- 根因：上一版写了 VideoResolver.resolveLocalVideo，但 LinkResolver 从未调用，抖音链接一律提示“未接入”并引导网页授权下载（即打开抖音网页）。已接入。
+- 做法照搬安卓 DouyinParser 主路线：隐藏 1x1 透明 Web 组件（Index.ets douyinProbe）用桌面 UA 打开 www.douyin.com/{video|note}/{id}，javaScriptOnDocumentStart 注入 XHR 钩子截获页面自己的 aweme/v1/web/aweme/detail 响应，兜底 SSR #RENDER_DATA 和 DOM 作品图；取 play_addr，Range 0-1 探测大小；下载带 Referer www.douyin.com + 移动 UA。图集按多文件入队。onLoadIntercept 拦截非 HTTPS（唤起 App 的 scheme）。
+- platform/DouyinWeb.ets 为 AGPL-3.0 派生文件（含上游版权头），不适用 CC BY-NC-SA。
+- 抖音/快手本地解析（2026-12-11，对照用户上传的 YunX-master 源码）：
+  - 已彻底移除首页的可见内置浏览器（“网页授权下载”按钮、`webPage`、`DownloadService` 中 `beginWeb/updateWeb/finishWeb/failWeb`），不再跳转或展示网页浏览器。
+  - 抖音主路线照搬 `DouyinParser.kt` + `HeadlessWebView.kt`：隐藏 1×1 全透明不可点击组件在后台加载 `www.douyin.com/{video|note}/{id}`，注入 XHR 钩子读取详情并兜底 SSR/DOM，支持 `/playwm/`→`/play/` 与标题命名，支持视频和图集多文件入队；未包含 `navigator.platform` 伪装和实况动图合成。
+  - 修复 `VideoResolver.ets` 中 `reply.effectiveUrl`（`URL | undefined` 转字符串）与快手移动端 UA / `/fw/long-video/`→`/fw/photo/` 跳转处理。
+  - 抖音实测通过（真机图文分享链解析成功）。
+  - 继续按 `YunX-master` 补齐：快手视频+图集（`VideoPage.ets` `kuaishouResult` + `VideoResolver.ets`）、微博视频/九宫格原图/转发回退（`WeiboResolver.ets`，AGPL-3.0）、小红书短链保留 `xsec_token` + `explore`/`discovery` 双路径及登录墙检测（`XhsResolver.ets`，AGPL-3.0）。
+  - 未接入：AcFun（产出 m3u8/HLS 流，待后续接入分片合并）、Pixiv（需要登录 Cookie 账号体系）。
+  - 账号 Cookie 沙箱存储（`AccountStore.ets`）与测试版 UI 优化（`Tokens.ets`、`Index.ets`）：按 `DESIGN_SYSTEM.md` 补齐语义状态色、首页便当格（宽屏 4 列 / 窄屏 2 列 + 最近下载卡片 + 结构化预检面板）、下载页 Progress Fill 进度底色与点击展开 Peek 详情抽屉、文件页扩展名徽标与总大小统计、顶部语义提示条。
+  - 待后续完成：将已保存的账号 Cookie 接到夸克/UC/小红书/B 站登录态，并复刻百度网盘登录态解析。
+  - 状态：UI 优化与快手/微博/小红书解析尚未在 DevEco Studio 编译和真机实测。
