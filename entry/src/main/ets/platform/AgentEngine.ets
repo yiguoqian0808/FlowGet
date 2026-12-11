@@ -1,5 +1,6 @@
 import { request } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
+import { quarkLease } from './QuarkResolver';
 import { DownloadTask, TaskState } from '../core/Models';
 export class AgentSnapshot { status: TaskState = TaskState.Unknown; received: number = 0; total: number = -1; error: string = ''; }
 export class AgentEngine {
@@ -12,6 +13,14 @@ export class AgentEngine {
     const config: request.agent.Config = { action: request.agent.Action.DOWNLOAD, url: task.sourceUrl, title: 'FlowGet 文件下载', mode: request.agent.Mode.BACKGROUND, method: 'GET', saveas: path, overwrite: false, network: request.agent.Network.ANY, metered: false, roaming: false, retry: false, redirect: true, gauge: false };
     if (task.provider === 'bilibili' && /^https:\/\/(?:[a-z0-9-]+\.)+bilivideo\.com(?:[/:?]|$)/i.test(task.sourceUrl)) {
       config.headers = { 'Referer': 'https://www.bilibili.com/' };
+    }
+    if (task.provider === 'quark-guest') {
+      const lease = await quarkLease(task.fileId);
+      config.url = lease.url;
+      config.redirect = false;
+      const headers: Record<string, string> = { 'Referer': 'https://pan.quark.cn/' };
+      if (lease.cookie) headers['Cookie'] = lease.cookie;
+      config.headers = headers;
     }
     const native = await request.agent.create(this.context, config); return native.tid;
   }
