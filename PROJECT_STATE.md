@@ -46,3 +46,11 @@
 - DevEco Studio 已进入 CompileArkTS，尚未构建成功。日志统计 ERROR:3 WARN:52，实际提供两条 10605025（arkts-no-ctor-prop-decls）。
 - 已修复 LocalStorage.ets、AgentEngine.ets 的构造函数参数属性：显式声明 context 字段并在构造函数赋值。检查现有 14 个 ArkTS 文件，未发现其他同类构造函数参数声明。源码修复提交：99bf763bc2090d8c9c6ffef65d81d201b6c30b13。
 - 下一步拉取 main 并重新编译；未展示的第三条错误和 52 条警告仍需根据完整日志核查。未修改本地 SDK、签名或运行配置，未声称编译通过。
+
+## 2026-12-11 第二轮开发：混合链接与平台解析
+- 用户确认第一版已通过本地构建、签名与部署阶段；未提供完整功能回归结果。已报告权限审批通过，具体权限项及新调试 Profile 内 ACL 仍需核实。此轮暂不修改签名、SDK 或受限权限声明。
+- 已新增 core/ShareText.ets：从中文分享文案、同一行多个地址及 Markdown 链接中提取 HTTP(S) URL，识别常见提取码，保留旧 TSV 批量格式及编码查询参数。原始未编码中文路径存在分界歧义，建议使用百分号编码 URL。
+- 已新增 platform/LinkResolver.ets：Dropbox 单文件分享使用官方 dl=1 方式且 HEAD 确认附件；PeerTube 视频详情 API 检查公开/不公开列出、非直播及 downloadEnabled，选择可直接下载的完整视频文件。真实平台尚未联调，不支持 HLS/DASH 合并。
+- 首页展示识别数量、解析与预检，编辑输入后使旧预览失效；队列保留 provider 身份。已识别夸克、百度、UC、迅雷等网盘及国内外常见视频平台页面，尚未完成这些平台的授权解析；不能将识别等同于下载成功。若批次任一链接解析失败，目前整个批次不入队。
+- 追加 7 项纯逻辑回归用例（总计 25 项），未执行本轮测试，亦未使用 ArkTS 编译器验证新增网络 API。需拉取后重新编译。
+- 官方参考：https://help.dropbox.com/share/force-download 、https://docs.joinpeertube.org/api-rest-reference/api/models/videodetails.html 。后续优先国内网盘和视频的正式授权接口、RCP 分片传输、持久目录授权及多网加速；不复制第三方私有密钥。
