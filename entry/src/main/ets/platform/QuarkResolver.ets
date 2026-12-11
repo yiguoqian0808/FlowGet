@@ -22,8 +22,8 @@ class UCDownloadBody { pwd_id: string = ''; stoken: string = ''; fids: string[] 
 class DownloadBody { pwd_id: string = ''; stoken: string = ''; fids: string[] = []; fids_token: string[] = []; speedup_session: string = ''; token: string = ''; }
 class HttpText { text: string = ''; cookie: string = ''; }
 export class QuarkLease extends LinkLease { cookie: string = ''; }
-class GuestFile { session: GuestSession; entry: ShareEntry; size: number; constructor(session: GuestSession, entry: ShareEntry, size: number) { this.session = session; this.entry = entry; this.size = size; } }
-const pending = new Map<string, GuestFile>();
+class GuestFile { session: GuestSession; entry: ShareEntry; constructor(session: GuestSession, entry: ShareEntry) { this.session = session; this.entry = entry; } }
+const pending: Map<string, GuestFile> = new Map<string, GuestFile>();
 
 function assertSuccess(status: number, code: number, label: string): void {
   if (code === 23018) throw new Error(label + '游客下载大小受限，请使用官方登录下载');
@@ -34,14 +34,15 @@ function assertSuccess(status: number, code: number, label: string): void {
 async function requestText(address: string, body: string = '', origin: string = 'https://pan.quark.cn'): Promise<HttpText> {
   const client = http.createHttp();
   try {
-    const response = await client.request(address, {
+    const options: http.HttpRequestOptions = {
       method: body ? http.RequestMethod.POST : http.RequestMethod.GET,
       header: { 'Content-Type': 'application/json', 'Origin': origin, 'Referer': origin + '/' },
-      extraData: body || undefined,
       expectDataType: http.HttpDataType.STRING,
       connectTimeout: 10000, readTimeout: 15000, maxLimit: 4194304,
       usingCache: false
-    });
+    };
+    if (body) options.extraData = body;
+    const response = await client.request(address, options);
     if (response.responseCode !== 200 || typeof response.result !== 'string') throw new Error('夸克网络请求失败或访问受限');
     const out = new HttpText(); out.text = response.result;
     // Only accept the guest cookie issued by this response, not any user account cookie.
@@ -55,7 +56,7 @@ class GuestSession implements CloudProvider {
   id: string = '';
   uc: boolean = false;
   token: string = '';
-  entries = new Map<string, ShareEntry>();
+  entries: Map<string, ShareEntry> = new Map<string, ShareEntry>();
 
   async listFiles(sessionId: string, folderId: string, cursor: string): Promise<FilePage> {
     if (sessionId !== this.id || !this.token) throw new Error('夸克分享会话无效');
@@ -92,14 +93,20 @@ class GuestSession implements CloudProvider {
     if (sessionId !== this.id || !this.token) throw new Error('夸克分享会话已失效');
     const file = this.entries.get(fileId);
     if (!file) throw new Error('请重新解析夸克分享');
-    const body = this.uc ? new UCDownloadBody() : new DownloadBody();
-    body.pwd_id = this.id; body.stoken = this.token;
-    body.fids = [fileId]; body.fids_token = [file.share_fid_token];
+    let payload: string = '';
+    if (this.uc) {
+      const body = new UCDownloadBody(); body.pwd_id = this.id; body.stoken = this.token;
+      body.fids = [fileId]; body.fids_token = [file.share_fid_token]; payload = JSON.stringify(body);
+    } else {
+      const body = new DownloadBody(); body.pwd_id = this.id; body.stoken = this.token;
+      body.fids = [fileId]; body.fids_token = [file.share_fid_token]; payload = JSON.stringify(body);
+    }
     const endpoint = this.uc ? UC_BASE + 'file/download?entry=ft&fr=pc&pr=UCBrowser' : BASE + 'file/download?pr=ucpro&fr=pc';
-    const response = await requestText(endpoint, JSON.stringify(body), this.uc ? 'https://drive.uc.cn' : 'https://pan.quark.cn');
+    const response = await requestText(endpoint, payload, this.uc ? 'https://drive.uc.cn' : 'https://pan.quark.cn');
     const reply = JSON.parse(response.text) as DownloadReply;
     assertSuccess(reply.status, reply.code, this.uc ? 'UC 网盘' : '夸克');
-    if (!Array.isArray(reply.data) || reply.data.length !== 1 || reply.data[0].fid !== fileId) throw new Error('夸克没有返回此文件的下载地址');
+    if (!Array.isArray(reply.data) || reply.data.length !== 1 || !reply.data[0] || reply.data[0].fid !== fileId) throw new Error('夸克没有返回此文件的下载地址');
+    if (!reply.data[0] || typeof reply.data[0].download_url !== 'string') throw new Error('未返回有效下载地址');
     const url = validateDirectUrl(reply.data[0].download_url);
     // A guest session cookie must never be sent to an unrelated host or via HTTP.
     if (this.uc ? !/^https:\/\/(?:[a-z0-9-]+\.)+uc\.cn(?:\/|\?|$)/i.test(url) : !/^https:\/\/(?:[a-z0-9-]+\.)+quark\.cn(?:\/|\?|$)/i.test(url)) throw new Error('未确认夸克下载域名');
@@ -115,9 +122,11 @@ export async function resolveQuark(input: LinkInput, uc: boolean = false): Promi
   if (!match) throw new Error('请输入夸克 HTTPS 分享地址');
   const urlCode = /[?&]pwd=([A-Za-z0-9]{3,8})(?:[&#]|$)/i.exec(input.url);
   const code = urlCode ? urlCode[1] : input.code;
-  const body = uc ? new UCTokenBody() : new TokenBody(); body.pwd_id = match[1]; body.passcode = code;
+  let payload: string = '';
+  if (uc) { const body = new UCTokenBody(); body.pwd_id = match[1]; body.passcode = code; payload = JSON.stringify(body); }
+  else { const body = new TokenBody(); body.pwd_id = match[1]; body.passcode = code; payload = JSON.stringify(body); }
   const endpoint = uc ? UC_BASE + 'share/sharepage/token?pr=UCBrowser&fr=pc' : BASE + 'share/sharepage/token?pr=ucpro&fr=pc';
-  const response = await requestText(endpoint, JSON.stringify(body), uc ? 'https://drive.uc.cn' : 'https://pan.quark.cn');
+  const response = await requestText(endpoint, payload, uc ? 'https://drive.uc.cn' : 'https://pan.quark.cn');
   const reply = JSON.parse(response.text) as TokenReply;
   assertSuccess(reply.status, reply.code, uc ? 'UC 网盘' : '夸克');
   if (!reply.data || typeof reply.data.stoken !== 'string' || !reply.data.stoken) throw new Error('夸克分享未返回访问授权');
@@ -134,7 +143,7 @@ export async function resolveQuark(input: LinkInput, uc: boolean = false): Promi
     // Store only a share locator, never the access code, token or signed lease in the task database.
     spec.url = (uc ? 'https://drive.uc.cn/s/' : 'https://pan.quark.cn/s/') + session.id;
     spec.path = safeRelativePath(f.path); spec.size = f.size;
-    pending.set(spec.fileId, new GuestFile(session, entry, f.size));
+    pending.set(spec.fileId, new GuestFile(session, entry));
     result.push(spec);
   }
   return result;
