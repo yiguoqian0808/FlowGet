@@ -3,7 +3,11 @@ import { common } from '@kit.AbilityKit';
 import { LocalEntry, LocalInspector } from '../core/Recovery';
 import { safeRelativePath } from '../core/PathPolicy';
 export class LocalStorage implements LocalInspector {
-  constructor(private context: common.UIAbilityContext) {}
+  private context: common.UIAbilityContext;
+
+  constructor(context: common.UIAbilityContext) {
+    this.context = context;
+  }
   root(): string { return this.context.filesDir + '/FlowGet'; }
   target(path: string): string { return this.root() + '/' + safeRelativePath(path); }
   temp(id: string): string { return this.context.filesDir + '/FlowGetParts/' + safeRelativePath(id) + '.part'; }
