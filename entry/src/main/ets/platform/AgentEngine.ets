@@ -3,7 +3,11 @@ import { common } from '@kit.AbilityKit';
 import { DownloadTask, TaskState } from '../core/Models';
 export class AgentSnapshot { status: TaskState = TaskState.Unknown; received: number = 0; total: number = -1; error: string = ''; }
 export class AgentEngine {
-  constructor(private context: common.UIAbilityContext) {}
+  private context: common.UIAbilityContext;
+
+  constructor(context: common.UIAbilityContext) {
+    this.context = context;
+  }
   async create(task: DownloadTask, path: string): Promise<string> {
     const config: request.agent.Config = { action: request.agent.Action.DOWNLOAD, url: task.sourceUrl, title: 'FlowGet 文件下载', mode: request.agent.Mode.BACKGROUND, method: 'GET', saveas: path, overwrite: false, network: request.agent.Network.ANY, metered: false, roaming: false, retry: false, redirect: true, gauge: false };
     const native = await request.agent.create(this.context, config); return native.tid;
