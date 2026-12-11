@@ -54,3 +54,10 @@
 - 首页展示识别数量、解析与预检，编辑输入后使旧预览失效；队列保留 provider 身份。已识别夸克、百度、UC、迅雷等网盘及国内外常见视频平台页面，尚未完成这些平台的授权解析；不能将识别等同于下载成功。若批次任一链接解析失败，目前整个批次不入队。
 - 追加 7 项纯逻辑回归用例（总计 25 项），未执行本轮测试，亦未使用 ArkTS 编译器验证新增网络 API。需拉取后重新编译。
 - 官方参考：https://help.dropbox.com/share/force-download 、https://docs.joinpeertube.org/api-rest-reference/api/models/videodetails.html 。后续优先国内网盘和视频的正式授权接口、RCP 分片传输、持久目录授权及多网加速；不复制第三方私有密钥。
+
+## 安卓参考解析架构核对
+- 已实际读取 CYQawa/YunX master 的 ShareLinkParser、VideoLinkParser、VideoParsers、VideoParser、VideoParseRepository、QuarkResolveRepository、BaiduResolveRepository、QuarkApi 和 BilibiliParser、DouyinParser。安卓本地解析不等于必须申请独立开发者 API Key：有公开网页及 Web 接口、用户登录会话等路径。
+- 独立编写 BilibiliResolver.ets，普通 BV/av 完整地址通过公开 Web 视频信息与播放接口取单文件，匿名请求低清，不处理会员/课程/番剧、短链、多 P、分轨或风控绕行。仅接收 bilivideo.com HTTPS 文件，AgentEngine 按该 provider 与目标域名添加正常 Referer。尚未真机编译与联调，不宣称已可下载所有 B 站视频。
+- 夸克安卓实现含游客、登录免转存、转存三条路径；游客服务端有大小/登录限制，且 CDN 需要服务端会话。后续优先实现正常游客/用户登录会话、按目录列文件、用户确认后按文件即时取链。当前未移植游客取链、Cookie 保存或转存逻辑，不能下载夸克分享。
+- 抖音上游注释记录纯 HTTP 分享页受 JS 验证阻挡。后续考虑正常 Web 登录/公开页面和允许下载的媒体，不移植风控规避与水印规避。无需用户提供第三方解析站 API Key。
+- 源码参考路径：https://github.com/CYQawa/YunX/tree/master/app/src/main/kotlin/com/yunx/app/data/network/video 、https://github.com/CYQawa/YunX/blob/master/app/src/main/kotlin/com/yunx/app/data/repository/QuarkResolveRepository.kt 。此轮按接口事实独立实现，不直接复制 AGPL 代码；若以后直接移植，需解决 FlowGet 当前许可证与上游 AGPL 兼容性。
