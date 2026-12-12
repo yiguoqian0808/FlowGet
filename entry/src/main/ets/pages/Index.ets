@@ -123,11 +123,9 @@ struct Index {
     if (this.pendingTab >= 0 && this.pendingTab <= 4) {
       const target = this.pendingTab;
       this.pendingTab = -1;
-      animateTo({ duration: T.motionNav, curve: Curve.EaseOut }, () => {
-        this.tab = target;
-        this.page = 0;
-        if (target === 2) this.fileSubTab = 0;
-      });
+      this.tab = target;
+      this.page = 0;
+      if (target === 2) this.fileSubTab = 0;
     }
   }
 
@@ -527,12 +525,10 @@ struct Index {
   }
 
   private jumpDownloads(filterIndex: number): void {
-    animateTo({ duration: T.motion, curve: Curve.EaseOut }, () => {
-      this.tab = 1;
-      this.batch = this.batches.length > 0 ? this.batches[0].id : '';
-      this.filter = filterIndex;
-      this.page = 0;
-    });
+    this.tab = 1;
+    this.batch = this.batches.length > 0 ? this.batches[0].id : '';
+    this.filter = filterIndex;
+    this.page = 0;
   }
 
   private formatBytes(bytes: number): string {
@@ -677,7 +673,7 @@ struct Index {
             new hdsEffect.HdsEffectBuilder()
               .pointLight({
                 sourceType: this.navLightSource(index),
-                illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER
+                illuminatedType: this.tab === index ? hdsEffect.PointLightIlluminatedType.BORDER : hdsEffect.PointLightIlluminatedType.NONE
               })
               .buildEffect()
           )
@@ -685,11 +681,9 @@ struct Index {
             this.navHoverIndex = isHover ? index : (this.navHoverIndex === index ? -1 : this.navHoverIndex);
           })
           .onClick(() => {
-            animateTo({ duration: T.motionFast, curve: Curve.EaseInOut }, () => {
-              this.tab = index;
-              this.page = 0;
-              this.batch = '';
-            });
+            this.tab = index;
+            this.page = 0;
+            this.batch = '';
           });
         }, (label: string) => label)
 
@@ -728,7 +722,7 @@ struct Index {
             new hdsEffect.HdsEffectBuilder()
               .pointLight({
                 sourceType: this.navLightSource(index),
-                illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER
+                illuminatedType: this.tab === index ? hdsEffect.PointLightIlluminatedType.BORDER : hdsEffect.PointLightIlluminatedType.NONE
               })
               .buildEffect()
           )
@@ -736,11 +730,9 @@ struct Index {
             this.navHoverIndex = isHover ? index : (this.navHoverIndex === index ? -1 : this.navHoverIndex);
           })
           .onClick(() => {
-            animateTo({ duration: T.motionFast, curve: Curve.EaseInOut }, () => {
-              this.tab = index;
-              this.page = 0;
-              this.batch = '';
-            });
+            this.tab = index;
+            this.page = 0;
+            this.batch = '';
           });
         }, (label: string) => label)
       }.padding({ left: 10, right: 10, top: 8, bottom: 8 + this.safeBottom() })
