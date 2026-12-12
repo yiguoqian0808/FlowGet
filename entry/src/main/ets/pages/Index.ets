@@ -1260,6 +1260,10 @@ struct Index {
   private openPlatformLogin(opt: AccountOption): void {
     this.editingAccount = '';
     this.accountDraft = '';
+    try {
+      webview.WebCookieManager.putAcceptCookieEnabled(true);
+      webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(true);
+    } catch (_) {}
     this.loginKey = opt.key;
     this.loginLabel = opt.label;
     this.loginUrl = opt.loginUrl;
@@ -1276,6 +1280,20 @@ struct Index {
     this.loginUrl = '';
   }
 
+  private async fetchCookiesForUrl(url: string): Promise<string[]> {
+    const out: string[] = [];
+    if (!url) return out;
+    try {
+      const syncVal = webview.WebCookieManager.fetchCookieSync(url, false);
+      if (syncVal) out.push(syncVal);
+    } catch (_) {}
+    try {
+      const asyncVal = await webview.WebCookieManager.fetchCookie(url);
+      if (asyncVal) out.push(asyncVal);
+    } catch (_) {}
+    return out;
+  }
+
   private async capturePlatformCookie(): Promise<void> {
     const opt = findAccountOption(this.loginKey);
     if (!opt) { this.closePlatformLogin(); return; }
@@ -1283,26 +1301,40 @@ struct Index {
       try { await webview.WebCookieManager.saveCookieAsync(); } catch (_) {}
       const parts: string[] = [];
       for (const u of opt.cookieUrls) {
-        try {
-          const c = webview.WebCookieManager.fetchCookieSync(u);
-          if (c) parts.push(c);
-        } catch (_) {}
+        const fetched = await this.fetchCookiesForUrl(u);
+        for (const c of fetched) parts.push(c);
       }
+      let curUrl = '';
       try {
-        const cur = this.loginController.getUrl();
-        if (cur && /^https:\/\//i.test(cur)) {
-          const c = webview.WebCookieManager.fetchCookieSync(cur);
-          if (c) parts.push(c);
+        curUrl = this.loginController.getUrl();
+        if (curUrl && /^https?:\/\//i.test(curUrl)) {
+          const fetched = await this.fetchCookiesForUrl(curUrl);
+          for (const c of fetched) parts.push(c);
         }
       } catch (_) {}
+      try {
+        const rawDocCookie = await this.loginController.runJavaScript('document.cookie');
+        if (rawDocCookie) {
+          const parsed = JSON.parse(rawDocCookie) as string;
+          if (typeof parsed === 'string' && parsed.trim()) parts.push(parsed.trim());
+        }
+      } catch (_) {}
+
       const merged = mergeCookieStrings(parts);
       if (!merged) {
-        this.loginHint = '未读取到登录 Cookie，请确认已在页面内完成登录后再试。';
+        this.loginHint = '未读取到任何 Cookie，请确认网页已加载并完成登录后再点「完成登录」。';
         return;
       }
-      if (opt.requiredCookieKey && !merged.includes(opt.requiredCookieKey + '=')) {
-        this.loginHint = `尚未检测到登录凭证（缺少 ${opt.requiredCookieKey}），请确认登录成功后再点「完成登录」。`;
-        return;
+      if (opt.requiredCookieKeys.length > 0) {
+        let matched = false;
+        for (const k of opt.requiredCookieKeys) {
+          if (merged.includes(k + '=')) { matched = true; break; }
+        }
+        if (!matched) {
+          const keys = merged.split(';').map((s: string) => s.trim().split('=')[0]).filter((s: string) => s.length > 0);
+          this.loginHint = `已读到 ${keys.length} 项 Cookie，但尚未包含登录凭证（需要 ${opt.requiredCookieKeys.join(' / ')}），请确认页面已登录成功进入主页后再试。`;
+          return;
+        }
       }
       await setAccountCookie(opt.key, merged);
       this.accountVersion++;
@@ -1664,14 +1696,18 @@ struct Index {
         .padding({ left: 16, right: 16, top: 8, bottom: 8 }).backgroundColor(this.c().progress);
 
       Web({ src: this.loginUrl, controller: this.loginController })
-        .javaScriptAccess(true).domStorageAccess(true).databaseAccess(true).fileAccess(false).mixedMode(MixedMode.None)
+        .javaScriptAccess(true).domStorageAccess(true).databaseAccess(true).fileAccess(false).mixedMode(MixedMode.Compatible)
         .onControllerAttached(() => {
-          try { this.loginController.setCustomUserAgent(DOUYIN_UA_DESKTOP); } catch (_) {}
+          try {
+            webview.WebCookieManager.putAcceptCookieEnabled(true);
+            webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(true);
+            this.loginController.setCustomUserAgent(DOUYIN_UA_DESKTOP);
+          } catch (_) {}
         })
         .onLoadIntercept((event) => {
           if (!event) return true;
           const address = event.data.getRequestUrl();
-          return address !== 'about:blank' && !/^https:\/\//i.test(address);
+          return address !== 'about:blank' && !/^https?:\/\//i.test(address);
         })
         .layoutWeight(1).width('100%')
     }.width('100%').height('100%').backgroundColor(this.c().surface)

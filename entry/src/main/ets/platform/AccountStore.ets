@@ -7,21 +7,21 @@ export class AccountOption {
   hint: string = '';
   loginUrl: string = '';
   cookieUrls: string[] = [];
-  requiredCookieKey: string = '';
+  requiredCookieKeys: string[] = [];
   constructor(
     key: string,
     label: string,
     hint: string,
     loginUrl: string,
     cookieUrls: string[],
-    requiredCookieKey: string = ''
+    requiredCookieKeys: string[] = []
   ) {
     this.key = key;
     this.label = label;
     this.hint = hint;
     this.loginUrl = loginUrl;
     this.cookieUrls = cookieUrls;
-    this.requiredCookieKey = requiredCookieKey;
+    this.requiredCookieKeys = requiredCookieKeys;
   }
 }
 
@@ -31,40 +31,40 @@ export const ACCOUNT_OPTIONS: AccountOption[] = [
     '夸克网盘',
     '登录 pan.quark.cn 后自动获取会话，解除游客大小限制',
     'https://pan.quark.cn/?fr=pc&platform=pc',
-    ['https://pan.quark.cn', 'https://drive-pc.quark.cn'],
-    '__pus'
+    ['https://pan.quark.cn/', 'https://drive-pc.quark.cn/', 'https://quark.cn/', 'https://uop.quark.cn/'],
+    ['__pus', '__puus', 'b-user-id']
   ),
   new AccountOption(
     'uc',
     'UC 网盘',
     '登录 drive.uc.cn 后自动获取会话',
     'https://drive.uc.cn/',
-    ['https://drive.uc.cn', 'https://pc-api.uc.cn'],
-    ''
+    ['https://drive.uc.cn/', 'https://pc-api.uc.cn/', 'https://uc.cn/'],
+    []
   ),
   new AccountOption(
     'baidu',
     '百度网盘',
     '登录 pan.baidu.com 后自动获取 BDUSS 会话',
     'https://pan.baidu.com/',
-    ['https://pan.baidu.com', 'https://yun.baidu.com'],
-    'BDUSS'
+    ['https://pan.baidu.com/', 'https://pan.baidu.com/disk/main', 'https://yun.baidu.com/', 'https://passport.baidu.com/', 'https://baidu.com/'],
+    ['BDUSS', 'BDUSS_BFESS']
   ),
   new AccountOption(
     'xhs',
     '小红书',
     '登录 xiaohongshu.com 后自动通过笔记登录墙',
     'https://www.xiaohongshu.com/explore',
-    ['https://www.xiaohongshu.com'],
-    ''
+    ['https://www.xiaohongshu.com/', 'https://www.xiaohongshu.com/explore', 'https://xiaohongshu.com/', 'https://edith.xiaohongshu.com/'],
+    ['web_session']
   ),
   new AccountOption(
     'bilibili',
     '哔哩哔哩',
     '登录 bilibili.com 后启用登录态解析',
     'https://passport.bilibili.com/login',
-    ['https://www.bilibili.com', 'https://api.bilibili.com'],
-    'SESSDATA'
+    ['https://www.bilibili.com/', 'https://api.bilibili.com/', 'https://passport.bilibili.com/', 'https://bilibili.com/'],
+    ['SESSDATA', 'DedeUserID']
   )
 ];
 
