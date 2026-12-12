@@ -1821,7 +1821,7 @@ struct Index {
       Text(this.loginHint).fontSize(12).fontColor(this.c().accent).width('100%')
         .padding({ left: 16, right: 16, top: 8, bottom: 8 }).backgroundColor(this.c().progress);
 
-      Web({ src: 'about:blank', controller: this.loginController })
+      Web({ src: this.loginUrl, controller: this.loginController })
         .javaScriptAccess(true).domStorageAccess(true).databaseAccess(true).fileAccess(false).mixedMode(MixedMode.Compatible)
         .zoomAccess(true)
         .onControllerAttached(() => {
@@ -1829,9 +1829,6 @@ struct Index {
             webview.WebCookieManager.putAcceptCookieEnabled(true);
             webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(true);
             this.loginController.setCustomUserAgent(this.loginUserAgent || DOUYIN_UA_DESKTOP);
-            if (this.loginUrl) {
-              this.loginController.loadUrl(this.loginUrl);
-            }
           } catch (_) {}
         })
         .onPageEnd((event) => {
