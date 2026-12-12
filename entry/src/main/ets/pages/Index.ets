@@ -8,6 +8,7 @@ import { resolveInputBatch } from '../platform/LinkResolver';
 import { parseInputs } from '../core/ShareText';
 import { RecoveryPlan } from '../core/Recovery';
 import { Tokens as T, ThemePalette, palette } from '../design/Tokens';
+import { LiquidButton } from '../design/LiquidButton';
 import { setDouyinExtractor, isReady, DOUYIN_HOOK_JS, DOUYIN_READY_JS, DOUYIN_EXTRACT_JS, DOUYIN_DIAG_JS, DOUYIN_UA_DESKTOP, DOUYIN_TIMEOUT_MS } from '../platform/DouyinWeb';
 import { ACCOUNT_OPTIONS, AccountOption, findAccountOption, mergeCookieStrings, initAccounts, hasAccountCookie, setAccountCookie, clearAccountCookie } from '../platform/AccountStore';
 import { initHuaweiAccount, isHuaweiSignedIn, maskedHuaweiId, getHuaweiAccount, signInHuawei, signOutHuawei } from '../platform/HuaweiAccount';
@@ -80,7 +81,6 @@ struct Index {
   @State clipTags: string[] = [];
   @State labels: string[] = ['首页', '下载', '文件', '账号', '设置'];
   @State navHoverIndex: number = -1;
-  @State pressedBtn: string = '';
   @State editingAccount: string = '';
   @State accountDraft: string = '';
   @State accountVersion: number = 0;
@@ -622,18 +622,6 @@ struct Index {
     return total;
   }
 
-  private pulseBtn(id: string, event: TouchEvent): void {
-    if (event.type === TouchType.Down) {
-      animateTo({ duration: 140, curve: Curve.EaseOut }, () => {
-        this.pressedBtn = id;
-      });
-    } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-      animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
-        if (this.pressedBtn === id) this.pressedBtn = '';
-      });
-    }
-  }
-
   private tabContentTransition(): TransitionEffect {
     return TransitionEffect.asymmetric(
       TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 12 })).animation({ duration: 220, curve: Curve.EaseOut }),
@@ -830,19 +818,21 @@ struct Index {
             }, (tag: string) => tag)
           }.width('100%');
 
-          Button() {
-            Row({ space: 8 }) {
-              if (this.busy) {
-                LoadingProgress().width(18).height(18).color(this.c().primaryBtnInk);
-              }
-              Text(this.busy ? '正在解析…' : '解析并检查')
-                .fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.c().primaryBtnInk);
-            }
-          }.width('100%').height(T.touchMin).borderRadius(T.radiusSm)
-            .backgroundColor(this.c().primaryBtn).enabled(this.ready && !this.busy)
-            .lightBtn(true, this.c().cardBorder, this.c().cardShadow, this.pressedBtn === 'preview')
-            .onTouch((e: TouchEvent) => { this.pulseBtn('preview', e); })
-            .onClick(() => { this.preview(); });
+          LiquidButton({
+            label: this.busy ? '正在解析…' : '解析并检查',
+            bgColor: this.c().primaryBtn,
+            fgColor: this.c().primaryBtnInk,
+            borderColor: this.c().cardBorder,
+            shadowColor: this.c().cardShadow,
+            primary: true,
+            loading: this.busy,
+            disabled: !this.ready || this.busy,
+            btnHeight: T.touchMin,
+            btnRadius: T.radiusSm,
+            fontSize: 15,
+            btnWidth: '100%',
+            onTap: () => { this.preview(); }
+          });
 
           if (this.previewOpen) {
             Column({ space: 12 }) {
@@ -867,16 +857,33 @@ struct Index {
               }.width('100%').padding(12).backgroundColor(this.c().background).borderRadius(T.radiusSm);
 
               Row({ space: 12 }) {
-                Button('取消').layoutWeight(1).height(44).borderRadius(T.radiusSm)
-                  .backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
-                  .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
-                  .onClick(() => { this.previewOpen = false; });
-                Button('确认下载').layoutWeight(2).height(44).borderRadius(T.radiusSm)
-                  .backgroundColor(this.c().accent).fontColor(Color.White)
-                  .lightBtn(true, this.c().cardBorder, this.c().accentShadow, this.pressedBtn === 'confirm')
-                  .onTouch((e: TouchEvent) => { this.pulseBtn('confirm', e); })
-                  .enabled(!this.busy && this.previewReady > 0 && this.previewConflicts === 0)
-                  .onClick(() => { this.confirm(); });
+                LiquidButton({
+                  label: '取消',
+                  bgColor: this.c().surfaceAlt,
+                  fgColor: this.c().ink,
+                  borderColor: this.c().cardBorder,
+                  shadowColor: this.c().cardShadow,
+                  primary: false,
+                  btnHeight: 44,
+                  btnRadius: T.radiusSm,
+                  fontSize: 14,
+                  btnWidth: '100%',
+                  onTap: () => { this.previewOpen = false; }
+                }).layoutWeight(1);
+                LiquidButton({
+                  label: '确认下载',
+                  bgColor: this.c().accent,
+                  fgColor: '#FFFFFF',
+                  borderColor: this.c().cardBorder,
+                  shadowColor: this.c().accentShadow,
+                  primary: true,
+                  disabled: this.busy || this.previewReady <= 0 || this.previewConflicts > 0,
+                  btnHeight: 44,
+                  btnRadius: T.radiusSm,
+                  fontSize: 14,
+                  btnWidth: '100%',
+                  onTap: () => { this.confirm(); }
+                }).layoutWeight(2);
               }.width('100%');
             }.width('100%').padding({ top: 4 });
           }
@@ -1354,18 +1361,43 @@ struct Index {
               }
             } else {
               Row({ space: 8 }) {
-                Button(hasAccountCookie(opt.key) ? '重新登录' : '官方网页登录')
-                  .fontSize(13).height(38).borderRadius(10).backgroundColor(this.c().primaryBtn).fontColor(this.c().primaryBtnInk)
-                  .lightBtn(true, this.c().cardBorder, this.c().cardShadow)
-                  .onClick(() => { this.openPlatformLogin(opt); });
-                Button('手动填写')
-                  .fontSize(12).height(38).borderRadius(10).backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
-                  .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
-                  .onClick(() => { this.editingAccount = opt.key; this.accountDraft = ''; });
+                LiquidButton({
+                  label: hasAccountCookie(opt.key) ? '重新登录' : '官方网页登录',
+                  bgColor: this.c().primaryBtn,
+                  fgColor: this.c().primaryBtnInk,
+                  borderColor: this.c().cardBorder,
+                  shadowColor: this.c().cardShadow,
+                  primary: true,
+                  btnHeight: 38,
+                  btnRadius: 10,
+                  fontSize: 13,
+                  onTap: () => { this.openPlatformLogin(opt); }
+                });
+                LiquidButton({
+                  label: '手动填写',
+                  bgColor: this.c().surfaceAlt,
+                  fgColor: this.c().ink,
+                  borderColor: this.c().cardBorder,
+                  shadowColor: this.c().cardShadow,
+                  primary: false,
+                  btnHeight: 38,
+                  btnRadius: 10,
+                  fontSize: 12,
+                  onTap: () => { this.editingAccount = opt.key; this.accountDraft = ''; }
+                });
                 if (hasAccountCookie(opt.key)) {
-                  Button('退出').fontSize(12).height(38).borderRadius(10).backgroundColor(this.c().errorBg).fontColor(this.c().error)
-                    .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
-                    .onClick(() => { this.removeAccount(opt.key); });
+                  LiquidButton({
+                    label: '退出',
+                    bgColor: this.c().errorBg,
+                    fgColor: this.c().error,
+                    borderColor: this.c().cardBorder,
+                    shadowColor: this.c().cardShadow,
+                    primary: false,
+                    btnHeight: 38,
+                    btnRadius: 10,
+                    fontSize: 12,
+                    onTap: () => { this.removeAccount(opt.key); }
+                  });
                 }
               }
             }
@@ -1397,27 +1429,61 @@ struct Index {
             Text(`账号：${this.hwUserLabel} · ${this.hwSyncedLabel}`).fontSize(12).fontColor(this.c().muted);
             Text(`同步内容：下载历史（当前共 ${this.historyList.length} 条记录）`).fontSize(12).fontColor(this.c().accent);
             Row({ space: 8 }) {
-              Button('同步下载历史').fontSize(13).height(38).borderRadius(10)
-                .backgroundColor(this.c().accent).fontColor(Color.White).enabled(!this.busy)
-                .lightBtn(true, this.c().cardBorder, this.c().accentShadow)
-                .onClick(() => { this.syncNow(); });
-              Button('查看历史').fontSize(13).height(38).borderRadius(10)
-                .backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
-                .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
-                .onClick(() => { this.tab = 2; this.fileSubTab = 1; this.page = 0; });
-              Button('退出').fontSize(13).height(38).borderRadius(10)
-                .backgroundColor(this.c().errorBg).fontColor(this.c().error)
-                .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
-                .onClick(() => { this.logoutHuawei(); });
+              LiquidButton({
+                label: '同步下载历史',
+                bgColor: this.c().accent,
+                fgColor: '#FFFFFF',
+                borderColor: this.c().cardBorder,
+                shadowColor: this.c().accentShadow,
+                primary: true,
+                disabled: this.busy,
+                btnHeight: 38,
+                btnRadius: 10,
+                fontSize: 13,
+                onTap: () => { this.syncNow(); }
+              });
+              LiquidButton({
+                label: '查看历史',
+                bgColor: this.c().surfaceAlt,
+                fgColor: this.c().ink,
+                borderColor: this.c().cardBorder,
+                shadowColor: this.c().cardShadow,
+                primary: false,
+                btnHeight: 38,
+                btnRadius: 10,
+                fontSize: 13,
+                onTap: () => { this.tab = 2; this.fileSubTab = 1; this.page = 0; }
+              });
+              LiquidButton({
+                label: '退出',
+                bgColor: this.c().errorBg,
+                fgColor: this.c().error,
+                borderColor: this.c().cardBorder,
+                shadowColor: this.c().cardShadow,
+                primary: false,
+                btnHeight: 38,
+                btnRadius: 10,
+                fontSize: 13,
+                onTap: () => { this.logoutHuawei(); }
+              });
             }
           } else {
             Text('登录华为账号后，自动关联并同步你的下载历史记录（支持在系统下载目录合并备份）。')
               .fontSize(12).fontColor(this.c().muted).lineHeight(18);
-            Button('华为账号一键登录').width('100%').height(44).borderRadius(T.radiusSm)
-              .backgroundColor(this.c().accent).fontColor(Color.White).enabled(!this.busy)
-              .lightBtn(true, this.c().cardBorder, this.c().accentShadow, this.pressedBtn === 'hwlogin')
-              .onTouch((e: TouchEvent) => { this.pulseBtn('hwlogin', e); })
-              .onClick(() => { this.loginHuawei(); });
+            LiquidButton({
+              label: '华为账号一键登录',
+              bgColor: this.c().accent,
+              fgColor: '#FFFFFF',
+              borderColor: this.c().cardBorder,
+              shadowColor: this.c().accentShadow,
+              primary: true,
+              disabled: this.busy,
+              btnHeight: 44,
+              btnRadius: T.radiusSm,
+              fontSize: 14,
+              btnWidth: '100%',
+              onTap: () => { this.loginHuawei(); }
+            });
           }
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radius)
           .border({ width: 1, color: this.c().cardBorder })
@@ -1434,20 +1500,36 @@ struct Index {
             .fontSize(12).fontColor(this.c().muted).lineHeight(18);
           Row({ space: 8 }) {
             ForEach([1, 2, 4, 8, 16], (n: number) => {
-              Button(n.toString()).fontSize(13).height(38).borderRadius(10).layoutWeight(1)
-                .backgroundColor(this.maxThreads === n ? this.c().primaryBtn : this.c().background)
-                .fontColor(this.maxThreads === n ? this.c().primaryBtnInk : this.c().ink)
-                .lightBtn(this.maxThreads === n, this.c().cardBorder, this.c().cardShadow)
-                .onClick(() => { this.updateThreads(n); });
+              LiquidButton({
+                label: n.toString(),
+                bgColor: this.maxThreads === n ? this.c().primaryBtn : this.c().background,
+                fgColor: this.maxThreads === n ? this.c().primaryBtnInk : this.c().ink,
+                borderColor: this.c().cardBorder,
+                shadowColor: this.c().cardShadow,
+                primary: this.maxThreads === n,
+                btnHeight: 38,
+                btnRadius: 10,
+                fontSize: 13,
+                btnWidth: '100%',
+                onTap: () => { this.updateThreads(n); }
+              }).layoutWeight(1);
             }, (n: number) => n.toString())
           }.width('100%');
           Row({ space: 8 }) {
             ForEach([32, 64, 128, 256, 512], (n: number) => {
-              Button(n.toString()).fontSize(13).height(38).borderRadius(10).layoutWeight(1)
-                .backgroundColor(this.maxThreads === n ? this.c().primaryBtn : this.c().background)
-                .fontColor(this.maxThreads === n ? this.c().primaryBtnInk : this.c().ink)
-                .lightBtn(this.maxThreads === n, this.c().cardBorder, this.c().cardShadow)
-                .onClick(() => { this.updateThreads(n); });
+              LiquidButton({
+                label: n.toString(),
+                bgColor: this.maxThreads === n ? this.c().primaryBtn : this.c().background,
+                fgColor: this.maxThreads === n ? this.c().primaryBtnInk : this.c().ink,
+                borderColor: this.c().cardBorder,
+                shadowColor: this.c().cardShadow,
+                primary: this.maxThreads === n,
+                btnHeight: 38,
+                btnRadius: 10,
+                fontSize: 13,
+                btnWidth: '100%',
+                onTap: () => { this.updateThreads(n); }
+              }).layoutWeight(1);
             }, (n: number) => n.toString())
           }.width('100%');
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
@@ -1489,23 +1571,42 @@ struct Index {
           }.width('100%');
           Text(this.liveLabel).fontSize(12).fontColor(this.c().muted).lineHeight(18);
           Row({ space: 8 }) {
-            Button(this.liveOn ? '关闭通知' : '开启通知')
-              .fontSize(13).height(38).borderRadius(10)
-              .backgroundColor(this.liveOn ? this.c().surfaceAlt : this.c().primaryBtn)
-              .fontColor(this.liveOn ? this.c().ink : this.c().primaryBtnInk)
-              .lightBtn(!this.liveOn, this.c().cardBorder, this.c().cardShadow)
-              .onClick(() => { this.toggleLiveProgress(); });
-            Button('测试通知')
-              .fontSize(13).height(38).borderRadius(10)
-              .backgroundColor(this.c().accent).fontColor(Color.White)
-              .lightBtn(true, this.c().cardBorder, this.c().accentShadow, this.pressedBtn === 'testnotify')
-              .onTouch((e: TouchEvent) => { this.pulseBtn('testnotify', e); })
-              .onClick(() => { this.testNotify(); });
-            Button('通知设置')
-              .fontSize(13).height(38).borderRadius(10)
-              .backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
-              .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
-              .onClick(() => { this.openNotifySettings(); });
+            LiquidButton({
+              label: this.liveOn ? '关闭通知' : '开启通知',
+              bgColor: this.liveOn ? this.c().surfaceAlt : this.c().primaryBtn,
+              fgColor: this.liveOn ? this.c().ink : this.c().primaryBtnInk,
+              borderColor: this.c().cardBorder,
+              shadowColor: this.c().cardShadow,
+              primary: !this.liveOn,
+              btnHeight: 38,
+              btnRadius: 10,
+              fontSize: 13,
+              onTap: () => { this.toggleLiveProgress(); }
+            });
+            LiquidButton({
+              label: '测试通知',
+              bgColor: this.c().accent,
+              fgColor: '#FFFFFF',
+              borderColor: this.c().cardBorder,
+              shadowColor: this.c().accentShadow,
+              primary: true,
+              btnHeight: 38,
+              btnRadius: 10,
+              fontSize: 13,
+              onTap: () => { this.testNotify(); }
+            });
+            LiquidButton({
+              label: '通知设置',
+              bgColor: this.c().surfaceAlt,
+              fgColor: this.c().ink,
+              borderColor: this.c().cardBorder,
+              shadowColor: this.c().cardShadow,
+              primary: false,
+              btnHeight: 38,
+              btnRadius: 10,
+              fontSize: 13,
+              onTap: () => { this.openNotifySettings(); }
+            });
           }
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
           .border({ width: 1, color: this.c().cardBorder })
@@ -1581,15 +1682,32 @@ struct Index {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%').padding(12).backgroundColor(this.c().background).borderRadius(T.radiusSm);
         Row({ space: 12 }) {
-          Button('暂不下载').layoutWeight(1).height(44).borderRadius(T.radiusSm)
-            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
-            .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
-            .onClick(() => { this.dismissClipboard(); });
-          Button('立即解析下载').layoutWeight(2).height(44).borderRadius(T.radiusSm)
-            .backgroundColor(this.c().accent).fontColor(Color.White)
-            .lightBtn(true, this.c().cardBorder, this.c().accentShadow, this.pressedBtn === 'clipgo')
-            .onTouch((e: TouchEvent) => { this.pulseBtn('clipgo', e); })
-            .onClick(() => { this.acceptClipboard(); });
+          LiquidButton({
+            label: '暂不下载',
+            bgColor: this.c().surfaceAlt,
+            fgColor: this.c().ink,
+            borderColor: this.c().cardBorder,
+            shadowColor: this.c().cardShadow,
+            primary: false,
+            btnHeight: 44,
+            btnRadius: T.radiusSm,
+            fontSize: 14,
+            btnWidth: '100%',
+            onTap: () => { this.dismissClipboard(); }
+          }).layoutWeight(1);
+          LiquidButton({
+            label: '立即解析下载',
+            bgColor: this.c().accent,
+            fgColor: '#FFFFFF',
+            borderColor: this.c().cardBorder,
+            shadowColor: this.c().accentShadow,
+            primary: true,
+            btnHeight: 44,
+            btnRadius: T.radiusSm,
+            fontSize: 14,
+            btnWidth: '100%',
+            onTap: () => { this.acceptClipboard(); }
+          }).layoutWeight(2);
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
         .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
