@@ -14,17 +14,20 @@ import { initHuaweiAccount, isHuaweiSignedIn, maskedHuaweiId, getHuaweiAccount, 
 import { detectClipboardLinks, ClipboardMatch, resetLastPrompted } from '../platform/PasteboardWatcher';
 
 @Extend(Button)
-function lightBtn(primary: boolean, borderColor: string, shadowColor: string) {
+function lightBtn(primary: boolean, borderColor: string, shadowColor: string, boost: boolean = false) {
   .border({ width: 1, color: borderColor })
   .shadow(primary
-    ? { radius: 16, color: shadowColor, offsetX: 0, offsetY: 5 }
+    ? { radius: boost ? 22 : 16, color: shadowColor, offsetX: 0, offsetY: boost ? 7 : 5 }
     : { radius: 8, color: '#0A000000', offsetX: 0, offsetY: 2 })
   .hoverEffect(HoverEffect.Highlight)
+  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
   .stateEffect(true)
   .visualEffect(
     new hdsEffect.HdsEffectBuilder()
       .pointLight({
-        sourceType: primary ? hdsEffect.PointLightSourceType.SOFT : hdsEffect.PointLightSourceType.NONE,
+        sourceType: boost
+          ? hdsEffect.PointLightSourceType.BRIGHT
+          : (primary ? hdsEffect.PointLightSourceType.SOFT : hdsEffect.PointLightSourceType.NONE),
         illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER_CONTENT
       })
       .buildEffect()
@@ -77,6 +80,7 @@ struct Index {
   @State clipTags: string[] = [];
   @State labels: string[] = ['首页', '下载', '文件', '账号', '设置'];
   @State navHoverIndex: number = -1;
+  @State pressedBtn: string = '';
   @State editingAccount: string = '';
   @State accountDraft: string = '';
   @State accountVersion: number = 0;
@@ -618,6 +622,25 @@ struct Index {
     return total;
   }
 
+  private pulseBtn(id: string, event: TouchEvent): void {
+    if (event.type === TouchType.Down) {
+      animateTo({ duration: 140, curve: Curve.EaseOut }, () => {
+        this.pressedBtn = id;
+      });
+    } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+      animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
+        if (this.pressedBtn === id) this.pressedBtn = '';
+      });
+    }
+  }
+
+  private pageTransition(): TransitionEffect {
+    return TransitionEffect.asymmetric(
+      TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 12 })).animation({ duration: 220, curve: Curve.EaseOut }),
+      TransitionEffect.OPACITY.animation({ duration: 120, curve: Curve.EaseIn })
+    );
+  }
+
   private blurOptions(): BackgroundBlurStyleOptions {
     return {
       colorMode: this.darkMode ? ThemeColorMode.DARK : ThemeColorMode.LIGHT,
@@ -817,7 +840,8 @@ struct Index {
             }
           }.width('100%').height(T.touchMin).borderRadius(T.radiusSm)
             .backgroundColor(this.c().primaryBtn).enabled(this.ready && !this.busy)
-            .lightBtn(true, this.c().cardBorder, this.c().cardShadow)
+            .lightBtn(true, this.c().cardBorder, this.c().cardShadow, this.pressedBtn === 'preview')
+            .onTouch((e: TouchEvent) => { this.pulseBtn('preview', e); })
             .onClick(() => { this.preview(); });
 
           if (this.previewOpen) {
@@ -849,7 +873,8 @@ struct Index {
                   .onClick(() => { this.previewOpen = false; });
                 Button('确认下载').layoutWeight(2).height(44).borderRadius(T.radiusSm)
                   .backgroundColor(this.c().accent).fontColor(Color.White)
-                  .lightBtn(true, this.c().cardBorder, this.c().accentShadow)
+                  .lightBtn(true, this.c().cardBorder, this.c().accentShadow, this.pressedBtn === 'confirm')
+                  .onTouch((e: TouchEvent) => { this.pulseBtn('confirm', e); })
                   .enabled(!this.busy && this.previewReady > 0 && this.previewConflicts === 0)
                   .onClick(() => { this.confirm(); });
               }.width('100%');
@@ -1390,7 +1415,8 @@ struct Index {
               .fontSize(12).fontColor(this.c().muted).lineHeight(18);
             Button('华为账号一键登录').width('100%').height(44).borderRadius(T.radiusSm)
               .backgroundColor(this.c().accent).fontColor(Color.White).enabled(!this.busy)
-              .lightBtn(true, this.c().cardBorder, this.c().accentShadow)
+              .lightBtn(true, this.c().cardBorder, this.c().accentShadow, this.pressedBtn === 'hwlogin')
+              .onTouch((e: TouchEvent) => { this.pulseBtn('hwlogin', e); })
               .onClick(() => { this.loginHuawei(); });
           }
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radius)
@@ -1472,7 +1498,8 @@ struct Index {
             Button('测试通知')
               .fontSize(13).height(38).borderRadius(10)
               .backgroundColor(this.c().accent).fontColor(Color.White)
-              .lightBtn(true, this.c().cardBorder, this.c().accentShadow)
+              .lightBtn(true, this.c().cardBorder, this.c().accentShadow, this.pressedBtn === 'testnotify')
+              .onTouch((e: TouchEvent) => { this.pulseBtn('testnotify', e); })
               .onClick(() => { this.testNotify(); });
             Button('通知设置')
               .fontSize(13).height(38).borderRadius(10)
@@ -1560,7 +1587,8 @@ struct Index {
             .onClick(() => { this.dismissClipboard(); });
           Button('立即解析下载').layoutWeight(2).height(44).borderRadius(T.radiusSm)
             .backgroundColor(this.c().accent).fontColor(Color.White)
-            .lightBtn(true, this.c().cardBorder, this.c().accentShadow)
+            .lightBtn(true, this.c().cardBorder, this.c().accentShadow, this.pressedBtn === 'clipgo')
+            .onTouch((e: TouchEvent) => { this.pulseBtn('clipgo', e); })
             .onClick(() => { this.acceptClipboard(); });
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
@@ -1589,10 +1617,17 @@ struct Index {
           .backgroundColor(this.noticeError ? this.c().errorBg : this.c().progress)
           .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions());
       }
-      if (this.tab === 0) { this.home(); }
-      else if (this.tab === 1 || this.tab === 2) { this.downloads(); }
-      else if (this.tab === 3) { this.accounts(); }
-      else { this.settings(); }
+      if (this.tab === 0) {
+        Column() { this.home(); }.width('100%').layoutWeight(1).transition(this.pageTransition());
+      } else if (this.tab === 1) {
+        Column() { this.downloads(); }.width('100%').layoutWeight(1).transition(this.pageTransition());
+      } else if (this.tab === 2) {
+        Column() { this.downloads(); }.width('100%').layoutWeight(1).transition(this.pageTransition());
+      } else if (this.tab === 3) {
+        Column() { this.accounts(); }.width('100%').layoutWeight(1).transition(this.pageTransition());
+      } else {
+        Column() { this.settings(); }.width('100%').layoutWeight(1).transition(this.pageTransition());
+      }
     }.layoutWeight(1).height('100%').padding({ top: this.safeTop() })
   }
 
