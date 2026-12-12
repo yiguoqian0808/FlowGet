@@ -1,5 +1,6 @@
 import { liveViewManager } from '@kit.LiveViewKit';
 import { notificationManager } from '@kit.NotificationKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { common, wantAgent, WantAgent } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { DownloadTask, TaskState, isLive } from '../core/Models';
@@ -123,6 +124,9 @@ export class LiveProgress {
   private lastLivePercent: number = -1;
 
   private notifyAsked: boolean = false;
+  private notifyAuthorized: boolean = false;
+  private slotReady: boolean = false;
+  private lastNotifyError: string = '';
   private templateChecked: boolean = false;
   private templateSupported: boolean = false;
   private notifyShowing: boolean = false;
@@ -150,6 +154,11 @@ export class LiveProgress {
     } catch (_) {
       this.liveViewUnavailable = true;
     }
+    try {
+      this.notifyAuthorized = await notificationManager.isNotificationEnabled();
+    } catch (_) {
+      this.notifyAuthorized = false;
+    }
   }
 
   isEnabled(): boolean {
@@ -158,9 +167,11 @@ export class LiveProgress {
 
   statusText(): string {
     if (!this.enabled) return '已关闭';
-    if (this.liveViewRunning) return '实况窗与状态栏胶囊运行中';
-    if (!this.liveViewUnavailable) return '已开启（优先实况窗，未获权益时自动降级通知栏进度）';
-    return '已开启（通知栏聚合进度 · 实况窗权益获批后自动升级）';
+    const permPart = this.notifyAuthorized ? '系统通知已授权' : '系统通知未授权（请点下方测试通知触发授权）';
+    const errPart = this.lastNotifyError ? ` · 最近异常：${this.lastNotifyError}` : '';
+    if (this.liveViewRunning) return `实况窗运行中 · ${permPart}${errPart}`;
+    if (!this.liveViewUnavailable) return `已开启（优先实况窗，自动降级通知栏）· ${permPart}${errPart}`;
+    return `已开启（通知栏进度与完成提醒）· ${permPart}${errPart}`;
   }
 
   async setEnabled(on: boolean): Promise<void> {
@@ -171,7 +182,9 @@ export class LiveProgress {
         await this.pref.flush();
       } catch (_) {}
     }
-    if (!on) {
+    if (on) {
+      await this.ensureNotificationPermission(true);
+    } else {
       await this.dismissAll();
     }
   }
@@ -197,15 +210,43 @@ export class LiveProgress {
     }
   }
 
-  private async ensureNotificationPermission(): Promise<boolean> {
+  private async ensureSlots(): Promise<void> {
+    if (this.slotReady) return;
+    try { await notificationManager.addSlot(notificationManager.SlotType.SOCIAL_COMMUNICATION); } catch (_) {}
+    try { await notificationManager.addSlot(notificationManager.SlotType.SERVICE_INFORMATION); } catch (_) {}
+    this.slotReady = true;
+  }
+
+  private async ensureNotificationPermission(forcePrompt: boolean = false): Promise<boolean> {
     try {
       const ok = await notificationManager.isNotificationEnabled();
-      if (ok) return true;
-      if (this.notifyAsked) return false;
+      this.notifyAuthorized = ok;
+      if (ok) {
+        this.lastNotifyError = '';
+        await this.ensureSlots();
+        return true;
+      }
+      if (this.notifyAsked && !forcePrompt) return false;
       this.notifyAsked = true;
       await notificationManager.requestEnableNotification(this.context);
-      return await notificationManager.isNotificationEnabled();
-    } catch (_) {
+      const granted = await notificationManager.isNotificationEnabled();
+      this.notifyAuthorized = granted;
+      if (granted) {
+        this.lastNotifyError = '';
+        await this.ensureSlots();
+      } else {
+        this.lastNotifyError = '系统通知未开启';
+      }
+      return granted;
+    } catch (e) {
+      const err = e as BusinessError;
+      const code = err && err.code !== undefined ? err.code : 0;
+      if (code === 1600004) {
+        this.lastNotifyError = '通知权限已被拒绝，请到系统「设置 → 通知和状态栏 → FlowGet」开启允许通知与横幅';
+      } else {
+        this.lastNotifyError = `授权失败(${code}): ${err && err.message ? err.message : '未知错误'}`;
+      }
+      this.notifyAuthorized = false;
       return false;
     }
   }
@@ -317,7 +358,7 @@ export class LiveProgress {
     const agent = await this.ensureWantAgent();
     const req: notificationManager.NotificationRequest = {
       id: NOTIFY_PROGRESS_ID,
-      notificationSlotType: notificationManager.SlotType.CONTENT_INFORMATION,
+      notificationSlotType: notificationManager.SlotType.SERVICE_INFORMATION,
       isOngoing: true,
       isAlertOnce: true,
       wantAgent: agent,
@@ -350,7 +391,11 @@ export class LiveProgress {
       this.notifyShowing = true;
       this.lastNotifyAt = now;
       this.lastSignature = sig;
-    } catch (_) {}
+      this.lastNotifyError = '';
+    } catch (e) {
+      const err = e as BusinessError;
+      this.lastNotifyError = `进度通知失败(${err && err.code !== undefined ? err.code : 0})`;
+    }
   }
 
   private async finishFallbackNotification(completedCount: number, notifyCompletion: boolean): Promise<void> {
@@ -361,12 +406,12 @@ export class LiveProgress {
     }
     if (!notifyCompletion || completedCount <= 0) return;
     try {
-      if (!await notificationManager.isNotificationEnabled()) return;
+      if (!await this.ensureNotificationPermission(false)) return;
       const agent = await this.ensureWantAgent();
       const doneReq: notificationManager.NotificationRequest = {
         id: NOTIFY_DONE_ID,
-        notificationSlotType: notificationManager.SlotType.CONTENT_INFORMATION,
-        isAlertOnce: true,
+        notificationSlotType: notificationManager.SlotType.SOCIAL_COMMUNICATION,
+        isAlertOnce: false,
         wantAgent: agent,
         content: {
           notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
@@ -378,21 +423,26 @@ export class LiveProgress {
         }
       };
       await notificationManager.publish(doneReq);
-    } catch (_) {}
+      this.lastNotifyError = '';
+    } catch (e) {
+      const err = e as BusinessError;
+      this.lastNotifyError = `汇总通知失败(${err && err.code !== undefined ? err.code : 0})`;
+    }
   }
 
-  /** 单个文件下载完成时立即推送一条完成通知。 */
+  /** 单个文件下载完成时立即推送一条完成通知（使用高优先级通道以便弹出横幅）。 */
   async notifyFileCompleted(relativePath: string, sizeBytes: number): Promise<void> {
     if (!this.enabled) return;
     try {
-      if (!await this.ensureNotificationPermission()) return;
+      if (!await this.ensureNotificationPermission(false)) return;
       const agent = await this.ensureWantAgent();
       const name = baseFileName(relativePath);
       const notifyId = NOTIFY_FILE_BASE_ID + (this.fileDoneSeq % 100);
       this.fileDoneSeq++;
       const req: notificationManager.NotificationRequest = {
         id: notifyId,
-        notificationSlotType: notificationManager.SlotType.CONTENT_INFORMATION,
+        notificationSlotType: notificationManager.SlotType.SOCIAL_COMMUNICATION,
+        isAlertOnce: false,
         wantAgent: agent,
         content: {
           notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
@@ -404,7 +454,46 @@ export class LiveProgress {
         }
       };
       await notificationManager.publish(req);
-    } catch (_) {}
+      this.lastNotifyError = '';
+    } catch (e) {
+      const err = e as BusinessError;
+      this.lastNotifyError = `完成通知失败(${err && err.code !== undefined ? err.code : 0}): ${err && err.message ? err.message : ''}`;
+    }
+  }
+
+  /** 在「设置」页主动测试通知授权与横幅弹出。 */
+  async sendTestNotification(): Promise<string> {
+    const granted = await this.ensureNotificationPermission(true);
+    if (!granted) {
+      return this.lastNotifyError || '未开启通知权限，请到系统设置 → 通知和状态栏 → FlowGet 开启允许通知与横幅';
+    }
+    try {
+      const agent = await this.ensureWantAgent();
+      const notifyId = NOTIFY_FILE_BASE_ID + (this.fileDoneSeq % 100);
+      this.fileDoneSeq++;
+      const req: notificationManager.NotificationRequest = {
+        id: notifyId,
+        notificationSlotType: notificationManager.SlotType.SOCIAL_COMMUNICATION,
+        isAlertOnce: false,
+        wantAgent: agent,
+        content: {
+          notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
+          normal: {
+            title: '已下载完成（测试通知）',
+            text: 'FlowGet 本地通知已正常工作，下载完成时将在此提醒。',
+            additionalText: '100%'
+          }
+        }
+      };
+      await notificationManager.publish(req);
+      this.lastNotifyError = '';
+      return '测试通知已发送；若未弹出顶部横幅，请在系统设置 → 通知和状态栏 → FlowGet 中打开「横幅」开关';
+    } catch (e) {
+      const err = e as BusinessError;
+      const msg = `发送失败(${err && err.code !== undefined ? err.code : 0}): ${err && err.message ? err.message : '未知错误'}`;
+      this.lastNotifyError = msg;
+      return msg;
+    }
   }
 
   /** 由 DownloadService.tick() 调用，按当前任务队列同步单聚合实况进度。 */

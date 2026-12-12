@@ -102,6 +102,10 @@ export class DownloadService {
     }
   }
 
+  async testCompletionNotification(): Promise<string> {
+    return await this.live.sendTestNotification();
+  }
+
   getMaxConcurrency(): number {
     return this.maxConcurrency;
   }

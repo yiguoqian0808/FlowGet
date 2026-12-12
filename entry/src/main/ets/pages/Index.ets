@@ -446,6 +446,13 @@ struct Index {
     this.setNotice(next ? '已开启实况窗与通知栏下载进度' : '已关闭实况窗与通知栏下载进度', false);
   }
 
+  private async testNotify(): Promise<void> {
+    if (!this.service) return;
+    const msg = await this.service.testCompletionNotification();
+    this.liveLabel = this.service.liveProgressStatus();
+    this.setNotice(msg, msg.includes('失败') || msg.includes('未开启') || msg.includes('拒绝'));
+  }
+
   private async logoutHuawei(): Promise<void> {
     await signOutHuawei();
     this.refreshHuaweiState();
@@ -1250,11 +1257,17 @@ struct Index {
               .borderRadius(999);
           }.width('100%');
           Text(this.liveLabel).fontSize(12).fontColor(T.muted).lineHeight(18);
-          Button(this.liveOn ? '关闭实况与通知进度' : '开启实况与通知进度')
-            .fontSize(13).height(38).borderRadius(10)
-            .backgroundColor(this.liveOn ? T.surfaceAlt : T.ink)
-            .fontColor(this.liveOn ? T.ink : Color.White)
-            .onClick(() => { this.toggleLiveProgress(); });
+          Row({ space: 8 }) {
+            Button(this.liveOn ? '关闭实况与通知进度' : '开启实况与通知进度')
+              .fontSize(13).height(38).borderRadius(10)
+              .backgroundColor(this.liveOn ? T.surfaceAlt : T.ink)
+              .fontColor(this.liveOn ? T.ink : Color.White)
+              .onClick(() => { this.toggleLiveProgress(); });
+            Button('发送测试通知')
+              .fontSize(13).height(38).borderRadius(10)
+              .backgroundColor(T.accent).fontColor(Color.White)
+              .onClick(() => { this.testNotify(); });
+          }
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radiusMd);
 
         // 5. 关于
