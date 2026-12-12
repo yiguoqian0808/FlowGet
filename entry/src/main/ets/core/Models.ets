@@ -55,6 +55,16 @@ export function batchPercent(s: Snapshot): number {
 }
 
 export class BatchSummary { id: string = ''; title: string = ''; stats: Snapshot = new Snapshot(); createdAt: number = 0; }
+export class HistoryEntry {
+  id: string = '';
+  batchId: string = '';
+  provider: string = 'direct';
+  relativePath: string = '';
+  size: number = -1;
+  status: string = 'completed';
+  accountId: string = '';
+  finishedAt: number = 0;
+}
 export function groupBatches(tasks: DownloadTask[]): BatchSummary[] {
   const groups = new Map<string, DownloadTask[]>();
   tasks.forEach((t: DownloadTask) => { const group = groups.get(t.batchId); if (group) group.push(t); else groups.set(t.batchId,[t]); });

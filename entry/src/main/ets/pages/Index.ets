@@ -2,13 +2,15 @@ import { webview } from '@kit.ArkWeb';
 import { platformLabel } from '../providers/Provider';
 import { common } from '@kit.AbilityKit';
 import { DownloadService } from '../services/DownloadService';
-import { DownloadTask, TaskState, Snapshot, summarize, batchPercent, TransferSpec, BatchSummary, groupBatches } from '../core/Models';
+import { DownloadTask, HistoryEntry, TaskState, Snapshot, summarize, batchPercent, TransferSpec, BatchSummary, groupBatches } from '../core/Models';
 import { resolveInputBatch } from '../platform/LinkResolver';
 import { parseInputs } from '../core/ShareText';
 import { RecoveryPlan } from '../core/Recovery';
 import { Tokens as T } from '../design/Tokens';
 import { setDouyinExtractor, isReady, DOUYIN_HOOK_JS, DOUYIN_READY_JS, DOUYIN_EXTRACT_JS, DOUYIN_DIAG_JS, DOUYIN_UA_DESKTOP, DOUYIN_TIMEOUT_MS } from '../platform/DouyinWeb';
 import { ACCOUNT_OPTIONS, AccountOption, initAccounts, hasAccountCookie, setAccountCookie, clearAccountCookie } from '../platform/AccountStore';
+import { initHuaweiAccount, isHuaweiSignedIn, maskedHuaweiId, getHuaweiAccount, signInHuawei, signOutHuawei } from '../platform/HuaweiAccount';
+import { detectClipboardLinks, ClipboardMatch, resetLastPrompted } from '../platform/PasteboardWatcher';
 
 @Entry
 @Component
@@ -16,6 +18,7 @@ struct Index {
   @State tab: number = 0;
   @State wide: boolean = false;
   @State rows: DownloadTask[] = [];
+  @State historyList: HistoryEntry[] = [];
   @State stats: Snapshot = new Snapshot();
   @State input: string = '';
   @State notice: string = '';
@@ -34,11 +37,23 @@ struct Index {
   @State page: number = 0;
   @State batches: BatchSummary[] = [];
   @State peekId: string = '';
+  @State fileSubTab: number = 0; // 0: 已下载文件, 1: 下载历史
+  @State confirmDeleteId: string = '';
+  @State systemDirReady: boolean = false;
+  @State storagePath: string = '正在初始化存储目录…';
+  @State hwSignedIn: boolean = false;
+  @State hwUserLabel: string = '';
+  @State hwSyncedLabel: string = '';
+  @State clipOpen: boolean = false;
+  @State clipText: string = '';
+  @State clipCount: number = 0;
+  @State clipTags: string[] = [];
   @State labels: string[] = ['首页', '下载', '文件', '账号'];
   @State editingAccount: string = '';
   @State accountDraft: string = '';
   @State accountVersion: number = 0;
   private service: DownloadService | undefined = undefined;
+  private hostContext: common.UIAbilityContext | undefined = undefined;
   private timer: number = -1;
   private specs: TransferSpec[] = [];
   // 隐藏抖音解析组件（对应 YunX HeadlessWebView：透明、不可点击，不向用户展示浏览器）。
@@ -52,6 +67,12 @@ struct Index {
     this.init();
   }
 
+  onPageShow(): void {
+    if (this.ready) {
+      this.checkClipboard();
+    }
+  }
+
   aboutToDisappear(): void {
     setDouyinExtractor(undefined);
     if (this.timer >= 0) clearInterval(this.timer);
@@ -61,6 +82,37 @@ struct Index {
   private setNotice(text: string, isError: boolean = false): void {
     this.notice = text;
     this.noticeError = isError;
+  }
+
+  private refreshHuaweiState(): void {
+    this.hwSignedIn = isHuaweiSignedIn();
+    this.hwUserLabel = maskedHuaweiId();
+    const synced = getHuaweiAccount().lastSyncedAt;
+    this.hwSyncedLabel = synced > 0 ? '上次同步 ' + this.formatTime(synced) : '尚未同步';
+  }
+
+  private async checkClipboard(): Promise<void> {
+    if (!this.hostContext || this.clipOpen || this.busy) return;
+    const match: ClipboardMatch | undefined = await detectClipboardLinks(this.hostContext);
+    if (!match) return;
+    this.clipText = match.text;
+    this.clipCount = match.count;
+    this.clipTags = match.platforms;
+    animateTo({ duration: T.motion, curve: Curve.EaseOut }, () => {
+      this.clipOpen = true;
+    });
+  }
+
+  private acceptClipboard(): void {
+    const text = this.clipText;
+    this.clipOpen = false;
+    this.tab = 0;
+    this.inputChanged(text);
+    this.preview();
+  }
+
+  private dismissClipboard(): void {
+    this.clipOpen = false;
   }
 
   private extractDouyin(url: string): Promise<string> {
@@ -116,16 +168,30 @@ struct Index {
   private async init(): Promise<void> {
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      this.hostContext = context;
       await initAccounts(context);
+      await initHuaweiAccount(context);
+      this.refreshHuaweiState();
       this.accountVersion++;
       this.service = new DownloadService(context);
       await this.service.initialize(context);
+      this.systemDirReady = this.service.isSystemStorage();
+      this.storagePath = this.service.storageLabel();
       this.ready = true;
       await this.refresh();
       this.timer = setInterval(() => { this.refresh(); }, 1000);
+      this.checkClipboard();
     } catch (_) {
       this.setNotice('初始化失败，请重启应用检查存储权限', true);
     }
+  }
+
+  private syncLocalLists(): void {
+    if (!this.service) return;
+    this.rows = this.service.list();
+    this.historyList = this.service.history();
+    this.stats = summarize(this.rows);
+    this.batches = groupBatches(this.rows);
   }
 
   private async refresh(): Promise<void> {
@@ -133,9 +199,7 @@ struct Index {
     this.busy = true;
     try {
       await this.service.tick();
-      this.rows = this.service.list();
-      this.stats = summarize(this.rows);
-      this.batches = groupBatches(this.rows);
+      this.syncLocalLists();
     } catch (_) {
       this.setNotice('任务状态同步失败，稍后自动重试', true);
     } finally {
@@ -196,14 +260,13 @@ struct Index {
     this.busy = true;
     try {
       const p: RecoveryPlan = await this.service.enqueue(this.specs);
+      resetLastPrompted(this.input.trim());
       this.previewOpen = false;
       this.input = '';
       this.inputCount = 0;
       this.inputTags = [];
       this.setNotice(`已加入下载队列：${p.candidates.length} 个文件`, false);
-      this.rows = this.service.list();
-      this.stats = summarize(this.rows);
-      this.batches = groupBatches(this.rows);
+      this.syncLocalLists();
       animateTo({ duration: T.motion, curve: Curve.EaseOut }, () => {
         this.tab = 1;
         this.batch = '';
@@ -222,9 +285,7 @@ struct Index {
     this.busy = true;
     try {
       await this.service.toggle(id);
-      this.rows = this.service.list();
-      this.stats = summarize(this.rows);
-      this.batches = groupBatches(this.rows);
+      this.syncLocalLists();
     } catch (_) {
       this.setNotice('操作未完成，请检查任务状态', true);
     } finally {
@@ -237,9 +298,7 @@ struct Index {
     this.busy = true;
     try {
       await this.service.retry(id);
-      this.rows = this.service.list();
-      this.stats = summarize(this.rows);
-      this.batches = groupBatches(this.rows);
+      this.syncLocalLists();
     } catch (_) {
       this.setNotice('无法重试：目标文件已存在或原系统任务未释放', true);
     } finally {
@@ -251,12 +310,111 @@ struct Index {
     if (!this.service || this.busy) return;
     this.busy = true;
     try {
-      if (await this.service.export(id)) this.setNotice('已导出到所选位置', false);
-    } catch (_) {
-      this.setNotice('导出失败，请重新选择保存位置', true);
+      if (await this.service.export(id)) this.setNotice('已另存到所选位置', false);
+    } catch (e) {
+      this.setNotice((e as Error).message || '导出失败，请重新选择保存位置', true);
     } finally {
       this.busy = false;
     }
+  }
+
+  private async deleteFile(id: string): Promise<void> {
+    if (!this.service || this.busy) return;
+    this.busy = true;
+    try {
+      await this.service.deleteCompleted(id);
+      this.confirmDeleteId = '';
+      this.syncLocalLists();
+      this.setNotice('已删除本地文件（已保留到下载历史）', false);
+    } catch (e) {
+      this.setNotice((e as Error).message || '删除文件失败', true);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async removeHistoryRow(id: string): Promise<void> {
+    if (!this.service || this.busy) return;
+    this.busy = true;
+    try {
+      await this.service.removeHistory(id);
+      this.syncLocalLists();
+    } catch (_) {
+      this.setNotice('删除历史记录失败', true);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async clearAllHistory(): Promise<void> {
+    if (!this.service || this.busy) return;
+    this.busy = true;
+    try {
+      await this.service.clearHistory();
+      this.syncLocalLists();
+      this.setNotice('已清空下载历史', false);
+    } catch (_) {
+      this.setNotice('清空历史失败', true);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async requestDownloadDir(): Promise<void> {
+    if (!this.service || this.busy) return;
+    this.busy = true;
+    try {
+      const ok = await this.service.authorizeSystemDownloads();
+      this.systemDirReady = this.service.isSystemStorage();
+      this.storagePath = this.service.storageLabel();
+      this.setNotice(ok ? '已启用系统下载目录（Download/FlowGet）' : '未获得系统下载目录授权，继续使用应用沙箱', !ok);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async loginHuawei(): Promise<void> {
+    if (!this.hostContext || this.busy) return;
+    this.busy = true;
+    try {
+      const profile = await signInHuawei(this.hostContext);
+      this.refreshHuaweiState();
+      if (this.service) {
+        const count = await this.service.syncHistoryWithAccount(profile.unionId);
+        this.syncLocalLists();
+        this.refreshHuaweiState();
+        this.setNotice(`华为账号已登录，已同步 ${count} 条下载记录`, false);
+      } else {
+        this.setNotice('华为账号登录成功', false);
+      }
+    } catch (e) {
+      this.setNotice((e as Error).message || '华为账号登录失败', true);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async syncNow(): Promise<void> {
+    if (!this.service || this.busy) return;
+    const uid = getHuaweiAccount().unionId;
+    if (!uid) { this.setNotice('请先登录华为账号', true); return; }
+    this.busy = true;
+    try {
+      const count = await this.service.syncHistoryWithAccount(uid);
+      this.syncLocalLists();
+      this.refreshHuaweiState();
+      this.setNotice(`下载记录同步完成（共 ${count} 条）`, false);
+    } catch (e) {
+      this.setNotice((e as Error).message || '同步失败', true);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async logoutHuawei(): Promise<void> {
+    await signOutHuawei();
+    this.refreshHuaweiState();
+    this.setNotice('已退出华为账号', false);
   }
 
   private jumpDownloads(filterIndex: number): void {
@@ -274,6 +432,13 @@ struct Index {
     if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
     if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' MB';
     return (bytes / 1073741824).toFixed(2) + ' GB';
+  }
+
+  private formatTime(ms: number): string {
+    if (!ms || ms <= 0) return '';
+    const d = new Date(ms);
+    const pad = (n: number): string => n < 10 ? '0' + n.toString() : n.toString();
+    return pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
   }
 
   private fileExt(path: string): string {
@@ -406,13 +571,12 @@ struct Index {
             .padding({ left: 10, right: 10, top: 4, bottom: 4 })
             .backgroundColor(T.progress).borderRadius(999);
           Blank()
-          Text(this.stats.active > 0 ? `下载中 ${this.stats.active}` : '就绪')
-            .fontSize(12).fontColor(this.stats.active > 0 ? T.accent : T.success)
+          Text(this.systemDirReady ? '系统下载目录' : '应用沙箱')
+            .fontSize(12).fontColor(this.systemDirReady ? T.success : T.warning)
             .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-            .backgroundColor(this.stats.active > 0 ? T.progress : T.successBg).borderRadius(999);
+            .backgroundColor(this.systemDirReady ? T.successBg : T.warningBg).borderRadius(999);
         }.width('100%').alignItems(VerticalAlign.Center);
 
-        // 链接解析主卡片（2x1 大卡片）
         Column({ space: 14 }) {
           Row() {
             Text('新建下载').fontSize(20).fontWeight(FontWeight.Bold).fontColor(T.ink);
@@ -423,7 +587,7 @@ struct Index {
             }
           }.width('100%');
 
-          Text('直接粘贴抖音、快手、微博、小红书、B 站、夸克、UC 或直链分享文案，自动分离链接并去除埋点。')
+          Text('支持抖音、快手、微博、小红书、B 站、夸克、UC 及直链分享文案，自动分离链接去埋点；文件直接保存到系统下载目录。')
             .fontSize(13).fontColor(T.muted).lineHeight(19);
 
           TextArea({ placeholder: '粘贴分享文案或下载链接…', text: this.input })
@@ -490,7 +654,6 @@ struct Index {
         }.alignItems(HorizontalAlign.Start).padding(T.padding).width('100%')
           .backgroundColor(T.surface).borderRadius(T.radius);
 
-        // 便当格统计卡片（窄屏 2x2，宽屏 4x1）
         if (this.wide) {
           Row({ space: T.gap }) {
             this.statCard('活动任务', this.stats.active, T.accent, 1);
@@ -509,7 +672,6 @@ struct Index {
           }.width('100%');
         }
 
-        // 最近下载卡片（2x1）
         Column({ space: 12 }) {
           Row() {
             Text('最近下载').fontSize(16).fontWeight(FontWeight.Bold).fontColor(T.ink);
@@ -520,7 +682,7 @@ struct Index {
             }
           }.width('100%');
           if (this.recentTasks().length === 0) {
-            Text('暂无下载记录，粘贴链接即可开始。').fontSize(13).fontColor(T.muted).padding({ top: 4, bottom: 4 });
+            Text('暂无下载记录，复制或粘贴链接即可开始。').fontSize(13).fontColor(T.muted).padding({ top: 4, bottom: 4 });
           } else {
             ForEach(this.recentTasks(), (item: DownloadTask) => {
               Row({ space: 10 }) {
@@ -539,7 +701,7 @@ struct Index {
         }.alignItems(HorizontalAlign.Start).padding(T.padding).width('100%')
           .backgroundColor(T.surface).borderRadius(T.radius);
 
-        Text('系统托管引擎 · 默认 3 并发 · 路径自动去重，不覆盖已有文件')
+        Text('系统托管引擎 · 默认 3 并发 · 已开启剪贴板链接检测')
           .fontSize(12).fontColor(T.muted).padding({ left: 4, bottom: 8 });
       }.alignItems(HorizontalAlign.Start).width('100%').padding(this.wide ? T.padding : 16)
     }.layoutWeight(1).scrollBar(BarState.Auto)
@@ -548,12 +710,10 @@ struct Index {
   @Builder taskRow(t: DownloadTask) {
     Column() {
       Stack({ alignContent: Alignment.Start }) {
-        // Progress Fill 进度底色
         Row().height('100%').width(`${this.percent(t)}%`)
           .backgroundColor(t.status === TaskState.Completed ? T.successBg : (t.status === TaskState.Failed ? T.errorBg : T.progress))
           .opacity(t.status === TaskState.Completed ? 0.35 : 0.75);
         Row({ space: 10 }) {
-          // 左侧语义状态色条
           Row().width(4).height(56).borderRadius(2).backgroundColor(this.stateColor(t));
           Column({ space: 4 }) {
             Text(t.relativePath).fontSize(15).fontWeight(FontWeight.Medium).fontColor(T.ink)
@@ -570,10 +730,13 @@ struct Index {
             }
           }.alignItems(HorizontalAlign.Start).layoutWeight(1);
 
-          // 右侧操作按钮
           if (t.status === TaskState.Completed) {
-            Button('导出').fontSize(13).height(38).borderRadius(10).backgroundColor(T.ink).fontColor(Color.White)
-              .onClick(() => { this.exportFile(t.id); });
+            Row({ space: 6 }) {
+              Button('另存').fontSize(12).height(36).borderRadius(10).backgroundColor(T.surfaceAlt).fontColor(T.ink)
+                .onClick(() => { this.exportFile(t.id); });
+              Button('删除').fontSize(12).height(36).borderRadius(10).backgroundColor(T.errorBg).fontColor(T.error)
+                .onClick(() => { this.deleteFile(t.id); });
+            }
           } else if (t.status === TaskState.Failed) {
             Button('重试').fontSize(13).height(38).borderRadius(10).backgroundColor(T.error).fontColor(Color.White)
               .onClick(() => { this.retry(t.id); });
@@ -591,11 +754,10 @@ struct Index {
           });
         });
 
-      // Peek 详情抽屉
       if (this.peekId === t.id) {
         Column({ space: 4 }) {
           Text(`来源：${t.provider}   ·   批次：${t.batchId.slice(0, 8)}`).fontSize(12).fontColor(T.muted);
-          Text(`路径：${t.relativePath}`).fontSize(12).fontColor(T.muted);
+          Text(`位置：${this.storagePath}/${t.relativePath}`).fontSize(12).fontColor(T.muted);
           if (t.error) {
             Text(`原因：${t.error}`).fontSize(12).fontColor(T.error);
           }
@@ -607,16 +769,48 @@ struct Index {
   }
 
   @Builder fileRow(t: DownloadTask) {
+    Column({ space: 10 }) {
+      Row({ space: 12 }) {
+        Text(this.fileExt(t.relativePath)).fontSize(11).fontWeight(FontWeight.Bold).fontColor(T.accent)
+          .width(46).height(46).textAlign(TextAlign.Center).backgroundColor(T.progress).borderRadius(T.radiusSm);
+        Column({ space: 4 }) {
+          Text(t.relativePath).fontSize(15).fontWeight(FontWeight.Medium).fontColor(T.ink)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          Text(`${this.formatBytes(t.total)} · 来源 ${t.provider}`).fontSize(12).fontColor(T.muted);
+        }.alignItems(HorizontalAlign.Start).layoutWeight(1);
+        Row({ space: 8 }) {
+          Button('另存').fontSize(12).height(36).borderRadius(10).backgroundColor(T.surfaceAlt).fontColor(T.ink)
+            .onClick(() => { this.exportFile(t.id); });
+          Button('删除').fontSize(12).height(36).borderRadius(10).backgroundColor(T.errorBg).fontColor(T.error)
+            .onClick(() => { this.confirmDeleteId = this.confirmDeleteId === t.id ? '' : t.id; });
+        }
+      }.width('100%');
+      if (this.confirmDeleteId === t.id) {
+        Row({ space: 8 }) {
+          Text('将从磁盘永久删除此文件，记录会保留在下载历史中。').fontSize(12).fontColor(T.error).layoutWeight(1);
+          Button('取消').fontSize(12).height(32).borderRadius(8).backgroundColor(T.surfaceAlt).fontColor(T.ink)
+            .onClick(() => { this.confirmDeleteId = ''; });
+          Button('确认删除').fontSize(12).height(32).borderRadius(8).backgroundColor(T.error).fontColor(Color.White)
+            .onClick(() => { this.deleteFile(t.id); });
+        }.width('100%').padding(10).backgroundColor(T.errorBg).borderRadius(10);
+      }
+    }.width('100%').padding(14).backgroundColor(T.surface).borderRadius(T.radiusMd)
+  }
+
+  @Builder historyRow(h: HistoryEntry) {
     Row({ space: 12 }) {
-      Text(this.fileExt(t.relativePath)).fontSize(11).fontWeight(FontWeight.Bold).fontColor(T.accent)
-        .width(46).height(46).textAlign(TextAlign.Center).backgroundColor(T.progress).borderRadius(T.radiusSm);
+      Text(this.fileExt(h.relativePath)).fontSize(11).fontWeight(FontWeight.Bold)
+        .fontColor(h.status === 'deleted' ? T.muted : T.success)
+        .width(44).height(44).textAlign(TextAlign.Center)
+        .backgroundColor(h.status === 'deleted' ? T.surfaceAlt : T.successBg).borderRadius(T.radiusSm);
       Column({ space: 4 }) {
-        Text(t.relativePath).fontSize(15).fontWeight(FontWeight.Medium).fontColor(T.ink)
+        Text(h.relativePath).fontSize(14).fontWeight(FontWeight.Medium).fontColor(T.ink)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        Text(`${this.formatBytes(t.total)} · 来源 ${t.provider}`).fontSize(12).fontColor(T.muted);
+        Text(`${h.status === 'deleted' ? '文件已删' : '已完成'} · ${this.formatBytes(h.size)} · ${h.provider} · ${this.formatTime(h.finishedAt)}`)
+          .fontSize(12).fontColor(T.muted).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.alignItems(HorizontalAlign.Start).layoutWeight(1);
-      Button('导出').fontSize(13).height(38).borderRadius(10).backgroundColor(T.ink).fontColor(Color.White)
-        .onClick(() => { this.exportFile(t.id); });
+      Button('移除').fontSize(12).height(34).borderRadius(8).backgroundColor(T.surfaceAlt).fontColor(T.muted)
+        .onClick(() => { this.removeHistoryRow(h.id); });
     }.width('100%').padding(14).backgroundColor(T.surface).borderRadius(T.radiusMd)
   }
 
@@ -635,12 +829,17 @@ struct Index {
   @Builder downloads() {
     Column({ space: T.gap }) {
       Row() {
-        Text(this.tab === 2 ? '文件' : '下载').fontSize(30).fontWeight(FontWeight.Bold).fontColor(T.ink);
+        Text(this.tab === 2 ? '文件与历史' : '下载').fontSize(30).fontWeight(FontWeight.Bold).fontColor(T.ink);
         Blank()
         if (this.tab === 1 && this.batch !== '') {
           Button('全部批次').fontSize(13).height(36).borderRadius(10)
             .backgroundColor(T.surface).fontColor(T.ink)
             .onClick(() => { this.batch = ''; this.page = 0; });
+        }
+        if (this.tab === 2 && this.fileSubTab === 1 && this.historyList.length > 0) {
+          Button('清空历史').fontSize(12).height(34).borderRadius(10)
+            .backgroundColor(T.errorBg).fontColor(T.error)
+            .onClick(() => { this.clearAllHistory(); });
         }
       }.width('100%').alignItems(VerticalAlign.Center);
 
@@ -671,12 +870,32 @@ struct Index {
           }
         }.padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radius);
       } else {
-        Row() {
-          Text(`共 ${this.stats.completed} 个已完成文件`).fontSize(13).fontColor(T.muted);
-          Blank()
-          Text(`总计 ${this.formatBytes(this.completedBytes())}`).fontSize(13).fontWeight(FontWeight.Medium).fontColor(T.ink);
-        }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
-          .backgroundColor(T.surface).borderRadius(T.radiusMd);
+        // 文件页：存储位置 + 已下载/下载历史切换
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Text(this.storagePath).fontSize(12)
+              .fontColor(this.systemDirReady ? T.success : T.warning).layoutWeight(1)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+            if (!this.systemDirReady) {
+              Button('授权系统下载目录').fontSize(11).height(30).borderRadius(8)
+                .backgroundColor(T.accent).fontColor(Color.White)
+                .onClick(() => { this.requestDownloadDir(); });
+            }
+          }.width('100%');
+          Row({ space: 8 }) {
+            Button(`已下载文件 (${this.stats.completed})`).fontSize(13).height(38).borderRadius(999).layoutWeight(1)
+              .backgroundColor(this.fileSubTab === 0 ? T.ink : T.background)
+              .fontColor(this.fileSubTab === 0 ? Color.White : T.ink)
+              .onClick(() => { this.fileSubTab = 0; this.page = 0; });
+            Button(`下载历史 (${this.historyList.length})`).fontSize(13).height(38).borderRadius(999).layoutWeight(1)
+              .backgroundColor(this.fileSubTab === 1 ? T.ink : T.background)
+              .fontColor(this.fileSubTab === 1 ? Color.White : T.ink)
+              .onClick(() => { this.fileSubTab = 1; this.page = 0; });
+          }.width('100%');
+          if (this.fileSubTab === 0) {
+            Text(`当前列表总计 ${this.formatBytes(this.completedBytes())}`).fontSize(12).fontColor(T.muted);
+          }
+        }.padding(14).width('100%').backgroundColor(T.surface).borderRadius(T.radiusMd);
       }
 
       if (this.tab === 1 && this.batch === '') {
@@ -711,6 +930,21 @@ struct Index {
           }.layoutWeight(1).width('100%');
           this.pagination(this.batches.length);
         }
+      } else if (this.tab === 2 && this.fileSubTab === 1) {
+        if (this.historyList.length === 0) {
+          Column({ space: 10 }) {
+            Text('暂无下载历史').fontSize(16).fontWeight(FontWeight.Medium).fontColor(T.ink);
+            Text('完成下载或登录后同步的历史记录会显示在这里。').fontSize(13).fontColor(T.muted);
+          }.alignItems(HorizontalAlign.Center).justifyContent(FlexAlign.Center)
+            .width('100%').layoutWeight(1).backgroundColor(T.surface).borderRadius(T.radius);
+        } else {
+          List({ space: 10 }) {
+            ForEach(this.historyList.slice(this.page * 50, (this.page + 1) * 50), (h: HistoryEntry) => {
+              ListItem() { this.historyRow(h); }
+            }, (h: HistoryEntry) => h.id + ':' + h.status + ':' + h.finishedAt.toString())
+          }.layoutWeight(1).width('100%');
+          this.pagination(this.historyList.length);
+        }
       } else if (this.visible().length === 0) {
         Column({ space: 12 }) {
           Text(this.tab === 2 ? '还没有已完成的文件' : '当前筛选下没有任务').fontSize(16).fontWeight(FontWeight.Medium).fontColor(T.ink);
@@ -722,7 +956,7 @@ struct Index {
         List({ space: 10 }) {
           ForEach(this.visible().slice(this.page * 50, (this.page + 1) * 50), (task: DownloadTask) => {
             ListItem() { this.fileRow(task); }
-          }, (task: DownloadTask) => task.id + ':' + task.updatedAt.toString())
+          }, (task: DownloadTask) => task.id + ':' + task.updatedAt.toString() + ':' + (this.confirmDeleteId === task.id ? '1' : '0'))
         }.layoutWeight(1).width('100%');
         this.pagination(this.visible().length);
       } else {
@@ -764,14 +998,45 @@ struct Index {
     Scroll() {
       Column({ space: T.gap }) {
         Text('账号').fontSize(30).fontWeight(FontWeight.Bold).fontColor(T.ink);
-        Text('仅保存你本人合法授权的 Cookie 于本机沙箱，不导出、不上传。配置后对应网盘与平台自动走登录态解析。')
-          .fontSize(13).fontColor(T.muted).lineHeight(19);
+
+        // 华为账号登录与下载记录同步卡片
+        Column({ space: 12 }) {
+          Row({ space: 8 }) {
+            Text('华为账号').fontSize(18).fontWeight(FontWeight.Bold).fontColor(T.ink).layoutWeight(1);
+            Text(this.hwSignedIn ? '已登录' : '未登录')
+              .fontSize(11).fontWeight(FontWeight.Medium)
+              .fontColor(this.hwSignedIn ? T.success : T.muted)
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .backgroundColor(this.hwSignedIn ? T.successBg : T.surfaceAlt)
+              .borderRadius(999);
+          }.width('100%');
+          if (this.hwSignedIn) {
+            Text(`账号标识：${this.hwUserLabel} · ${this.hwSyncedLabel}`).fontSize(12).fontColor(T.muted);
+            Row({ space: 10 }) {
+              Button('立即同步下载记录').fontSize(13).height(40).borderRadius(10)
+                .backgroundColor(T.accent).fontColor(Color.White).enabled(!this.busy)
+                .onClick(() => { this.syncNow(); });
+              Button('退出登录').fontSize(13).height(40).borderRadius(10)
+                .backgroundColor(T.surfaceAlt).fontColor(T.ink)
+                .onClick(() => { this.logoutHuawei(); });
+            }
+          } else {
+            Text('使用华为账号登录，绑定并同步你的下载历史记录（同时在系统下载目录生成同步备份文件）。')
+              .fontSize(12).fontColor(T.muted).lineHeight(18);
+            Button('华为账号一键登录').width('100%').height(44).borderRadius(T.radiusSm)
+              .backgroundColor(T.accent).fontColor(Color.White).enabled(!this.busy)
+              .onClick(() => { this.loginHuawei(); });
+          }
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radius);
+
+        Text('第三方平台 Cookie（仅存于本机沙箱，不导出、不上传）')
+          .fontSize(13).fontColor(T.muted).padding({ top: 4 });
 
         ForEach(ACCOUNT_OPTIONS, (opt: AccountOption) => {
           Column({ space: 10 }) {
             Row({ space: 8 }) {
               Text(opt.label).fontSize(16).fontWeight(FontWeight.Medium).fontColor(T.ink).layoutWeight(1);
-              Text(hasAccountCookie(opt.key) ? '已登录' : '未登录')
+              Text(hasAccountCookie(opt.key) ? '已配置' : '未配置')
                 .fontSize(11).fontWeight(FontWeight.Medium)
                 .fontColor(hasAccountCookie(opt.key) ? T.success : T.muted)
                 .padding({ left: 8, right: 8, top: 3, bottom: 3 })
@@ -803,7 +1068,6 @@ struct Index {
           }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radiusMd)
         }, (opt: AccountOption) => opt.key + ':' + this.accountVersion.toString() + ':' + (this.editingAccount === opt.key ? '1' : '0'))
 
-        // 关于与测试版说明
         Column({ space: 8 }) {
           Row() {
             Text('关于 FlowGet').fontSize(16).fontWeight(FontWeight.Medium).fontColor(T.ink);
@@ -816,6 +1080,36 @@ struct Index {
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radiusMd);
       }.alignItems(HorizontalAlign.Start).padding(this.wide ? T.padding : 16).width('100%')
     }.layoutWeight(1).width('100%').scrollBar(BarState.Auto)
+  }
+
+  @Builder clipModal() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column().width('100%').height('100%').backgroundColor('#66000000')
+        .onClick(() => { this.dismissClipboard(); });
+      Column({ space: 14 }) {
+        Text('检测到剪贴板中的下载链接').fontSize(18).fontWeight(FontWeight.Bold).fontColor(T.ink);
+        Row({ space: 8 }) {
+          Text(`共 ${this.clipCount} 个链接`).fontSize(12).fontWeight(FontWeight.Medium).fontColor(T.accent);
+          ForEach(this.clipTags, (tag: string) => {
+            Text(tag).fontSize(11).fontColor(T.accent)
+              .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+              .backgroundColor(T.progress).borderRadius(999);
+          }, (tag: string) => tag)
+        }.width('100%');
+        Text(this.clipText).fontSize(13).fontColor(T.muted).maxLines(4)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%').padding(12).backgroundColor(T.background).borderRadius(T.radiusSm);
+        Row({ space: 12 }) {
+          Button('暂不下载').layoutWeight(1).height(44).borderRadius(T.radiusSm)
+            .backgroundColor(T.surfaceAlt).fontColor(T.ink)
+            .onClick(() => { this.dismissClipboard(); });
+          Button('立即解析下载').layoutWeight(2).height(44).borderRadius(T.radiusSm)
+            .backgroundColor(T.accent).fontColor(Color.White)
+            .onClick(() => { this.acceptClipboard(); });
+        }.width('100%');
+      }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
+        .backgroundColor(T.surface).borderRadius(T.radius);
+    }.width('100%').height('100%')
   }
 
   @Builder body() {
@@ -844,7 +1138,6 @@ struct Index {
         try { this.dyController.setCustomUserAgent(DOUYIN_UA_DESKTOP); } catch (_) {}
       })
       .onLoadIntercept((event) => {
-        // 只允许 HTTPS 页面；拦截 snssdk1128:// 等唤起抖音 App 的跳转。
         if (!event) return true;
         const address = event.data.getRequestUrl();
         return address !== 'about:blank' && !/^https:\/\//i.test(address);
@@ -861,6 +1154,7 @@ struct Index {
       }.width('100%').height('100%').backgroundColor(T.background)
         .onAreaChange((oldArea: Area, newArea: Area) => { this.wide = Number(newArea.width) >= 720; })
       if (this.dyActive) { this.douyinProbe(); }
+      if (this.clipOpen) { this.clipModal(); }
     }.width('100%').height('100%')
   }
 }

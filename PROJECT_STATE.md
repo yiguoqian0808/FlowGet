@@ -75,4 +75,9 @@
   - 未接入：AcFun（产出 m3u8/HLS 流，待后续接入分片合并）、Pixiv（需要登录 Cookie 账号体系）。
   - 账号 Cookie 沙箱存储（`AccountStore.ets`）与测试版 UI 优化（`Tokens.ets`、`Index.ets`）：按 `DESIGN_SYSTEM.md` 补齐语义状态色、首页便当格（宽屏 4 列 / 窄屏 2 列 + 最近下载卡片 + 结构化预检面板）、下载页 Progress Fill 进度底色与点击展开 Peek 详情抽屉、文件页扩展名徽标与总大小统计、顶部语义提示条。
   - 待后续完成：将已保存的账号 Cookie 接到夸克/UC/小红书/B 站登录态，并复刻百度网盘登录态解析。
-  - 状态：UI 优化与快手/微博/小红书解析尚未在 DevEco Studio 编译和真机实测。
+  - 2026-12-12 新增能力（基于已获批 ACL 权限 `FILE_ACCESS_PERSIST`、`READ_PASTEBOARD`、`LINKTURBO`）：
+    - 华为账号一键登录（`HuaweiAccount.ets`，`@kit.AccountKit`）与下载历史绑定/同步（同步文件 `Download/com.flowget.download/flowget-history-sync.json`；若需跨设备自动云端同步，需在 AGC 开通 CloudDB 并配置 `client_id`）。
+    - 系统下载目录直存（`LocalStorage.ets`，`DocumentPickerMode.DOWNLOAD` + `fileShare.persistPermission/activatePermission`，未授权时降级到应用沙箱）。
+    - 应用内删除已下载文件（同步移除磁盘文件与任务项，保留记录到 `history` 表）及「文件与历史」双视图切换。
+    - 剪贴板自动检测（`PasteboardWatcher.ets`，`onPageShow` 检测链接并弹出引导下载弹窗）。
+  - 状态：上述新增能力尚未在 DevEco Studio 编译与真机实测。
