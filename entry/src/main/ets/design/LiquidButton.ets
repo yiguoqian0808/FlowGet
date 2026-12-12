@@ -12,7 +12,7 @@ export struct LiquidButton {
   @Prop label: string = '';
   @Prop bgColor: string = '#2563EB';
   @Prop fgColor: string = '#FFFFFF';
-  @Prop borderColor: string = '#44FFFFFF';
+  @Prop rimColor: string = '#44FFFFFF';
   @Prop shadowColor: string = '#282563EB';
   @Prop primary: boolean = true;
   @Prop loading: boolean = false;
@@ -107,7 +107,7 @@ export struct LiquidButton {
     .clip(true)
     .backgroundColor(this.bgColor)
     .opacity(this.disabled ? 0.5 : 1.0)
-    .border({ width: 1, color: this.pressed ? '#88FFFFFF' : this.borderColor })
+    .border({ width: 1, color: this.pressed ? '#88FFFFFF' : this.rimColor })
     .shadow(this.primary
       ? { radius: this.pressed ? 22 : 15, color: this.shadowColor, offsetX: 0, offsetY: this.pressed ? 8 : 5 }
       : { radius: this.pressed ? 14 : 8, color: '#14000000', offsetX: 0, offsetY: this.pressed ? 5 : 2 })
