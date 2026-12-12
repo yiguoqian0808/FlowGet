@@ -6,6 +6,7 @@ import { planRecovery, RecoveryPlan } from '../core/Recovery';
 import { TaskStore } from '../platform/TaskStore';
 import { LocalStorage } from '../platform/LocalStorage';
 import { AgentEngine } from '../platform/AgentEngine';
+import { LiveProgress } from '../platform/LiveProgress';
 import { getHuaweiAccount, markHuaweiSynced } from '../platform/HuaweiAccount';
 import { util } from '@kit.ArkTS';
 
@@ -21,6 +22,7 @@ export class DownloadService {
   private store = new TaskStore();
   private files: LocalStorage;
   private engine: AgentEngine;
+  private live: LiveProgress;
   private tasks: DownloadTask[] = [];
   private historyRows: HistoryEntry[] = [];
   private locked: boolean = false;
@@ -29,11 +31,13 @@ export class DownloadService {
   constructor(context: common.UIAbilityContext) {
     this.files = new LocalStorage(context);
     this.engine = new AgentEngine(context);
+    this.live = new LiveProgress(context);
   }
 
   async initialize(context: common.UIAbilityContext): Promise<void> {
     if (this.initialized) return;
     await this.files.initSystemDownloads();
+    await this.live.initialize();
     await this.store.open(context);
     this.tasks = await this.store.load();
     this.historyRows = await this.store.loadHistory();
@@ -58,6 +62,21 @@ export class DownloadService {
 
   async authorizeSystemDownloads(): Promise<boolean> {
     return await this.files.requestSystemDownloads();
+  }
+
+  liveProgressEnabled(): boolean {
+    return this.live.isEnabled();
+  }
+
+  liveProgressStatus(): string {
+    return this.live.statusText();
+  }
+
+  async setLiveProgressEnabled(on: boolean): Promise<void> {
+    await this.live.setEnabled(on);
+    if (on) {
+      await this.live.sync(this.tasks);
+    }
   }
 
   list(): DownloadTask[] {
@@ -199,6 +218,7 @@ export class DownloadService {
           await this.save(t);
         }
       }
+      await this.live.sync(this.tasks);
     } finally { this.locked = false; }
   }
 
@@ -225,6 +245,7 @@ export class DownloadService {
         throw new Error('当前任务不能执行暂停或继续');
       }
       await this.save(t);
+      await this.live.sync(this.tasks);
     } finally { this.locked = false; }
   }
 
@@ -249,6 +270,7 @@ export class DownloadService {
       t.total = t.expectedBytes;
       t.error = '';
       await this.save(t);
+      await this.live.sync(this.tasks);
     } finally { this.locked = false; }
   }
 

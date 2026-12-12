@@ -41,6 +41,8 @@ struct Index {
   @State confirmDeleteId: string = '';
   @State systemDirReady: boolean = false;
   @State storagePath: string = '正在初始化存储目录…';
+  @State liveOn: boolean = true;
+  @State liveLabel: string = '已开启';
   @State hwSignedIn: boolean = false;
   @State hwUserLabel: string = '';
   @State hwSyncedLabel: string = '';
@@ -184,6 +186,8 @@ struct Index {
       await this.service.initialize(context);
       this.systemDirReady = this.service.isSystemStorage();
       this.storagePath = this.service.storageLabel();
+      this.liveOn = this.service.liveProgressEnabled();
+      this.liveLabel = this.service.liveProgressStatus();
       this.ready = true;
       await this.refresh();
       this.timer = setInterval(() => { this.refresh(); }, 1000);
@@ -199,6 +203,8 @@ struct Index {
     this.historyList = this.service.history();
     this.stats = summarize(this.rows);
     this.batches = groupBatches(this.rows);
+    this.liveOn = this.service.liveProgressEnabled();
+    this.liveLabel = this.service.liveProgressStatus();
   }
 
   private async refresh(): Promise<void> {
@@ -416,6 +422,15 @@ struct Index {
     } finally {
       this.busy = false;
     }
+  }
+
+  private async toggleLiveProgress(): Promise<void> {
+    if (!this.service) return;
+    const next = !this.liveOn;
+    await this.service.setLiveProgressEnabled(next);
+    this.liveOn = this.service.liveProgressEnabled();
+    this.liveLabel = this.service.liveProgressStatus();
+    this.setNotice(next ? '已开启实况窗与通知栏下载进度' : '已关闭实况窗与通知栏下载进度', false);
   }
 
   private async logoutHuawei(): Promise<void> {
@@ -1092,6 +1107,25 @@ struct Index {
               .onClick(() => { this.loginHuawei(); });
           }
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radius);
+
+        // 实况窗与通知栏聚合进度开关卡片
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Text('实况窗与锁屏进度').fontSize(16).fontWeight(FontWeight.Bold).fontColor(T.ink).layoutWeight(1);
+            Text(this.liveOn ? '已开启' : '已关闭')
+              .fontSize(11).fontWeight(FontWeight.Medium)
+              .fontColor(this.liveOn ? T.accent : T.muted)
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .backgroundColor(this.liveOn ? T.progress : T.surfaceAlt)
+              .borderRadius(999);
+          }.width('100%');
+          Text(this.liveLabel).fontSize(12).fontColor(T.muted).lineHeight(18);
+          Button(this.liveOn ? '关闭实况与通知进度' : '开启实况与通知进度')
+            .fontSize(13).height(38).borderRadius(10)
+            .backgroundColor(this.liveOn ? T.surfaceAlt : T.ink)
+            .fontColor(this.liveOn ? T.ink : Color.White)
+            .onClick(() => { this.toggleLiveProgress(); });
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radiusMd);
 
         Text('第三方平台 Cookie（仅存于本机沙箱，不导出、不上传）')
           .fontSize(13).fontColor(T.muted).padding({ top: 4 });
