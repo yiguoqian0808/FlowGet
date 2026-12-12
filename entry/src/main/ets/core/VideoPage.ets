@@ -39,7 +39,7 @@ export function videoId(url: string, site: MediaSite): string {
       || /weibo\.cn\/(?:status|statuses|detail)\/([0-9a-zA-Z]+)/i.exec(url)
       || /weibo\.com\/[0-9]+\/([0-9a-zA-Z]{6,})/i.exec(url);
   } else if (site === MediaSite.Xhs) {
-    m = /xiaohongshu\.com\/(?:explore|discovery\/item|discovery)\/([0-9a-zA-Z]{10,})/i.exec(url);
+    m = /xiaohongshu\.com\/(?:explore|discovery\/item|discovery|user\/profile\/[0-9a-zA-Z]+)\/([0-9a-zA-Z]{10,})/i.exec(url);
   }
   return m ? m[1] : '';
 }

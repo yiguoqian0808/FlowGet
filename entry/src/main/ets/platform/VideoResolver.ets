@@ -11,30 +11,86 @@ import { decodePayload, douyinExtractor, normalizeMediaUrl, safeTitle, DOUYIN_RE
 
 const KUAISHOU_REFERER = 'https://v.kuaishou.com/';
 
+function resolveRedirectLocation(baseUrl: string, location: string): string {
+  const loc = location.trim();
+  if (!loc) return '';
+  if (/^https?:\/\//i.test(loc)) return loc;
+  if (loc.startsWith('//')) return 'https:' + loc;
+  const originMatch = /^(https?:\/\/[^/]+)/i.exec(baseUrl);
+  const origin = originMatch ? originMatch[1] : '';
+  if (!origin) return '';
+  return loc.startsWith('/') ? origin + loc : origin + '/' + loc;
+}
+
+function headerValue(headers: rcp.ResponseHeaders, name: string): string {
+  const low = name.toLowerCase();
+  const keys = Object.keys(headers);
+  for (const k of keys) {
+    if (k.toLowerCase() === low) {
+      const val = (headers as Record<string, Object>)[k];
+      if (Array.isArray(val) && val.length > 0) return String(val[0]);
+      if (val !== undefined && val !== null) return String(val);
+    }
+  }
+  return '';
+}
+
 /**
- * 展开短链（与 YunX VideoParseRepository.expandShortLink 一致）：
- * 抖音/快手必须用移动端 UA（iPhone UA），B 站/小红书用桌面 UA；
- * 拿到重定向终址后只提取干净的作品 ID（小红书保留 xsec_token 查询串），其余平台丢弃埋点。
+ * 展开短链（完全对齐原安卓 YunX VideoParseRepository.expandShortLink 单跳机制）：
+ * 关闭 autoRedirect，逐跳读取 Location（最多 5 跳）；一旦某跳已落到目标平台非短链作品 URL（如小红书带 xsec_token 的笔记地址），
+ * 立即停下返回，绝不在无平台 Cookie 的状态下继续跟随第二跳而落入登录墙/验证码页。
  */
 async function expand(url: string, site: MediaSite): Promise<string> {
-  const normalized = normalizeMediaUrl(url);
-  if (!isShortVideoUrl(normalized, site) && videoId(normalized, site)) return normalized;
-  const session = rcp.createSession();
+  let current = normalizeMediaUrl(url);
+  if (!isShortVideoUrl(current, site) && videoId(current, site)) return current;
+  const ua = (site === MediaSite.Douyin || site === MediaSite.Kuaishou) ? DOUYIN_UA_MEDIA : DOUYIN_UA_DESKTOP;
+  const headers: rcp.RequestHeaders = site === MediaSite.Kuaishou
+    ? { 'user-agent': ua, 'referer': KUAISHOU_REFERER }
+    : { 'user-agent': ua };
+
+  const session = rcp.createSession({
+    requestConfiguration: {
+      transfer: { autoRedirect: false }
+    }
+  });
   try {
-    const ua = (site === MediaSite.Douyin || site === MediaSite.Kuaishou) ? DOUYIN_UA_MEDIA : DOUYIN_UA_DESKTOP;
-    const headers: rcp.RequestHeaders = site === MediaSite.Kuaishou
-      ? { 'user-agent': ua, 'referer': KUAISHOU_REFERER }
-      : { 'user-agent': ua };
-    const reply = await session.fetch(new rcp.Request(normalized, 'GET', headers));
-    const effective = reply.effectiveUrl ? reply.effectiveUrl.toString() : '';
-    if (!effective || mediaSite(effective) !== site || reply.statusCode < 200 || reply.statusCode >= 400) {
-      throw new Error('短链接未返回对应平台的作品地址');
+    for (let hop = 0; hop < 5; hop++) {
+      const reply = await session.fetch(new rcp.Request(current, 'GET', headers));
+      if (reply.statusCode >= 300 && reply.statusCode < 400) {
+        const rawLoc = headerValue(reply.headers, 'location');
+        const next = resolveRedirectLocation(current, rawLoc);
+        if (!next) break;
+        // 若被跳到含 redirectPath 参数的登录墙，优先还原出原始笔记地址（保留 xsec_token）
+        const redirParam = /[?&]redirectPath=([^&#]+)/i.exec(next);
+        if (redirParam && redirParam[1]) {
+          try {
+            const decoded = decodeURIComponent(redirParam[1]);
+            if (mediaSite(decoded) === site && videoId(decoded, site)) {
+              return normalizeMediaUrl(decoded);
+            }
+          } catch (_) {}
+        }
+        current = next;
+        if (!isShortVideoUrl(current, site) && mediaSite(current) === site && (site === MediaSite.Kuaishou || videoId(current, site))) {
+          return current;
+        }
+        continue;
+      }
+      const effective = reply.effectiveUrl ? reply.effectiveUrl.toString() : current;
+      if (effective) current = effective;
+      break;
     }
-    if (site !== MediaSite.Kuaishou && !videoId(effective, site)) {
-      throw new Error('短链接未返回对应平台的作品地址');
-    }
-    return effective;
-  } finally { session.close(); }
+  } finally {
+    session.close();
+  }
+
+  if (mediaSite(current) !== site) {
+    throw new Error('短链接未返回对应平台的作品地址');
+  }
+  if (site !== MediaSite.Kuaishou && !videoId(current, site)) {
+    throw new Error('短链接未返回对应平台的作品地址');
+  }
+  return current;
 }
 
 async function fetchPage(address: string, referer: string): Promise<string> {
