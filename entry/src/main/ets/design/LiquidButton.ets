@@ -15,6 +15,7 @@ export struct LiquidButton {
   @Prop rimColor: string = '#44FFFFFF';
   @Prop shadowColor: string = '#282563EB';
   @Prop primary: boolean = true;
+  @Prop alwaysGlow: boolean = false;
   @Prop loading: boolean = false;
   @Prop disabled: boolean = false;
   @Prop btnHeight: number = 44;
@@ -115,19 +116,21 @@ export struct LiquidButton {
     .opacity(this.disabled ? 0.5 : 1.0)
     .border({
       width: 1,
-      color: this.pressed ? '#66FFFFFF' : (this.primary ? this.rimColor : '#12FFFFFF')
+      color: this.pressed ? '#77FFFFFF' : (this.alwaysGlow ? this.rimColor : '#12FFFFFF')
     })
     .shadow(this.pressed
-      ? { radius: 18, color: this.shadowColor, offsetX: 0, offsetY: 6 }
-      : (this.primary ? { radius: 12, color: this.shadowColor, offsetX: 0, offsetY: 4 } : { radius: 0, color: '#00000000', offsetX: 0, offsetY: 0 }))
+      ? { radius: 20, color: this.shadowColor, offsetX: 0, offsetY: 6 }
+      : (this.alwaysGlow ? { radius: 14, color: this.shadowColor, offsetX: 0, offsetY: 4 } : { radius: 0, color: '#00000000', offsetX: 0, offsetY: 0 }))
     .scale({ x: this.scaleXVal, y: this.scaleYVal })
     .hoverEffect(HoverEffect.Highlight)
     .visualEffect(
       new hdsEffect.HdsEffectBuilder()
         .pointLight({
-          sourceType: this.pressed ? hdsEffect.PointLightSourceType.SOFT : hdsEffect.PointLightSourceType.NONE,
-          illuminatedType: (this.primary || this.pressed)
-            ? hdsEffect.PointLightIlluminatedType.BORDER
+          sourceType: (this.alwaysGlow || this.pressed)
+            ? hdsEffect.PointLightSourceType.SOFT
+            : hdsEffect.PointLightSourceType.NONE,
+          illuminatedType: (this.alwaysGlow || this.pressed)
+            ? hdsEffect.PointLightIlluminatedType.BORDER_CONTENT
             : hdsEffect.PointLightIlluminatedType.NONE
         })
         .buildEffect()
