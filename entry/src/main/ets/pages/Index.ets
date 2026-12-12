@@ -16,20 +16,20 @@ import { detectClipboardLinks, ClipboardMatch, resetLastPrompted } from '../plat
 
 @Extend(Button)
 function lightBtn(primary: boolean, borderColor: string, shadowColor: string, boost: boolean = false) {
-  .border({ width: 1, color: borderColor })
+  .border({ width: 1, color: primary ? borderColor : '#12FFFFFF' })
   .shadow(primary
-    ? { radius: boost ? 22 : 16, color: shadowColor, offsetX: 0, offsetY: boost ? 7 : 5 }
-    : { radius: 8, color: '#0A000000', offsetX: 0, offsetY: 2 })
+    ? { radius: boost ? 18 : 12, color: shadowColor, offsetX: 0, offsetY: boost ? 6 : 4 }
+    : { radius: 0, color: '#00000000', offsetX: 0, offsetY: 0 })
   .hoverEffect(HoverEffect.Highlight)
   .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
   .stateEffect(true)
   .visualEffect(
     new hdsEffect.HdsEffectBuilder()
       .pointLight({
-        sourceType: boost
-          ? hdsEffect.PointLightSourceType.BRIGHT
-          : (primary ? hdsEffect.PointLightSourceType.SOFT : hdsEffect.PointLightSourceType.NONE),
-        illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER_CONTENT
+        sourceType: boost ? hdsEffect.PointLightSourceType.SOFT : hdsEffect.PointLightSourceType.NONE,
+        illuminatedType: primary
+          ? hdsEffect.PointLightIlluminatedType.BORDER
+          : hdsEffect.PointLightIlluminatedType.NONE
       })
       .buildEffect()
   )

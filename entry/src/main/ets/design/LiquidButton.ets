@@ -61,13 +61,13 @@ export struct LiquidButton {
   @Builder
   private liquidOverlay() {
     Stack({ alignContent: Alignment.TopStart }) {
-      // 顶部柔和液态高光折射带
+      // 仅在按下瞬间出现柔和液态高光折射带，静止态不发白不过曝
       Column()
         .width('100%')
         .height('52%')
         .linearGradient({
           angle: 180,
-          colors: [[this.pressed ? '#38FFFFFF' : '#1EFFFFFF', 0.0], ['#00FFFFFF', 1.0]]
+          colors: [[this.pressed ? '#28FFFFFF' : '#00FFFFFF', 0.0], ['#00FFFFFF', 1.0]]
         })
         .hitTestBehavior(HitTestMode.None)
 
@@ -82,7 +82,7 @@ export struct LiquidButton {
         .radialGradient({
           center: ['50%', '50%'],
           radius: 44,
-          colors: [['#CCFFFFFF', 0.0], ['#44FFFFFF', 0.55], ['#00FFFFFF', 1.0]]
+          colors: [['#AAFFFFFF', 0.0], ['#33FFFFFF', 0.55], ['#00FFFFFF', 1.0]]
         })
         .hitTestBehavior(HitTestMode.None)
     }
@@ -113,19 +113,22 @@ export struct LiquidButton {
     .backgroundColor(this.bgColor)
     .overlay(this.liquidOverlay(), { align: Alignment.TopStart })
     .opacity(this.disabled ? 0.5 : 1.0)
-    .border({ width: 1, color: this.pressed ? '#88FFFFFF' : this.rimColor })
-    .shadow(this.primary
-      ? { radius: this.pressed ? 22 : 15, color: this.shadowColor, offsetX: 0, offsetY: this.pressed ? 8 : 5 }
-      : { radius: this.pressed ? 14 : 8, color: '#14000000', offsetX: 0, offsetY: this.pressed ? 5 : 2 })
+    .border({
+      width: 1,
+      color: this.pressed ? '#66FFFFFF' : (this.primary ? this.rimColor : '#12FFFFFF')
+    })
+    .shadow(this.pressed
+      ? { radius: 18, color: this.shadowColor, offsetX: 0, offsetY: 6 }
+      : (this.primary ? { radius: 12, color: this.shadowColor, offsetX: 0, offsetY: 4 } : { radius: 0, color: '#00000000', offsetX: 0, offsetY: 0 }))
     .scale({ x: this.scaleXVal, y: this.scaleYVal })
     .hoverEffect(HoverEffect.Highlight)
     .visualEffect(
       new hdsEffect.HdsEffectBuilder()
         .pointLight({
-          sourceType: this.pressed
-            ? hdsEffect.PointLightSourceType.SOFT
-            : (this.primary ? hdsEffect.PointLightSourceType.SOFT : hdsEffect.PointLightSourceType.NONE),
-          illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER_CONTENT
+          sourceType: this.pressed ? hdsEffect.PointLightSourceType.SOFT : hdsEffect.PointLightSourceType.NONE,
+          illuminatedType: (this.primary || this.pressed)
+            ? hdsEffect.PointLightIlluminatedType.BORDER
+            : hdsEffect.PointLightIlluminatedType.NONE
         })
         .buildEffect()
     )
