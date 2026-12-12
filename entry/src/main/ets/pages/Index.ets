@@ -634,7 +634,7 @@ struct Index {
     }
   }
 
-  private pageTransition(): TransitionEffect {
+  private tabContentTransition(): TransitionEffect {
     return TransitionEffect.asymmetric(
       TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 12 })).animation({ duration: 220, curve: Curve.EaseOut }),
       TransitionEffect.OPACITY.animation({ duration: 120, curve: Curve.EaseIn })
@@ -1618,15 +1618,15 @@ struct Index {
           .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions());
       }
       if (this.tab === 0) {
-        Column() { this.home(); }.width('100%').layoutWeight(1).transition(this.pageTransition());
+        Column() { this.home(); }.width('100%').layoutWeight(1).transition(this.tabContentTransition());
       } else if (this.tab === 1) {
-        Column() { this.downloads(); }.width('100%').layoutWeight(1).transition(this.pageTransition());
+        Column() { this.downloads(); }.width('100%').layoutWeight(1).transition(this.tabContentTransition());
       } else if (this.tab === 2) {
-        Column() { this.downloads(); }.width('100%').layoutWeight(1).transition(this.pageTransition());
+        Column() { this.downloads(); }.width('100%').layoutWeight(1).transition(this.tabContentTransition());
       } else if (this.tab === 3) {
-        Column() { this.accounts(); }.width('100%').layoutWeight(1).transition(this.pageTransition());
+        Column() { this.accounts(); }.width('100%').layoutWeight(1).transition(this.tabContentTransition());
       } else {
-        Column() { this.settings(); }.width('100%').layoutWeight(1).transition(this.pageTransition());
+        Column() { this.settings(); }.width('100%').layoutWeight(1).transition(this.tabContentTransition());
       }
     }.layoutWeight(1).height('100%').padding({ top: this.safeTop() })
   }
