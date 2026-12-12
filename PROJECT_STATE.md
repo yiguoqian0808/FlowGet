@@ -82,4 +82,6 @@
     - 剪贴板自动检测（`PasteboardWatcher.ets`，`onPageShow` 检测链接并弹出引导下载弹窗）。
     - 第三方平台官方网页登录抓取 Cookie（`AccountStore.ets` + `Index.ets` `loginSheet`，通过 `WebCookieManager.fetchCookieSync` 自动采集夸克/UC/百度/小红书/B 站登录会话，并接入 `QuarkResolver`、`XhsResolver`、`BilibiliResolver`、`AgentEngine`）。
     - 实况窗与通知栏单聚合进度（`LiveProgress.ets` + `rawfile/live_capsule.png`、`live_node.png`）：优先尝试 `@kit.LiveViewKit` `liveViewManager`（锁屏进度卡片 `LAYOUT_TYPE_PROGRESS` + 状态栏胶囊 `CAPSULE_TYPE_TEXT`，遵守 12s/10% 频控），在未获批 AGC 实况窗权益或不支持设备上自动无缝降级为 `@kit.NotificationKit` `downloadTemplate` 系统下载进度通知，并在「账号」页提供状态展示与开关。
+    - 百度网盘登录态解析（`BaiduResolver.ets`，AGPL-3.0）：使用「账号」页官方登录采集的 `BDUSS` 会话，支持提取码校验、目录递归遍历、下载前临时转存至 `/FlowGet临时转存` 并通过 `filemetas` 取链，`finally` 自动清理临时文件。
+    - 夸克网盘登录态转存兜底（`QuarkResolver.ets`）：登录态免转存直取失败时自动回退至 `FlowGet临时转存` 唯一子目录转存、轮询取链并在下载完成后自动删除临时子目录。
   - 状态：上述新增能力尚未在 DevEco Studio 编译与真机实测。

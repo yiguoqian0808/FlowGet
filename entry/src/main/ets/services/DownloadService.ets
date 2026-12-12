@@ -1,4 +1,5 @@
 import { releaseQuark } from '../platform/QuarkResolver';
+import { releaseBaidu } from '../platform/BaiduResolver';
 import { common } from '@kit.AbilityKit';
 import { DownloadTask, HistoryEntry, TaskState, TransferSpec, isLive } from '../core/Models';
 import { nextTasks } from '../core/Scheduler';
@@ -173,6 +174,7 @@ export class DownloadService {
               t.received = n;
               t.total = n;
               if (t.provider === 'quark-guest' || t.provider === 'uc-guest') releaseQuark(t.fileId);
+              if (t.provider === 'baidu') releaseBaidu(t.fileId);
               t.sourceUrl = '';
               t.fileId = '';
               await this.save(t);
@@ -212,7 +214,7 @@ export class DownloadService {
           await this.save(t);
         } catch (_) {
           t.status = t.engineId ? TaskState.Unknown : TaskState.Failed;
-          t.error = (t.provider === 'quark-guest' || t.provider === 'uc-guest')
+          t.error = (t.provider === 'quark-guest' || t.provider === 'uc-guest' || t.provider === 'baidu')
             ? '网盘取链或下载启动失败：可能需要重新解析、登录或受服务端限制'
             : '创建或启动下载失败，请检查网络及存储';
           await this.save(t);

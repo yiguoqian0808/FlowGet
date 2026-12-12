@@ -609,7 +609,7 @@ struct Index {
             }
           }.width('100%');
 
-          Text('支持抖音、快手、微博、小红书、B 站、夸克、UC 及直链分享文案，自动分离链接去埋点；文件直接保存到系统下载目录。')
+          Text('支持抖音、快手、微博、小红书、B 站、夸克、UC、百度网盘及直链分享文案，自动分离链接去埋点；文件直接保存到系统下载目录。')
             .fontSize(13).fontColor(T.muted).lineHeight(19);
 
           TextArea({ placeholder: '粘贴分享文案或下载链接…', text: this.input })

@@ -5,7 +5,7 @@ export enum LinkKind { Direct='direct', Quark='quark', Baidu='baidu', UC='uc', X
 export function classifyLink(url: string): LinkKind {
   const u = validateDirectUrl(url);
   if (/^https?:\/\/pan\.quark\.cn(?:[/:?]|$)/i.test(u)) return LinkKind.Quark;
-  if (/^https?:\/\/pan\.baidu\.com(?:[/:?]|$)/i.test(u)) return LinkKind.Baidu;
+  if (/^https?:\/\/(?:pan|yun)\.baidu\.com(?:[/:?]|$)/i.test(u)) return LinkKind.Baidu;
   if (/^https?:\/\/drive\.uc\.cn(?:[/:?]|$)/i.test(u)) return LinkKind.UC;
   if (/^https?:\/\/pan\.xunlei\.com(?:[/:?]|$)/i.test(u)) return LinkKind.Xunlei;
   if (/^https?:\/\/yun\.139\.com(?:[/:?]|$)/i.test(u)) return LinkKind.C139;

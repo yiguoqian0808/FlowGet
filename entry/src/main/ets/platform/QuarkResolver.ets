@@ -17,14 +17,63 @@ class ListDetail { list: ShareEntry[] = []; }
 class ListReply { status: number = 0; code: number = -1; data: ListData = new ListData(); }
 class DownloadData { fid: string = ''; download_url: string = ''; size: number = -1; }
 class DownloadReply { status: number = 0; code: number = -1; data: DownloadData[] = []; }
+class CreateDirData { fid: string = ''; }
+class CreateDirReply { status: number = 0; code: number = -1; data: CreateDirData = new CreateDirData(); }
+class SaveTaskData { task_id: string = ''; }
+class SaveTaskReply { status: number = 0; code: number = -1; data: SaveTaskData = new SaveTaskData(); }
+class PollSaveAs { save_as_top_fids: string[] = []; }
+class PollTaskData { status: number = 0; task_status: number = 0; finished_at: number = 0; save_as: PollSaveAs | undefined = undefined; }
+class PollTaskReply { status: number = 0; code: number = -1; data: PollTaskData | undefined = undefined; }
 class TokenBody { pwd_id: string = ''; passcode: string = ''; }
 class UCTokenBody extends TokenBody { share_for_transfer: boolean = true; }
 class UCDownloadBody { pwd_id: string = ''; stoken: string = ''; fids: string[] = []; fids_token: string[] = []; }
 class DownloadBody { pwd_id: string = ''; stoken: string = ''; fids: string[] = []; fids_token: string[] = []; speedup_session: string = ''; token: string = ''; }
+class DirectFidsBody { fids: string[] = []; }
+class CreateDirBody { pdir_fid: string = '0'; file_name: string = ''; dir_path: string = ''; dir_init_lock: boolean = false; }
+class SaveShareBody { pwd_id: string = ''; stoken: string = ''; pdir_fid: string = '0'; to_pdir_fid: string = ''; fid_list: string[] = []; fid_token_list: string[] = []; scene: string = 'link'; }
+class DeleteBody { action_type: number = 2; filelist: string[] = []; exclude_fids: string[] = []; }
 class HttpText { text: string = ''; cookie: string = ''; }
-export class QuarkLease extends LinkLease { cookie: string = ''; }
+export class QuarkLease extends LinkLease { cookie: string = ''; cleanupDirFid: string = ''; }
 class GuestFile { session: GuestSession; entry: ShareEntry; constructor(session: GuestSession, entry: ShareEntry) { this.session = session; this.entry = entry; } }
 const pending: Map<string, GuestFile> = new Map<string, GuestFile>();
+const cleanupDirs: Map<string, string> = new Map<string, string>();
+const QUARK_TEMP_DIR: string = 'FlowGet临时转存';
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise<void>((resolve: () => void) => { setTimeout(() => { resolve(); }, ms); });
+}
+
+async function createQuarkFolder(name: string, parentFid: string, cookie: string): Promise<string> {
+  const body = new CreateDirBody();
+  body.pdir_fid = parentFid;
+  body.file_name = name;
+  const resp = await requestText(BASE + 'file?pr=ucpro&fr=pc', JSON.stringify(body), 'https://pan.quark.cn', cookie);
+  const reply = JSON.parse(resp.text) as CreateDirReply;
+  assertSuccess(reply.status, reply.code, '夸克');
+  if (!reply.data || !reply.data.fid) throw new Error('夸克创建临时目录失败');
+  return reply.data.fid;
+}
+
+async function ensureQuarkTempRoot(cookie: string): Promise<string> {
+  try {
+    const resp = await requestText(BASE + 'file/sort?pr=ucpro&fr=pc&pdir_fid=0&_page=1&_size=100&_fetch_total=1', '', 'https://pan.quark.cn', cookie);
+    const reply = JSON.parse(resp.text) as ListReply;
+    const list = Array.isArray(reply.data?.list) ? reply.data.list : [];
+    for (const item of list) {
+      if (item && item.dir && item.file_name === QUARK_TEMP_DIR && item.fid) return item.fid;
+    }
+  } catch (_) {}
+  return createQuarkFolder(QUARK_TEMP_DIR, '0', cookie);
+}
+
+async function deleteQuarkFolder(fid: string, cookie: string): Promise<void> {
+  if (!fid || !cookie) return;
+  try {
+    const body = new DeleteBody();
+    body.filelist = [fid];
+    await requestText(BASE + 'file/delete?pr=ucpro&fr=pc&uc_param_str=', JSON.stringify(body), 'https://pan.quark.cn', cookie);
+  } catch (_) {}
+}
 
 function assertSuccess(status: number, code: number, label: string): void {
   if (code === 23018) throw new Error(label + '游客下载大小受限，请使用官方登录下载');
@@ -100,6 +149,58 @@ class GuestSession implements CloudProvider {
     return out;
   }
 
+  private async resolveViaTempSave(file: ShareEntry, userCookie: string): Promise<QuarkLease> {
+    const baseDir = await ensureQuarkTempRoot(userCookie);
+    const subName = 'tr_' + Date.now().toString(36) + '_' + Math.floor(Math.random() * 100000).toString();
+    const subDirFid = await createQuarkFolder(subName, baseDir, userCookie);
+    try {
+      const saveBody = new SaveShareBody();
+      saveBody.pwd_id = this.id;
+      saveBody.stoken = this.token;
+      saveBody.pdir_fid = file.pdir_fid || '0';
+      saveBody.to_pdir_fid = subDirFid;
+      saveBody.fid_list = [file.fid];
+      saveBody.fid_token_list = [file.share_fid_token];
+      const saveResp = await requestText(BASE + 'share/sharepage/save?pr=ucpro&fr=pc', JSON.stringify(saveBody), 'https://pan.quark.cn', userCookie);
+      const saveReply = JSON.parse(saveResp.text) as SaveTaskReply;
+      assertSuccess(saveReply.status, saveReply.code, '夸克');
+      const taskId = saveReply.data?.task_id || '';
+      if (!taskId) throw new Error('夸克临时转存未返回任务 ID');
+
+      let savedFid = '';
+      for (let i = 0; i < 10; i++) {
+        const pollResp = await requestText(BASE + 'task?pr=ucpro&fr=pc&task_id=' + encodeURIComponent(taskId) + '&retry_index=0', '', 'https://pan.quark.cn', userCookie);
+        const pollReply = JSON.parse(pollResp.text) as PollTaskReply;
+        const data = pollReply.data;
+        if (pollReply.status === 200 && data && (data.finished_at > 0 || data.status === 2 || data.task_status === 2)) {
+          const top = data.save_as?.save_as_top_fids;
+          if (Array.isArray(top) && top.length > 0 && top[0]) { savedFid = top[0]; break; }
+        }
+        await sleepMs(1000);
+      }
+      if (!savedFid) throw new Error('夸克临时转存超时');
+
+      const dlBody = new DirectFidsBody();
+      dlBody.fids = [savedFid];
+      const dlResp = await requestText(BASE + 'file/download?pr=ucpro&fr=pc&sys=win32&ve=3.23.2', JSON.stringify(dlBody), 'https://pan.quark.cn', userCookie);
+      const dlReply = JSON.parse(dlResp.text) as DownloadReply;
+      assertSuccess(dlReply.status, dlReply.code, '夸克');
+      if (!Array.isArray(dlReply.data) || dlReply.data.length === 0 || !dlReply.data[0]?.download_url) {
+        throw new Error('夸克转存后未返回下载地址');
+      }
+      const url = validateDirectUrl(dlReply.data[0].download_url);
+      if (!/^https:\/\/(?:[a-z0-9-]+\.)+quark\.cn(?:\/|\?|$)/i.test(url)) throw new Error('未确认夸克下载域名');
+      const lease = new QuarkLease();
+      lease.url = url;
+      lease.cookie = dlResp.cookie;
+      lease.cleanupDirFid = subDirFid;
+      return lease;
+    } catch (e) {
+      await deleteQuarkFolder(subDirFid, userCookie);
+      throw new Error((e as Error).message || '夸克临时转存取链失败');
+    }
+  }
+
   async resolveDownload(sessionId: string, fileId: string): Promise<QuarkLease> {
     if (sessionId !== this.id || !this.token) throw new Error('夸克分享会话已失效');
     const file = this.entries.get(fileId);
@@ -114,18 +215,27 @@ class GuestSession implements CloudProvider {
     }
     const endpoint = this.uc ? UC_BASE + 'file/download?entry=ft&fr=pc&pr=UCBrowser' : BASE + 'file/download?pr=ucpro&fr=pc';
     const userCookie = getAccountCookie(this.uc ? 'uc' : 'quark');
-    const response = await requestText(endpoint, payload, this.uc ? 'https://drive.uc.cn' : 'https://pan.quark.cn', userCookie);
-    const reply = JSON.parse(response.text) as DownloadReply;
-    assertSuccess(reply.status, reply.code, this.uc ? 'UC 网盘' : '夸克');
-    if (!Array.isArray(reply.data) || reply.data.length !== 1 || !reply.data[0] || reply.data[0].fid !== fileId) throw new Error('夸克没有返回此文件的下载地址');
-    if (!reply.data[0] || typeof reply.data[0].download_url !== 'string') throw new Error('未返回有效下载地址');
-    const url = validateDirectUrl(reply.data[0].download_url);
-    // A guest session cookie must never be sent to an unrelated host or via HTTP.
-    if (this.uc ? !/^https:\/\/(?:[a-z0-9-]+\.)+uc\.cn(?:\/|\?|$)/i.test(url) : !/^https:\/\/(?:[a-z0-9-]+\.)+quark\.cn(?:\/|\?|$)/i.test(url)) throw new Error('未确认夸克下载域名');
-    if (Number.isSafeInteger(file.size) && file.size >= 0 && Number.isSafeInteger(reply.data[0].size) &&
-      reply.data[0].size >= 0 && reply.data[0].size !== file.size) throw new Error('夸克文件大小已变化');
-    const lease = new QuarkLease(); lease.url = url; lease.cookie = response.cookie;
-    return lease;
+    try {
+      const response = await requestText(endpoint, payload, this.uc ? 'https://drive.uc.cn' : 'https://pan.quark.cn', userCookie);
+      const reply = JSON.parse(response.text) as DownloadReply;
+      assertSuccess(reply.status, reply.code, this.uc ? 'UC 网盘' : '夸克');
+      if (!Array.isArray(reply.data) || reply.data.length !== 1 || !reply.data[0] || reply.data[0].fid !== fileId) throw new Error('夸克没有返回此文件的下载地址');
+      if (!reply.data[0] || typeof reply.data[0].download_url !== 'string') throw new Error('未返回有效下载地址');
+      const url = validateDirectUrl(reply.data[0].download_url);
+      // A guest session cookie must never be sent to an unrelated host or via HTTP.
+      if (this.uc ? !/^https:\/\/(?:[a-z0-9-]+\.)+uc\.cn(?:\/|\?|$)/i.test(url) : !/^https:\/\/(?:[a-z0-9-]+\.)+quark\.cn(?:\/|\?|$)/i.test(url)) throw new Error('未确认夸克下载域名');
+      if (Number.isSafeInteger(file.size) && file.size >= 0 && Number.isSafeInteger(reply.data[0].size) &&
+        reply.data[0].size >= 0 && reply.data[0].size !== file.size) throw new Error('夸克文件大小已变化');
+      const lease = new QuarkLease(); lease.url = url; lease.cookie = response.cookie;
+      return lease;
+    } catch (e) {
+      // 登录态夸克免转存失败时，自动回退到「转存唯一临时子目录 → 取链 → 下载后清理」。
+      const msg = (e as Error).message || '';
+      if (!this.uc && userCookie && !msg.includes('要求登录')) {
+        return await this.resolveViaTempSave(file, userCookie);
+      }
+      throw new Error(msg || '夸克取链失败');
+    }
   }
 }
 
@@ -165,6 +275,16 @@ export async function resolveQuark(input: LinkInput, uc: boolean = false): Promi
 export async function quarkLease(identity: string): Promise<QuarkLease> {
   const file = pending.get(identity);
   if (!file) throw new Error('夸克临时会话已结束，请重新解析原分享');
-  return file.session.resolveDownload(file.session.id, file.entry.fid);
+  const lease = await file.session.resolveDownload(file.session.id, file.entry.fid);
+  if (lease.cleanupDirFid) cleanupDirs.set(identity, lease.cleanupDirFid);
+  return lease;
 }
-export function releaseQuark(identity: string): void { pending.delete(identity); }
+export function releaseQuark(identity: string): void {
+  pending.delete(identity);
+  const dirFid = cleanupDirs.get(identity);
+  if (dirFid) {
+    cleanupDirs.delete(identity);
+    const cookie = getAccountCookie('quark');
+    if (cookie) { deleteQuarkFolder(dirFid, cookie); }
+  }
+}

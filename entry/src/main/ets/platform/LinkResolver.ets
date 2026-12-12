@@ -2,6 +2,7 @@ import { http } from '@kit.NetworkKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { resolveGitHub } from './GitHubResolver';
 import { resolveQuark } from './QuarkResolver';
+import { resolveBaidu } from './BaiduResolver';
 import { resolveBilibili } from './BilibiliResolver';
 import { resolveLocalVideo } from './VideoResolver';
 import { MediaSite, mediaSite } from '../core/VideoPage';
@@ -101,6 +102,9 @@ export async function resolveInputBatch(text: string): Promise<TransferSpec[]> {
       } else if (kind === LinkKind.Quark || kind === LinkKind.UC) {
         const files = await resolveQuark(entry, kind === LinkKind.UC);
         for (const file of files) result.push(file);
+      } else if (kind === LinkKind.Baidu) {
+        const files = await resolveBaidu(entry);
+        for (const file of files) result.push(file);
       } else if (kind === LinkKind.GitHub) {
         const files = await resolveGitHub(entry);
         for (const file of files) result.push(file);
@@ -122,7 +126,7 @@ export async function resolveInputBatch(text: string): Promise<TransferSpec[]> {
     } catch (e) {
       // 不将服务器异常、签名地址或提取码写入日志和用户提示。
       if (kindForError(entry.url) === LinkKind.Direct) throw new Error('第 ' + (i + 1).toString() + ' 个链接或文件路径无效，请检查输入');
-      if (e instanceof Error && (e.message.includes('尚未接入') || e.message.startsWith('夸克') || e.message.startsWith('UC 网盘') || e.message.startsWith('分享中没有文件') || e.message.startsWith('抖音') || e.message.startsWith('快手') || e.message.startsWith('微博') || e.message.startsWith('小红书'))) throw new Error('第 ' + (i + 1).toString() + ' 个链接：' + e.message);
+      if (e instanceof Error && (e.message.includes('尚未接入') || e.message.startsWith('夸克') || e.message.startsWith('UC 网盘') || e.message.startsWith('百度网盘') || e.message.startsWith('分享中没有文件') || e.message.startsWith('抖音') || e.message.startsWith('快手') || e.message.startsWith('微博') || e.message.startsWith('小红书'))) throw new Error('第 ' + (i + 1).toString() + ' 个链接：' + e.message);
       throw new Error('第 ' + (i + 1).toString() + ' 个链接解析失败，请检查链接是否有效或需要登录');
     }
   }

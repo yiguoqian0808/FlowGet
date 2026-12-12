@@ -1,6 +1,7 @@
 import { request } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import { quarkLease } from './QuarkResolver';
+import { baiduLease, BAIDU_UA_WEB } from './BaiduResolver';
 import { getAccountCookie } from './AccountStore';
 import { DOUYIN_REFERER, DOUYIN_UA_DESKTOP, DOUYIN_UA_MEDIA } from './DouyinWeb';
 import { WEIBO_REFERER } from './WeiboResolver';
@@ -45,6 +46,13 @@ export class AgentEngine {
       const headers: Record<string, string> = { 'Referer': task.provider === 'uc-guest' ? 'https://drive.uc.cn/' : 'https://pan.quark.cn/' };
       if (lease.cookie) headers['Cookie'] = lease.cookie;
       config.headers = headers;
+    }
+    if (task.provider === 'baidu') {
+      const lease = await baiduLease(task.fileId);
+      config.url = lease.url;
+      const bHeaders: Record<string, string> = { 'Referer': 'https://pan.baidu.com/', 'User-Agent': BAIDU_UA_WEB };
+      if (lease.cookie) bHeaders['Cookie'] = lease.cookie;
+      config.headers = bHeaders;
     }
     const native = await request.agent.create(this.context, config); return native.tid;
   }
