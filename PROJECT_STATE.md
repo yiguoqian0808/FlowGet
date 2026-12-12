@@ -84,5 +84,6 @@
     - 实况窗与通知栏单聚合进度（`LiveProgress.ets` + `rawfile/live_capsule.png`、`live_node.png`）：优先尝试 `@kit.LiveViewKit` `liveViewManager`（锁屏进度卡片 `LAYOUT_TYPE_PROGRESS` + 状态栏胶囊 `CAPSULE_TYPE_TEXT`，遵守 12s/10% 频控），在未获批 AGC 实况窗权益或不支持设备上自动无缝降级为 `@kit.NotificationKit` `downloadTemplate` 系统下载进度通知，并在「账号」页提供状态展示与开关。
     - 百度网盘登录态解析（`BaiduResolver.ets`，AGPL-3.0）：使用「账号」页官方登录采集的 `BDUSS` 会话，支持提取码校验、目录递归遍历、下载前临时转存至 `/FlowGet临时转存` 并通过 `filemetas` 取链，`finally` 自动清理临时文件。
     - 夸克网盘登录态转存兜底（`QuarkResolver.ets`）：登录态免转存直取失败时自动回退至 `FlowGet临时转存` 唯一子目录转存、轮询取链并在下载完成后自动删除临时子目录。
-    - 实时下载速度与「设置」选项卡（`Models.ets`、`DownloadService.ets`、`LiveProgress.ets`、`Index.ets`）：按任务计算实时平滑速度（`speedBps`）及全局总速度并在首页、下载总览、任务行与实况进度中展示；新增独立「设置」一级选项卡，集中提供下载线程数（1/2/3/4/6/8 持久化）、华为账号登录与下载历史同步（显示已同步历史条数及直达查看）、系统下载目录授权、实况窗开关与关于信息。
-  - 状态：上述新增能力尚未在 DevEco Studio 编译与真机实测。
+    - 实时下载速度与「设置」选项卡（`Models.ets`、`DownloadService.ets`、`LiveProgress.ets`、`Index.ets`）：按任务计算实时平滑速度（`speedBps`）及全局总速度并在首页、下载总览、任务行与实况进度中展示；新增独立「设置」一级选项卡，集中提供下载线程数（1/2/4/8/16/32/64/128/256/512 持久化）、华为账号登录与下载历史同步、系统下载目录授权、实况窗与完成通知开关/测试/系统通知设置直达与关于信息。
+    - 本地通知闭环与沉浸光感视觉（`LiveProgress.ets`、`EntryAbility.ets`、`Tokens.ets`、`Index.ets`）：完成通知切换至支持顶部横幅的 `SOCIAL_COMMUNICATION` 通道并显式注册 Slot，加入 2 秒批量完成合并防刷屏限流，点击完成通知经 `WantAgent` 直达「文件与历史」页；窗口开启 `setWindowLayoutFullScreen(true)` 与动态安全区避让，适配系统深浅色自动切换（暖白 / `#101114` 暗夜），并加入顶部漫射微光层、`backgroundBlurStyle` 玻璃导航栏与剪贴板弹层、高光描边、弥散柔光阴影及悬停高光反馈。
+  - 状态：上述新增与视觉升级尚未在 DevEco Studio 编译与真机实测。

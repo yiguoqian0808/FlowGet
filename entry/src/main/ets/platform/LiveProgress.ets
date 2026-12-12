@@ -133,7 +133,13 @@ export class LiveProgress {
   private lastNotifyAt: number = 0;
   private lastSignature: string = '';
   private fileDoneSeq: number = 0;
+  private batchDoneCount: number = 0;
+  private batchDoneLastAt: number = 0;
+  private batchDoneLatestName: string = '';
+  private batchDoneLatestSize: number = 0;
+  private batchDoneTimer: number = -1;
   private clickAgent: WantAgent | undefined = undefined;
+  private filesClickAgent: WantAgent | undefined = undefined;
 
   constructor(context: common.UIAbilityContext) {
     this.context = context;
@@ -189,24 +195,49 @@ export class LiveProgress {
     }
   }
 
-  private async ensureWantAgent(): Promise<WantAgent | undefined> {
-    if (this.clickAgent) return this.clickAgent;
+  private async ensureWantAgent(targetTab: number = 1): Promise<WantAgent | undefined> {
+    if (targetTab === 2 && this.filesClickAgent) return this.filesClickAgent;
+    if (targetTab !== 2 && this.clickAgent) return this.clickAgent;
     try {
+      const params: Record<string, Object> = { 'targetTab': targetTab };
       const info: wantAgent.WantAgentInfo = {
         wants: [
           {
             bundleName: this.context.abilityInfo.bundleName,
-            abilityName: 'EntryAbility'
+            abilityName: 'EntryAbility',
+            parameters: params
           }
         ],
         actionType: wantAgent.OperationType.START_ABILITY,
-        requestCode: 0,
+        requestCode: targetTab,
         wantAgentFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
       };
-      this.clickAgent = await wantAgent.getWantAgent(info);
-      return this.clickAgent;
+      const agent = await wantAgent.getWantAgent(info);
+      if (targetTab === 2) this.filesClickAgent = agent;
+      else this.clickAgent = agent;
+      return agent;
     } catch (_) {
       return undefined;
+    }
+  }
+
+  async refreshPermissionState(): Promise<void> {
+    try {
+      this.notifyAuthorized = await notificationManager.isNotificationEnabled();
+      if (this.notifyAuthorized) {
+        this.lastNotifyError = '';
+        await this.ensureSlots();
+      }
+    } catch (_) {}
+  }
+
+  async openSystemNotificationSettings(): Promise<string> {
+    try {
+      await notificationManager.openNotificationSettings(this.context);
+      return '已打开系统通知设置，请开启「允许通知」与「横幅」';
+    } catch (e) {
+      const err = e as BusinessError;
+      return `无法打开系统通知设置(${err && err.code !== undefined ? err.code : 0})，请手动前往系统设置 → 通知和状态栏 → FlowGet`;
     }
   }
 
@@ -407,7 +438,7 @@ export class LiveProgress {
     if (!notifyCompletion || completedCount <= 0) return;
     try {
       if (!await this.ensureNotificationPermission(false)) return;
-      const agent = await this.ensureWantAgent();
+      const agent = await this.ensureWantAgent(2);
       const doneReq: notificationManager.NotificationRequest = {
         id: NOTIFY_DONE_ID,
         notificationSlotType: notificationManager.SlotType.SOCIAL_COMMUNICATION,
@@ -430,15 +461,10 @@ export class LiveProgress {
     }
   }
 
-  /** 单个文件下载完成时立即推送一条完成通知（使用高优先级通道以便弹出横幅）。 */
-  async notifyFileCompleted(relativePath: string, sizeBytes: number): Promise<void> {
-    if (!this.enabled) return;
+  private async publishCompletedBanner(title: string, text: string, notifyId: number): Promise<void> {
     try {
       if (!await this.ensureNotificationPermission(false)) return;
-      const agent = await this.ensureWantAgent();
-      const name = baseFileName(relativePath);
-      const notifyId = NOTIFY_FILE_BASE_ID + (this.fileDoneSeq % 100);
-      this.fileDoneSeq++;
+      const agent = await this.ensureWantAgent(2);
       const req: notificationManager.NotificationRequest = {
         id: notifyId,
         notificationSlotType: notificationManager.SlotType.SOCIAL_COMMUNICATION,
@@ -447,8 +473,8 @@ export class LiveProgress {
         content: {
           notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
           normal: {
-            title: '已下载完成',
-            text: `${name}（${formatBytes(sizeBytes)}）`,
+            title: title,
+            text: text,
             additionalText: '100%'
           }
         }
@@ -461,6 +487,40 @@ export class LiveProgress {
     }
   }
 
+  /** 单个文件下载完成时推送完成通知；2 秒内连续完成多个文件自动合并防刷屏限流。 */
+  async notifyFileCompleted(relativePath: string, sizeBytes: number): Promise<void> {
+    if (!this.enabled) return;
+    const now = Date.now();
+    const name = baseFileName(relativePath);
+    if (now - this.batchDoneLastAt > 2000 && this.batchDoneTimer < 0) {
+      this.batchDoneCount = 1;
+      this.batchDoneLastAt = now;
+      this.batchDoneLatestName = name;
+      this.batchDoneLatestSize = sizeBytes;
+      const notifyId = NOTIFY_FILE_BASE_ID + (this.fileDoneSeq % 100);
+      this.fileDoneSeq++;
+      await this.publishCompletedBanner('已下载完成', `${name}（${formatBytes(sizeBytes)}）`, notifyId);
+      return;
+    }
+    this.batchDoneCount++;
+    this.batchDoneLastAt = now;
+    this.batchDoneLatestName = name;
+    this.batchDoneLatestSize = sizeBytes;
+    if (this.batchDoneTimer >= 0) {
+      clearTimeout(this.batchDoneTimer);
+    }
+    this.batchDoneTimer = setTimeout(() => {
+      this.batchDoneTimer = -1;
+      const count = this.batchDoneCount;
+      const latest = this.batchDoneLatestName;
+      const size = this.batchDoneLatestSize;
+      this.batchDoneCount = 0;
+      const title = count > 1 ? `已下载完成 ${count} 个文件` : '已下载完成';
+      const text = count > 1 ? `最新：${latest}（${formatBytes(size)}），点击查看全部` : `${latest}（${formatBytes(size)}）`;
+      this.publishCompletedBanner(title, text, NOTIFY_DONE_ID);
+    }, 1500);
+  }
+
   /** 在「设置」页主动测试通知授权与横幅弹出。 */
   async sendTestNotification(): Promise<string> {
     const granted = await this.ensureNotificationPermission(true);
@@ -468,7 +528,7 @@ export class LiveProgress {
       return this.lastNotifyError || '未开启通知权限，请到系统设置 → 通知和状态栏 → FlowGet 开启允许通知与横幅';
     }
     try {
-      const agent = await this.ensureWantAgent();
+      const agent = await this.ensureWantAgent(2);
       const notifyId = NOTIFY_FILE_BASE_ID + (this.fileDoneSeq % 100);
       this.fileDoneSeq++;
       const req: notificationManager.NotificationRequest = {
@@ -480,14 +540,14 @@ export class LiveProgress {
           notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
           normal: {
             title: '已下载完成（测试通知）',
-            text: 'FlowGet 本地通知已正常工作，下载完成时将在此提醒。',
+            text: 'FlowGet 本地通知已正常工作，点击可直接查看文件列表。',
             additionalText: '100%'
           }
         }
       };
       await notificationManager.publish(req);
       this.lastNotifyError = '';
-      return '测试通知已发送；若未弹出顶部横幅，请在系统设置 → 通知和状态栏 → FlowGet 中打开「横幅」开关';
+      return '测试通知已发送；若未弹出顶部横幅，请点「通知设置」打开「横幅」开关';
     } catch (e) {
       const err = e as BusinessError;
       const msg = `发送失败(${err && err.code !== undefined ? err.code : 0}): ${err && err.message ? err.message : '未知错误'}`;

@@ -106,6 +106,14 @@ export class DownloadService {
     return await this.live.sendTestNotification();
   }
 
+  async openNotificationSettings(): Promise<string> {
+    return await this.live.openSystemNotificationSettings();
+  }
+
+  async refreshNotificationState(): Promise<void> {
+    await this.live.refreshPermissionState();
+  }
+
   getMaxConcurrency(): number {
     return this.maxConcurrency;
   }
