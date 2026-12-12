@@ -282,8 +282,9 @@ struct Index {
     try {
       await this.service.tick();
       this.syncLocalLists();
-    } catch (_) {
-      this.setNotice('任务状态同步失败，稍后自动重试', true);
+    } catch (e) {
+      const detail = (e as Error).message;
+      this.setNotice(detail ? `任务状态同步失败：${detail}` : '任务状态同步失败，稍后自动重试', true);
     } finally {
       this.busy = false;
     }
@@ -950,54 +951,63 @@ struct Index {
 
   @Builder taskRow(t: DownloadTask) {
     Column() {
-      Stack({ alignContent: Alignment.Start }) {
-        Row().height('100%').width(`${this.percent(t)}%`)
-          .backgroundColor(t.status === TaskState.Completed ? this.c().successBg : (t.status === TaskState.Failed ? this.c().errorBg : this.c().progress))
-          .opacity(t.status === TaskState.Completed ? 0.35 : 0.75);
-        Row({ space: 10 }) {
-          Row().width(4).height(56).borderRadius(2).backgroundColor(this.stateColor(t));
-          Column({ space: 4 }) {
-            Text(t.relativePath).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.c().ink)
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-            Row({ space: 8 }) {
-              Text(this.displayState(t)).fontSize(11).fontWeight(FontWeight.Medium)
-                .fontColor(this.stateColor(t)).padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                .backgroundColor(this.stateBg(t)).borderRadius(6);
-              Text((t.total >= 0 ? `${this.percent(t)}% · ${this.formatBytes(t.received)} / ${this.formatBytes(t.total)}` : '大小未知') + (t.status === TaskState.Running && t.speedBps > 0 ? ` · ${this.formatSpeed(t.speedBps)}` : ''))
-                .fontSize(12).fontColor(t.status === TaskState.Running && t.speedBps > 0 ? this.c().accent : this.c().muted).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-            }.width('100%');
-            if (t.error) {
-              Text(t.error).fontSize(12).fontColor(this.c().error).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
-            }
-          }.alignItems(HorizontalAlign.Start).layoutWeight(1);
-
-          if (t.status === TaskState.Completed) {
-            Row({ space: 6 }) {
-              Button('另存').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
-                .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
-                .onClick(() => { this.exportFile(t.id); });
-              Button('删除').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().errorBg).fontColor(this.c().error)
-                .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
-                .onClick(() => { this.deleteFile(t.id); });
-            }
-          } else if (t.status === TaskState.Failed) {
-            Button('重试').fontSize(13).height(38).borderRadius(10).backgroundColor(this.c().error).fontColor(Color.White)
-              .lightBtn(true, this.c().cardBorder, this.c().cardShadow)
-              .onClick(() => { this.retry(t.id); });
-          } else if (t.status === TaskState.Pending || t.status === TaskState.Paused || t.status === TaskState.Running || t.status === TaskState.Waiting) {
-            Button(t.status === TaskState.Paused ? '继续' : '暂停').fontSize(13).height(38).borderRadius(10)
-              .backgroundColor(t.status === TaskState.Paused ? this.c().accent : this.c().surfaceAlt)
-              .fontColor(t.status === TaskState.Paused ? Color.White : this.c().ink)
-              .lightBtn(t.status === TaskState.Paused, this.c().cardBorder, this.c().accentShadow)
-              .onClick(() => { this.toggle(t.id); });
+      Row({ space: 10 }) {
+        Row().width(4).height(46).borderRadius(2).backgroundColor(this.stateColor(t));
+        Column({ space: 4 }) {
+          Text(t.relativePath).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.c().ink)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          Row({ space: 8 }) {
+            Text(this.displayState(t)).fontSize(11).fontWeight(FontWeight.Medium)
+              .fontColor(this.stateColor(t)).padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .backgroundColor(this.stateBg(t)).borderRadius(6);
+            Text((t.total >= 0 ? `${this.percent(t)}% · ${this.formatBytes(t.received)} / ${this.formatBytes(t.total)}` : '大小未知') + (t.status === TaskState.Running && t.speedBps > 0 ? ` · ${this.formatSpeed(t.speedBps)}` : ''))
+              .fontSize(12).fontColor(t.status === TaskState.Running && t.speedBps > 0 ? this.c().accent : this.c().muted)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
+          }.width('100%').alignItems(VerticalAlign.Center);
+          if (t.error) {
+            Text(t.error).fontSize(12).fontColor(this.c().error).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
           }
-        }.padding({ left: 12, right: 14, top: 14, bottom: 14 }).width('100%').alignItems(VerticalAlign.Center);
-      }.width('100%').backgroundColor(this.c().surface).clip(true)
-        .onClick(() => {
-          animateTo({ duration: T.motionFast, curve: Curve.EaseOut }, () => {
-            this.peekId = this.peekId === t.id ? '' : t.id;
-          });
+        }.alignItems(HorizontalAlign.Start).layoutWeight(1);
+
+        if (t.status === TaskState.Completed) {
+          Row({ space: 6 }) {
+            Button('另存').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
+              .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+              .onClick(() => { this.exportFile(t.id); });
+            Button('删除').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().errorBg).fontColor(this.c().error)
+              .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+              .onClick(() => { this.deleteFile(t.id); });
+          }
+        } else if (t.status === TaskState.Failed) {
+          Button('重试').fontSize(13).height(38).borderRadius(10).backgroundColor(this.c().error).fontColor(Color.White)
+            .lightBtn(true, this.c().cardBorder, this.c().cardShadow)
+            .onClick(() => { this.retry(t.id); });
+        } else if (t.status === TaskState.Pending || t.status === TaskState.Paused || t.status === TaskState.Running || t.status === TaskState.Waiting) {
+          Button(t.status === TaskState.Paused ? '继续' : '暂停').fontSize(13).height(38).borderRadius(10)
+            .backgroundColor(t.status === TaskState.Paused ? this.c().accent : this.c().surfaceAlt)
+            .fontColor(t.status === TaskState.Paused ? Color.White : this.c().ink)
+            .lightBtn(t.status === TaskState.Paused, this.c().cardBorder, this.c().accentShadow)
+            .onClick(() => { this.toggle(t.id); });
+        }
+      }
+      .padding({ left: 12, right: 14, top: 14, bottom: 14 })
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .backgroundColor(this.c().surface)
+      .linearGradient({
+        angle: 90,
+        colors: [
+          [t.status === TaskState.Completed ? this.c().successBg : (t.status === TaskState.Failed ? this.c().errorBg : this.c().progress), 0.0],
+          [t.status === TaskState.Completed ? this.c().successBg : (t.status === TaskState.Failed ? this.c().errorBg : this.c().progress), Math.max(0, Math.min(1, this.percent(t) / 100))],
+          [this.c().surface, Math.max(0, Math.min(1, this.percent(t) / 100))],
+          [this.c().surface, 1.0]
+        ]
+      })
+      .onClick(() => {
+        animateTo({ duration: T.motionFast, curve: Curve.EaseOut }, () => {
+          this.peekId = this.peekId === t.id ? '' : t.id;
         });
+      });
 
       if (this.peekId === t.id) {
         Column({ space: 4 }) {

@@ -274,7 +274,8 @@ export class DownloadService {
           }
         }
       }
-      for (const t of nextTasks(this.tasks, this.maxConcurrency)) {
+      const toStart = nextTasks(this.tasks, this.maxConcurrency).slice(0, 8);
+      for (const t of toStart) {
         t.status = TaskState.Preparing;
         await this.save(t);
         try {
@@ -284,7 +285,15 @@ export class DownloadService {
           await this.engine.start(t.engineId);
           t.status = TaskState.Running;
           await this.save(t);
-        } catch (_) {
+        } catch (e) {
+          const msg = (e as Error).message || '';
+          const errCode = (e as Record<string, Object>)['code'];
+          // 系统托管任务队列已满（如 13400003/超过系统并发上限）时退回排队等待下一轮补位，不误标失败。
+          if (!t.engineId && (errCode === 13400003 || errCode === 21900004 || msg.includes('limit') || msg.includes('queue'))) {
+            t.status = TaskState.Pending;
+            await this.save(t);
+            break;
+          }
           t.status = t.engineId ? TaskState.Unknown : TaskState.Failed;
           t.error = (t.provider === 'quark-guest' || t.provider === 'uc-guest' || t.provider === 'baidu')
             ? '网盘取链或下载启动失败：可能需要重新解析、登录或受服务端限制'

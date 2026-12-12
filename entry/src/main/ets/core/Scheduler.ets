@@ -1,13 +1,13 @@
 import { DownloadTask, TaskState, isLive } from './Models';
 export function nextTasks(tasks: DownloadTask[], maxActive: number): DownloadTask[] {
-  if (!Number.isInteger(maxActive) || maxActive < 1 || maxActive > 16) throw new Error('并发设置无效');
+  if (!Number.isInteger(maxActive) || maxActive < 1 || maxActive > 512) throw new Error('并发设置无效');
   const occupied = tasks.filter((t: DownloadTask) => isLive(t.status) || t.status === TaskState.Unknown).length;
   return tasks.filter((t: DownloadTask) => t.status === TaskState.Pending).slice(0, Math.max(0, maxActive - occupied));
 }
 export class Segment { start: number = 0; end: number = 0; }
 // RCP 分片规划的纯逻辑基础，实际网络传输尚未接入。
 export function planSegments(bytes: number, connections: number, minChunk: number = 1048576): Segment[] {
-  if (!Number.isSafeInteger(bytes) || bytes < 0 || !Number.isInteger(connections) || connections < 1 || connections > 128 || !Number.isSafeInteger(minChunk) || minChunk < 1) throw new Error('分片参数无效');
+  if (!Number.isSafeInteger(bytes) || bytes < 0 || !Number.isInteger(connections) || connections < 1 || connections > 512 || !Number.isSafeInteger(minChunk) || minChunk < 1) throw new Error('分片参数无效');
   const result: Segment[] = [];
   if (bytes === 0) return result;
   const count = Math.max(1, Math.min(connections, Math.floor(bytes / minChunk)));
