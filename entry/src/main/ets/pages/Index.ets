@@ -90,6 +90,8 @@ struct Index {
   @State loginLabel: string = '';
   @State loginUrl: string = '';
   @State loginHint: string = '';
+  @State loginForceReady: boolean = false;
+  private loginVisitedUrls: string[] = [];
   private loginController: webview.WebviewController = new webview.WebviewController();
   private service: DownloadService | undefined = undefined;
   private hostContext: common.UIAbilityContext | undefined = undefined;
@@ -1260,6 +1262,8 @@ struct Index {
   private openPlatformLogin(opt: AccountOption): void {
     this.editingAccount = '';
     this.accountDraft = '';
+    this.loginForceReady = false;
+    this.loginVisitedUrls = [opt.loginUrl];
     try {
       webview.WebCookieManager.putAcceptCookieEnabled(true);
       webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(true);
@@ -1275,9 +1279,25 @@ struct Index {
   private closePlatformLogin(): void {
     try { this.loginController.stop(); } catch (_) {}
     this.loginOpen = false;
+    this.loginForceReady = false;
+    this.loginVisitedUrls = [];
     this.loginKey = '';
     this.loginLabel = '';
     this.loginUrl = '';
+  }
+
+  private recordLoginUrl(url: string): void {
+    if (!url || !/^https?:\/\//i.test(url)) return;
+    if (!this.loginVisitedUrls.includes(url)) {
+      this.loginVisitedUrls.push(url);
+    }
+    const m = /^https?:\/\/[^/]+/i.exec(url);
+    if (m && m[0]) {
+      const origin = m[0] + '/';
+      if (!this.loginVisitedUrls.includes(origin)) {
+        this.loginVisitedUrls.push(origin);
+      }
+    }
   }
 
   private async fetchCookiesForUrl(url: string): Promise<string[]> {
@@ -1299,19 +1319,27 @@ struct Index {
     if (!opt) { this.closePlatformLogin(); return; }
     try {
       try { await webview.WebCookieManager.saveCookieAsync(); } catch (_) {}
-      const parts: string[] = [];
+      const urlsToCheck: string[] = [];
       for (const u of opt.cookieUrls) {
-        const fetched = await this.fetchCookiesForUrl(u);
-        for (const c of fetched) parts.push(c);
+        if (!urlsToCheck.includes(u)) urlsToCheck.push(u);
+      }
+      for (const u of this.loginVisitedUrls) {
+        if (!urlsToCheck.includes(u)) urlsToCheck.push(u);
       }
       let curUrl = '';
       try {
         curUrl = this.loginController.getUrl();
-        if (curUrl && /^https?:\/\//i.test(curUrl)) {
-          const fetched = await this.fetchCookiesForUrl(curUrl);
-          for (const c of fetched) parts.push(c);
+        this.recordLoginUrl(curUrl);
+        if (curUrl && /^https?:\/\//i.test(curUrl) && !urlsToCheck.includes(curUrl)) {
+          urlsToCheck.push(curUrl);
         }
       } catch (_) {}
+
+      const parts: string[] = [];
+      for (const u of urlsToCheck) {
+        const fetched = await this.fetchCookiesForUrl(u);
+        for (const c of fetched) parts.push(c);
+      }
       try {
         const rawDocCookie = await this.loginController.runJavaScript('document.cookie');
         if (rawDocCookie) {
@@ -1322,17 +1350,20 @@ struct Index {
 
       const merged = mergeCookieStrings(parts);
       if (!merged) {
-        this.loginHint = '未读取到任何 Cookie，请确认网页已加载并完成登录后再点「完成登录」。';
+        this.loginForceReady = false;
+        this.loginHint = `未读取到任何 Cookie（共查 ${urlsToCheck.length} 个域，当前页：${curUrl || '未就绪'}），请确认网页加载并登录后重试。`;
         return;
       }
-      if (opt.requiredCookieKeys.length > 0) {
+      if (opt.requiredCookieKeys.length > 0 && !this.loginForceReady) {
         let matched = false;
         for (const k of opt.requiredCookieKeys) {
           if (merged.includes(k + '=')) { matched = true; break; }
         }
         if (!matched) {
           const keys = merged.split(';').map((s: string) => s.trim().split('=')[0]).filter((s: string) => s.length > 0);
-          this.loginHint = `已读到 ${keys.length} 项 Cookie，但尚未包含登录凭证（需要 ${opt.requiredCookieKeys.join(' / ')}），请确认页面已登录成功进入主页后再试。`;
+          const sample = keys.slice(0, 6).join(', ');
+          this.loginForceReady = true;
+          this.loginHint = `已读到 ${keys.length} 项（${sample}），未见 ${opt.requiredCookieKeys.join('/')}；若确认已登录，可再点右上角「仍要保存」。`;
           return;
         }
       }
@@ -1684,7 +1715,7 @@ struct Index {
           .onClick(() => { this.closePlatformLogin(); });
         Text(`登录 ${this.loginLabel}`).fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink)
           .layoutWeight(1).textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        Button('完成登录').fontSize(13).height(36).borderRadius(10)
+        Button(this.loginForceReady ? '仍要保存' : '完成登录').fontSize(13).height(36).borderRadius(10)
           .backgroundColor(this.c().accent).fontColor(Color.White)
           .lightBtn(true, this.c().cardBorder, this.c().accentShadow)
           .onClick(() => { this.capturePlatformCookie(); });
@@ -1703,6 +1734,12 @@ struct Index {
             webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(true);
             this.loginController.setCustomUserAgent(DOUYIN_UA_DESKTOP);
           } catch (_) {}
+        })
+        .onPageEnd((event) => {
+          if (event && event.url) {
+            this.recordLoginUrl(event.url);
+            this.loginForceReady = false;
+          }
         })
         .onLoadIntercept((event) => {
           if (!event) return true;
