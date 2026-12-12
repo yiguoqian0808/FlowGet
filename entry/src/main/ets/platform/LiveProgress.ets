@@ -172,7 +172,7 @@ export class LiveProgress {
       const info: wantAgent.WantAgentInfo = {
         wants: [
           {
-            bundleName: this.context.applicationInfo.bundleName,
+            bundleName: this.context.abilityInfo.bundleName,
             abilityName: 'EntryAbility'
           }
         ],
@@ -220,12 +220,11 @@ export class LiveProgress {
       backgroundColor: '#FF2563EB',
       title: finished ? '已完成' : (state.indeterminate ? '下载中' : `${pct}%`)
     };
-    const parts: Array<liveViewManager.LayoutPart> = [
-      { text: finished ? `已完成 ${state.completedCount} 个文件` : state.detail, textColor: '#FF71717A' }
-    ];
     const primary: liveViewManager.PrimaryData = {
       title: finished ? 'FlowGet 下载完成' : state.title,
-      content: parts,
+      content: [
+        { text: finished ? `已完成 ${state.completedCount} 个文件` : state.detail, textColor: '#FF71717A' }
+      ],
       keepTime: finished ? 1 : 0,
       clickAction: agent,
       layoutData: progressLayout
