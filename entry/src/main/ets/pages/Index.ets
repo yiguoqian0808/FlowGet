@@ -1,4 +1,5 @@
 import { webview } from '@kit.ArkWeb';
+import { hdsEffect } from '@kit.UIDesignKit';
 import { platformLabel } from '../providers/Provider';
 import { common } from '@kit.AbilityKit';
 import { DownloadService } from '../services/DownloadService';
@@ -57,6 +58,8 @@ struct Index {
   @State clipCount: number = 0;
   @State clipTags: string[] = [];
   @State labels: string[] = ['首页', '下载', '文件', '账号', '设置'];
+  @State navLightIndex: number = -1;
+  @State clipLightBtn: number = -1;
   @State editingAccount: string = '';
   @State accountDraft: string = '';
   @State accountVersion: number = 0;
@@ -602,6 +605,19 @@ struct Index {
     return total;
   }
 
+  private blurOptions(): BackgroundBlurStyleOptions {
+    return {
+      colorMode: this.darkMode ? ThemeColorMode.DARK : ThemeColorMode.LIGHT,
+      adaptiveColor: AdaptiveColor.DEFAULT
+    };
+  }
+
+  private navLightSource(index: number): hdsEffect.PointLightSourceType {
+    if (this.navLightIndex === index) return hdsEffect.PointLightSourceType.BRIGHT;
+    if (this.tab === index) return hdsEffect.PointLightSourceType.SOFT;
+    return hdsEffect.PointLightSourceType.NONE;
+  }
+
   @Builder nav() {
     if (this.wide) {
       Column({ space: 8 }) {
@@ -610,51 +626,119 @@ struct Index {
           Text('1.0.0').fontSize(11).fontColor(this.c().accent)
             .padding({ left: 8, right: 8, top: 2, bottom: 2 })
             .backgroundColor(this.c().progress).borderRadius(999);
-        }.alignItems(HorizontalAlign.Start).width('100%').padding({ left: 12, top: 12, bottom: 16 });
+        }.alignItems(HorizontalAlign.Start).width('100%').padding({ left: 12, top: 12, bottom: 16 })
+          .borderRadius(T.radiusSm)
+          .visualEffect(
+            new hdsEffect.HdsEffectBuilder()
+              .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+              .buildEffect()
+          );
+
         ForEach(this.labels, (label: string, index: number) => {
-          Button(label).type(ButtonType.Normal).width('100%').height(T.touchMin).borderRadius(T.radiusSm)
-            .backgroundColor(this.tab === index ? this.c().progress : Color.Transparent)
-            .fontColor(this.tab === index ? this.c().accent : this.c().muted)
-            .fontWeight(this.tab === index ? FontWeight.Medium : FontWeight.Normal)
-            .fontSize(15)
-            .hoverEffect(HoverEffect.Highlight)
-            .onClick(() => {
-              animateTo({ duration: T.motionNav, curve: Curve.EaseOut }, () => {
-                this.tab = index;
-                this.page = 0;
-                this.batch = '';
-              });
+          Row({ space: 10 }) {
+            Row()
+              .width(3)
+              .height(18)
+              .borderRadius(2)
+              .backgroundColor(this.tab === index ? this.c().accent : Color.Transparent);
+            Text(label)
+              .fontSize(15)
+              .fontWeight(this.tab === index ? FontWeight.Medium : FontWeight.Normal)
+              .fontColor(this.tab === index ? this.c().accent : this.c().muted)
+              .layoutWeight(1);
+          }
+          .width('100%')
+          .height(T.touchMin)
+          .padding({ left: 12, right: 12 })
+          .borderRadius(T.radiusSm)
+          .backgroundColor(this.tab === index ? this.c().progress : (this.navLightIndex === index ? this.c().surfaceAlt : Color.Transparent))
+          .border({ width: 1, color: this.tab === index ? this.c().cardBorder : Color.Transparent })
+          .alignItems(VerticalAlign.Center)
+          .visualEffect(
+            new hdsEffect.HdsEffectBuilder()
+              .pointLight({
+                sourceType: this.navLightSource(index),
+                illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER_CONTENT
+              })
+              .buildEffect()
+          )
+          .onHover((isHover: boolean) => {
+            this.navLightIndex = isHover ? index : (this.navLightIndex === index ? -1 : this.navLightIndex);
+          })
+          .onTouch((event: TouchEvent) => {
+            if (event.type === TouchType.Down) {
+              this.navLightIndex = index;
+            } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+              this.navLightIndex = -1;
+            }
+          })
+          .onClick(() => {
+            animateTo({ duration: T.motionNav, curve: Curve.EaseOut }, () => {
+              this.tab = index;
+              this.page = 0;
+              this.batch = '';
             });
+          });
         }, (label: string) => label)
+
         Blank()
         Text(this.stats.active > 0 ? (this.totalSpeed > 0 ? `↓ ${this.formatSpeed(this.totalSpeed)}` : `${this.stats.active} 个下载中`) : '空闲')
           .fontSize(12).fontColor(this.stats.active > 0 ? this.c().accent : this.c().muted).padding({ left: 12, bottom: 12 });
       }.alignItems(HorizontalAlign.Start)
         .padding({ left: 12, right: 12, top: 12 + this.safeTop(), bottom: 12 + this.safeBottom() })
-        .backgroundColor(this.c().glassSurface)
-        .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
-        .border({ width: { right: 1 }, color: this.c().line }).width(172).height('100%')
+        .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, this.blurOptions())
+        .border({ width: { right: 1 }, color: this.c().line }).width(176).height('100%')
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
     } else {
-      Row() {
+      Row({ space: 4 }) {
         ForEach(this.labels, (label: string, index: number) => {
-          Button(label).type(ButtonType.Normal).layoutWeight(1).height(T.touchMin).borderRadius(T.radiusMd)
-            .backgroundColor(this.tab === index ? this.c().progress : Color.Transparent)
-            .fontColor(this.tab === index ? this.c().accent : this.c().muted)
-            .fontWeight(this.tab === index ? FontWeight.Medium : FontWeight.Normal)
-            .fontSize(14)
-            .hoverEffect(HoverEffect.Highlight)
-            .onClick(() => {
-              animateTo({ duration: T.motionNav, curve: Curve.EaseOut }, () => {
-                this.tab = index;
-                this.page = 0;
-                this.batch = '';
-              });
+          Column({ space: 4 }) {
+            Text(label)
+              .fontSize(13)
+              .fontWeight(this.tab === index ? FontWeight.Medium : FontWeight.Normal)
+              .fontColor(this.tab === index ? this.c().accent : this.c().muted)
+              .maxLines(1);
+            Row()
+              .width(this.tab === index ? 18 : 0)
+              .height(3)
+              .borderRadius(2)
+              .backgroundColor(this.c().accent);
+          }
+          .layoutWeight(1)
+          .height(T.touchMin)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+          .borderRadius(T.radiusMd)
+          .backgroundColor(this.tab === index ? this.c().progress : Color.Transparent)
+          .border({ width: 1, color: this.tab === index ? this.c().cardBorder : Color.Transparent })
+          .visualEffect(
+            new hdsEffect.HdsEffectBuilder()
+              .pointLight({
+                sourceType: this.navLightSource(index),
+                illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER_CONTENT
+              })
+              .buildEffect()
+          )
+          .onHover((isHover: boolean) => {
+            this.navLightIndex = isHover ? index : (this.navLightIndex === index ? -1 : this.navLightIndex);
+          })
+          .onTouch((event: TouchEvent) => {
+            if (event.type === TouchType.Down) {
+              this.navLightIndex = index;
+            } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+              this.navLightIndex = -1;
+            }
+          })
+          .onClick(() => {
+            animateTo({ duration: T.motionNav, curve: Curve.EaseOut }, () => {
+              this.tab = index;
+              this.page = 0;
+              this.batch = '';
             });
+          });
         }, (label: string) => label)
-      }.padding({ left: 12, right: 12, top: 8, bottom: 8 + this.safeBottom() })
-        .backgroundColor(this.c().glassSurface)
-        .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
+      }.padding({ left: 10, right: 10, top: 8, bottom: 8 + this.safeBottom() })
+        .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, this.blurOptions())
         .border({ width: { top: 1 }, color: this.c().line }).width('100%')
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     }
@@ -1397,7 +1481,7 @@ struct Index {
           .backgroundColor(this.c().accent).fontColor(Color.White)
           .onClick(() => { this.capturePlatformCookie(); });
       }.width('100%').padding({ left: 12, right: 12, top: 10 + this.safeTop(), bottom: 10 })
-        .backgroundColor(this.c().glassSurface).backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
+        .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, this.blurOptions())
         .border({ width: { bottom: 1 }, color: this.c().line });
 
       Text(this.loginHint).fontSize(12).fontColor(this.c().accent).width('100%')
@@ -1439,18 +1523,44 @@ struct Index {
         Row({ space: 12 }) {
           Button('暂不下载').layoutWeight(1).height(44).borderRadius(T.radiusSm)
             .backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
+            .visualEffect(
+              new hdsEffect.HdsEffectBuilder()
+                .pointLight({
+                  sourceType: this.clipLightBtn === 0 ? hdsEffect.PointLightSourceType.BRIGHT : hdsEffect.PointLightSourceType.NONE,
+                  illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER_CONTENT
+                })
+                .buildEffect()
+            )
+            .onTouch((e: TouchEvent) => {
+              this.clipLightBtn = e.type === TouchType.Down ? 0 : -1;
+            })
             .onClick(() => { this.dismissClipboard(); });
           Button('立即解析下载').layoutWeight(2).height(44).borderRadius(T.radiusSm)
             .backgroundColor(this.c().accent).fontColor(Color.White)
             .shadow({ radius: 18, color: this.c().accentShadow, offsetX: 0, offsetY: 6 })
+            .visualEffect(
+              new hdsEffect.HdsEffectBuilder()
+                .pointLight({
+                  sourceType: this.clipLightBtn === 1 ? hdsEffect.PointLightSourceType.BRIGHT : hdsEffect.PointLightSourceType.SOFT,
+                  illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER_CONTENT
+                })
+                .buildEffect()
+            )
+            .onTouch((e: TouchEvent) => {
+              this.clipLightBtn = e.type === TouchType.Down ? 1 : -1;
+            })
             .onClick(() => { this.acceptClipboard(); });
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
-        .backgroundColor(this.c().glassSurface)
-        .backgroundBlurStyle(BlurStyle.Thin)
+        .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
         .border({ width: 1, color: this.c().cardBorder })
         .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
-        .borderRadius(T.radius);
+        .borderRadius(T.radius)
+        .visualEffect(
+          new hdsEffect.HdsEffectBuilder()
+            .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+            .buildEffect()
+        );
     }.width('100%').height('100%')
   }
 
@@ -1465,7 +1575,7 @@ struct Index {
             .onClick(() => { this.notice = ''; });
         }.width('100%').padding({ left: 16, right: 16, top: 10, bottom: 10 })
           .backgroundColor(this.noticeError ? this.c().errorBg : this.c().progress)
-          .backgroundBlurStyle(BlurStyle.Thin);
+          .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions());
       }
       if (this.tab === 0) { this.home(); }
       else if (this.tab === 1 || this.tab === 2) { this.downloads(); }
