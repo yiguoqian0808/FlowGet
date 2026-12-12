@@ -1,27 +1,50 @@
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 
+export const UA_QUARK_PC =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 QuarkPC/6.0.8.649';
+export const UA_BAIDU_WEB =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+export const UA_UC_WEB =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+export const UA_DESKTOP_CHROME =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
 export class AccountOption {
   key: string = '';
   label: string = '';
   hint: string = '';
   loginUrl: string = '';
+  userAgent: string = UA_DESKTOP_CHROME;
+  /** 按优先级排序：前面的主域 Cookie 优先保留，不会被后面根域/子域的同名字段覆盖。 */
   cookieUrls: string[] = [];
-  requiredCookieKeys: string[] = [];
+  /** 自动检测时必须同时具备的关键 Cookie 字段（对齐 YunX-master）。 */
+  requiredAllKeys: string[] = [];
+  /** 触发自动保存前需要连续稳定采样的次数（百度要求 2 次）。 */
+  stableSamples: number = 1;
+  /** 是否需要排除页面刚打开时的游客基线（如小红书）。 */
+  needsGuestBaseline: boolean = false;
+
   constructor(
     key: string,
     label: string,
     hint: string,
     loginUrl: string,
+    userAgent: string,
     cookieUrls: string[],
-    requiredCookieKeys: string[] = []
+    requiredAllKeys: string[] = [],
+    stableSamples: number = 1,
+    needsGuestBaseline: boolean = false
   ) {
     this.key = key;
     this.label = label;
     this.hint = hint;
     this.loginUrl = loginUrl;
+    this.userAgent = userAgent;
     this.cookieUrls = cookieUrls;
-    this.requiredCookieKeys = requiredCookieKeys;
+    this.requiredAllKeys = requiredAllKeys;
+    this.stableSamples = stableSamples;
+    this.needsGuestBaseline = needsGuestBaseline;
   }
 }
 
@@ -29,42 +52,57 @@ export const ACCOUNT_OPTIONS: AccountOption[] = [
   new AccountOption(
     'quark',
     '夸克网盘',
-    '登录 pan.quark.cn 后自动获取会话，解除游客大小限制',
+    '登录 pan.quark.cn 后自动捕获 __pus 与 __puus 会话',
     'https://pan.quark.cn/?fr=pc&platform=pc',
-    ['https://pan.quark.cn/', 'https://drive-pc.quark.cn/', 'https://quark.cn/', 'https://uop.quark.cn/'],
-    ['__pus', '__puus', 'b-user-id']
+    UA_QUARK_PC,
+    ['https://pan.quark.cn', 'https://pan.quark.cn/', 'https://drive-pc.quark.cn/'],
+    ['__pus', '__puus'],
+    1,
+    false
   ),
   new AccountOption(
     'uc',
     'UC 网盘',
-    '登录 drive.uc.cn 后自动获取会话',
+    '登录 drive.uc.cn 后自动捕获会话',
     'https://drive.uc.cn/',
-    ['https://drive.uc.cn/', 'https://pc-api.uc.cn/', 'https://uc.cn/'],
-    []
+    UA_UC_WEB,
+    ['https://drive.uc.cn', 'https://drive.uc.cn/', 'https://pc-api.uc.cn/'],
+    ['__pus'],
+    1,
+    false
   ),
   new AccountOption(
     'baidu',
     '百度网盘',
-    '登录 pan.baidu.com 后自动获取 BDUSS 会话',
+    '登录 pan.baidu.com 后自动捕获 BDUSS 与 Pan 域 STOKEN（不混入 Passport 假 STOKEN）',
     'https://pan.baidu.com/',
-    ['https://pan.baidu.com/', 'https://pan.baidu.com/disk/main', 'https://yun.baidu.com/', 'https://passport.baidu.com/', 'https://baidu.com/'],
-    ['BDUSS', 'BDUSS_BFESS']
+    UA_BAIDU_WEB,
+    ['https://pan.baidu.com', 'https://pan.baidu.com/', 'https://baidu.com'],
+    ['BDUSS', 'STOKEN'],
+    2,
+    false
   ),
   new AccountOption(
     'xhs',
     '小红书',
     '登录 xiaohongshu.com 后自动通过笔记登录墙',
     'https://www.xiaohongshu.com/explore',
-    ['https://www.xiaohongshu.com/', 'https://www.xiaohongshu.com/explore', 'https://xiaohongshu.com/', 'https://edith.xiaohongshu.com/'],
-    ['web_session']
+    UA_DESKTOP_CHROME,
+    ['https://www.xiaohongshu.com', 'https://www.xiaohongshu.com/explore', 'https://xiaohongshu.com'],
+    ['web_session'],
+    1,
+    true
   ),
   new AccountOption(
     'bilibili',
     '哔哩哔哩',
     '登录 bilibili.com 后启用登录态解析',
     'https://passport.bilibili.com/login',
-    ['https://www.bilibili.com/', 'https://api.bilibili.com/', 'https://passport.bilibili.com/', 'https://bilibili.com/'],
-    ['SESSDATA', 'DedeUserID']
+    UA_DESKTOP_CHROME,
+    ['https://www.bilibili.com', 'https://bilibili.com', 'https://api.bilibili.com'],
+    ['SESSDATA', 'DedeUserID'],
+    1,
+    false
   )
 ];
 
@@ -78,24 +116,75 @@ export function findAccountOption(key: string): AccountOption | undefined {
   return undefined;
 }
 
-/** 合并多组 Cookie 字符串并按 key 去重（后者覆盖前者）。 */
+function isValidCookieName(name: string): boolean {
+  if (!name) return false;
+  return /^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/.test(name);
+}
+
+function isValidCookieValue(value: string): boolean {
+  if (!value) return false;
+  const low = value.toLowerCase();
+  if (low === 'undefined' || low === 'null') return false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  return true;
+}
+
+/**
+ * 清洗并合并多组 Cookie（对齐 YunX BaiduConstants.sanitizeCookie）：
+ * 1. 先到优先（主域字段不被后续根域/子域同名字段覆盖）；
+ * 2. 丢弃空值、undefined/null 脏值与控制字符；
+ * 3. 按 key 排序，保证稳定采样对比一致。
+ */
 export function mergeCookieStrings(parts: string[]): string {
   const map = new Map<string, string>();
   for (const raw of parts) {
     if (!raw) continue;
-    const segments = raw.split(';');
+    let body = raw.trim();
+    if (/^cookie:/i.test(body)) body = body.substring(7).trim();
+    const segments = body.split(/[;\r\n]+/);
     for (const seg of segments) {
       const trimmed = seg.trim();
       const eq = trimmed.indexOf('=');
       if (eq <= 0) continue;
       const k = trimmed.substring(0, eq).trim();
       const v = trimmed.substring(eq + 1).trim();
-      if (k && v) map.set(k, v);
+      if (!isValidCookieName(k) || !isValidCookieValue(v)) continue;
+      if (!map.has(k)) {
+        map.set(k, v);
+      }
     }
   }
+  const keys: string[] = [];
+  map.forEach((_v: string, k: string) => { keys.push(k); });
+  keys.sort();
   const out: string[] = [];
-  map.forEach((v: string, k: string) => { out.push(k + '=' + v); });
+  for (const k of keys) {
+    const v = map.get(k);
+    if (v) out.push(k + '=' + v);
+  }
   return out.join('; ');
+}
+
+export function hasCookieKey(cookie: string, key: string): boolean {
+  if (!cookie || !key) return false;
+  const prefix = key + '=';
+  const parts = cookie.split(';');
+  for (const p of parts) {
+    const t = p.trim();
+    if (t.startsWith(prefix) && t.length > prefix.length) return true;
+  }
+  return false;
+}
+
+export function isCookieComplete(opt: AccountOption, cookie: string): boolean {
+  if (!cookie) return false;
+  for (const k of opt.requiredAllKeys) {
+    if (!hasCookieKey(cookie, k)) return false;
+  }
+  return true;
 }
 
 export async function initAccounts(context: common.UIAbilityContext): Promise<void> {
@@ -116,7 +205,8 @@ export function hasAccountCookie(key: string): boolean {
 }
 
 export async function setAccountCookie(key: string, rawCookie: string): Promise<void> {
-  const cleaned = rawCookie.replace(/[\r\n]+/g, ' ').trim();
+  const cleaned = mergeCookieStrings([rawCookie]);
+  if (!cleaned) throw new Error('Cookie 内容为空或格式无效');
   if (cleaned.length > 32768) throw new Error('Cookie 内容过长');
   cache.set(key, cleaned);
   if (store) {

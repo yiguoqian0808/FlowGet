@@ -10,7 +10,7 @@ import { RecoveryPlan } from '../core/Recovery';
 import { Tokens as T, ThemePalette, palette } from '../design/Tokens';
 import { LiquidButton } from '../design/LiquidButton';
 import { setDouyinExtractor, isReady, DOUYIN_HOOK_JS, DOUYIN_READY_JS, DOUYIN_EXTRACT_JS, DOUYIN_DIAG_JS, DOUYIN_UA_DESKTOP, DOUYIN_TIMEOUT_MS } from '../platform/DouyinWeb';
-import { ACCOUNT_OPTIONS, AccountOption, findAccountOption, mergeCookieStrings, initAccounts, hasAccountCookie, setAccountCookie, clearAccountCookie } from '../platform/AccountStore';
+import { ACCOUNT_OPTIONS, AccountOption, findAccountOption, mergeCookieStrings, isCookieComplete, hasCookieKey, initAccounts, hasAccountCookie, setAccountCookie, clearAccountCookie } from '../platform/AccountStore';
 import { initHuaweiAccount, isHuaweiSignedIn, maskedHuaweiId, getHuaweiAccount, signInHuawei, signOutHuawei } from '../platform/HuaweiAccount';
 import { detectClipboardLinks, ClipboardMatch, resetLastPrompted } from '../platform/PasteboardWatcher';
 
@@ -91,7 +91,13 @@ struct Index {
   @State loginUrl: string = '';
   @State loginHint: string = '';
   @State loginForceReady: boolean = false;
+  private loginUserAgent: string = '';
   private loginVisitedUrls: string[] = [];
+  private loginPollTimer: number = -1;
+  private loginGuestBaseline: string = '';
+  private loginBaselineCaptured: boolean = false;
+  private loginLastCandidate: string = '';
+  private loginStableCount: number = 0;
   private loginController: webview.WebviewController = new webview.WebviewController();
   private service: DownloadService | undefined = undefined;
   private hostContext: common.UIAbilityContext | undefined = undefined;
@@ -151,6 +157,7 @@ struct Index {
 
   aboutToDisappear(): void {
     setDouyinExtractor(undefined);
+    this.stopLoginPoll();
     if (this.timer >= 0) clearInterval(this.timer);
     this.timer = -1;
   }
@@ -1259,28 +1266,46 @@ struct Index {
     }.alignItems(HorizontalAlign.Start).padding(this.wide ? T.padding : 16).width('100%').layoutWeight(1)
   }
 
+  private stopLoginPoll(): void {
+    if (this.loginPollTimer >= 0) {
+      clearInterval(this.loginPollTimer);
+      this.loginPollTimer = -1;
+    }
+  }
+
   private openPlatformLogin(opt: AccountOption): void {
+    this.stopLoginPoll();
     this.editingAccount = '';
     this.accountDraft = '';
     this.loginForceReady = false;
+    this.loginUserAgent = opt.userAgent;
     this.loginVisitedUrls = [opt.loginUrl];
-    try {
-      webview.WebCookieManager.putAcceptCookieEnabled(true);
-      webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(true);
-    } catch (_) {}
+    this.loginGuestBaseline = '';
+    this.loginBaselineCaptured = false;
+    this.loginLastCandidate = '';
+    this.loginStableCount = 0;
     this.loginKey = opt.key;
     this.loginLabel = opt.label;
     this.loginUrl = opt.loginUrl;
-    this.loginHint = '请在下方官方页面完成登录，成功后点击右上角「完成登录」自动读取 Cookie。';
+    this.loginHint = '请在下方官方页面登录；登录完成后将自动捕获 Cookie 并关闭（也可点右上角手动保存）。';
     this.loginController = new webview.WebviewController();
     this.loginOpen = true;
+    // 对齐原安卓 YunX WebLoginAutoDetect：每 1.5 秒自动轮询采样登录态，稳定后自动保存关闭。
+    this.loginPollTimer = setInterval(() => {
+      this.pollLoginCookie();
+    }, 1500);
   }
 
   private closePlatformLogin(): void {
+    this.stopLoginPoll();
     try { this.loginController.stop(); } catch (_) {}
     this.loginOpen = false;
     this.loginForceReady = false;
     this.loginVisitedUrls = [];
+    this.loginGuestBaseline = '';
+    this.loginBaselineCaptured = false;
+    this.loginLastCandidate = '';
+    this.loginStableCount = 0;
     this.loginKey = '';
     this.loginLabel = '';
     this.loginUrl = '';
@@ -1314,32 +1339,46 @@ struct Index {
     return out;
   }
 
-  private async capturePlatformCookie(): Promise<void> {
-    const opt = findAccountOption(this.loginKey);
-    if (!opt) { this.closePlatformLogin(); return; }
-    try {
-      try { await webview.WebCookieManager.saveCookieAsync(); } catch (_) {}
-      const urlsToCheck: string[] = [];
-      for (const u of opt.cookieUrls) {
-        if (!urlsToCheck.includes(u)) urlsToCheck.push(u);
+  private async samplePlatformCookie(opt: AccountOption, includeVisited: boolean): Promise<string> {
+    // 百度网盘严格对齐 YunX BaiduConstants.extractCookies：先从 pan.baidu.com 确认 Pan 域 STOKEN，再合并 baidu.com 根域。
+    if (opt.key === 'baidu') {
+      const panParts: string[] = [];
+      for (const u of ['https://pan.baidu.com', 'https://pan.baidu.com/']) {
+        const list = await this.fetchCookiesForUrl(u);
+        for (const c of list) panParts.push(c);
       }
+      const panMerged = mergeCookieStrings(panParts);
+      if (!hasCookieKey(panMerged, 'STOKEN')) {
+        return panMerged;
+      }
+      const rootParts = await this.fetchCookiesForUrl('https://baidu.com');
+      const all: string[] = [panMerged];
+      for (const c of rootParts) all.push(c);
+      return mergeCookieStrings(all);
+    }
+
+    const urlsToCheck: string[] = [];
+    for (const u of opt.cookieUrls) {
+      if (!urlsToCheck.includes(u)) urlsToCheck.push(u);
+    }
+    if (includeVisited) {
       for (const u of this.loginVisitedUrls) {
         if (!urlsToCheck.includes(u)) urlsToCheck.push(u);
       }
-      let curUrl = '';
       try {
-        curUrl = this.loginController.getUrl();
+        const curUrl = this.loginController.getUrl();
         this.recordLoginUrl(curUrl);
         if (curUrl && /^https?:\/\//i.test(curUrl) && !urlsToCheck.includes(curUrl)) {
           urlsToCheck.push(curUrl);
         }
       } catch (_) {}
-
-      const parts: string[] = [];
-      for (const u of urlsToCheck) {
-        const fetched = await this.fetchCookiesForUrl(u);
-        for (const c of fetched) parts.push(c);
-      }
+    }
+    const parts: string[] = [];
+    for (const u of urlsToCheck) {
+      const fetched = await this.fetchCookiesForUrl(u);
+      for (const c of fetched) parts.push(c);
+    }
+    if (includeVisited) {
       try {
         const rawDocCookie = await this.loginController.runJavaScript('document.cookie');
         if (rawDocCookie) {
@@ -1347,31 +1386,67 @@ struct Index {
           if (typeof parsed === 'string' && parsed.trim()) parts.push(parsed.trim());
         }
       } catch (_) {}
+    }
+    return mergeCookieStrings(parts);
+  }
 
-      const merged = mergeCookieStrings(parts);
-      if (!merged) {
-        this.loginForceReady = false;
-        this.loginHint = `未读取到任何 Cookie（共查 ${urlsToCheck.length} 个域，当前页：${curUrl || '未就绪'}），请确认网页加载并登录后重试。`;
+  private async pollLoginCookie(): Promise<void> {
+    if (!this.loginOpen || !this.loginKey) return;
+    const opt = findAccountOption(this.loginKey);
+    if (!opt) return;
+    try {
+      const sampled = await this.samplePlatformCookie(opt, false);
+      if (!sampled) return;
+      if (opt.needsGuestBaseline) {
+        if (!this.loginBaselineCaptured) return;
+        if (sampled === this.loginGuestBaseline) return;
+      }
+      if (!isCookieComplete(opt, sampled)) {
+        this.loginLastCandidate = '';
+        this.loginStableCount = 0;
         return;
       }
-      if (opt.requiredCookieKeys.length > 0 && !this.loginForceReady) {
-        let matched = false;
-        for (const k of opt.requiredCookieKeys) {
-          if (merged.includes(k + '=')) { matched = true; break; }
-        }
-        if (!matched) {
-          const keys = merged.split(';').map((s: string) => s.trim().split('=')[0]).filter((s: string) => s.length > 0);
-          const sample = keys.slice(0, 6).join(', ');
-          this.loginForceReady = true;
-          this.loginHint = `已读到 ${keys.length} 项（${sample}），未见 ${opt.requiredCookieKeys.join('/')}；若确认已登录，可再点右上角「仍要保存」。`;
-          return;
-        }
+      if (sampled === this.loginLastCandidate) {
+        this.loginStableCount++;
+      } else {
+        this.loginLastCandidate = sampled;
+        this.loginStableCount = 1;
+      }
+      if (this.loginStableCount < opt.stableSamples) return;
+      try { await webview.WebCookieManager.saveCookieAsync(); } catch (_) {}
+      await setAccountCookie(opt.key, sampled);
+      this.accountVersion++;
+      const label = opt.label;
+      this.closePlatformLogin();
+      this.setNotice(`${label} 登录成功，已自动捕获并保存会话`, false);
+    } catch (_) {}
+  }
+
+  private async capturePlatformCookie(): Promise<void> {
+    const opt = findAccountOption(this.loginKey);
+    if (!opt) { this.closePlatformLogin(); return; }
+    try {
+      try { await webview.WebCookieManager.saveCookieAsync(); } catch (_) {}
+      const merged = await this.samplePlatformCookie(opt, true);
+      if (!merged) {
+        let curUrl = '';
+        try { curUrl = this.loginController.getUrl(); } catch (_) {}
+        this.loginForceReady = false;
+        this.loginHint = `未读取到任何 Cookie（当前页：${curUrl || '未就绪'}），请确认网页加载并登录后重试。`;
+        return;
+      }
+      if (!isCookieComplete(opt, merged) && !this.loginForceReady) {
+        const keys = merged.split(';').map((s: string) => s.trim().split('=')[0]).filter((s: string) => s.length > 0);
+        const sample = keys.slice(0, 6).join(', ');
+        this.loginForceReady = true;
+        this.loginHint = `已读到 ${keys.length} 项（${sample}），缺少 ${opt.requiredAllKeys.join(' + ')}；若已登录进网盘主页，可再点右上角「仍要保存」。`;
+        return;
       }
       await setAccountCookie(opt.key, merged);
       this.accountVersion++;
       const label = opt.label;
       this.closePlatformLogin();
-      this.setNotice(`${label} 登录成功，已自动保存会话（仅存于本机沙箱）`, false);
+      this.setNotice(`${label} 登录成功，已保存会话（仅存于本机沙箱）`, false);
     } catch (e) {
       this.loginHint = (e as Error).message || '读取 Cookie 失败，请重试';
     }
@@ -1726,19 +1801,34 @@ struct Index {
       Text(this.loginHint).fontSize(12).fontColor(this.c().accent).width('100%')
         .padding({ left: 16, right: 16, top: 8, bottom: 8 }).backgroundColor(this.c().progress);
 
-      Web({ src: this.loginUrl, controller: this.loginController })
+      Web({ src: 'about:blank', controller: this.loginController })
         .javaScriptAccess(true).domStorageAccess(true).databaseAccess(true).fileAccess(false).mixedMode(MixedMode.Compatible)
+        .zoomAccess(true)
         .onControllerAttached(() => {
           try {
             webview.WebCookieManager.putAcceptCookieEnabled(true);
             webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(true);
-            this.loginController.setCustomUserAgent(DOUYIN_UA_DESKTOP);
+            this.loginController.setCustomUserAgent(this.loginUserAgent || DOUYIN_UA_DESKTOP);
+            if (this.loginUrl) {
+              this.loginController.loadUrl(this.loginUrl);
+            }
           } catch (_) {}
         })
         .onPageEnd((event) => {
           if (event && event.url) {
             this.recordLoginUrl(event.url);
             this.loginForceReady = false;
+            const opt = findAccountOption(this.loginKey);
+            if (opt && opt.needsGuestBaseline && !this.loginBaselineCaptured && event.url !== 'about:blank') {
+              this.loginBaselineCaptured = true;
+              setTimeout(() => {
+                if (this.loginOpen && this.loginKey === opt.key) {
+                  this.samplePlatformCookie(opt, false).then((base: string) => {
+                    this.loginGuestBaseline = base;
+                  }).catch(() => {});
+                }
+              }, 2000);
+            }
           }
         })
         .onLoadIntercept((event) => {
