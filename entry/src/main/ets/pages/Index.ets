@@ -1199,10 +1199,18 @@ struct Index {
             Blank()
             Text(`当前 ${this.maxThreads} 线程`).fontSize(13).fontWeight(FontWeight.Medium).fontColor(T.accent);
           }.width('100%');
-          Text('控制同时进行的下载任务线程数（1～8），数值越高同时下载越快，但会占用更多网络与电量。')
+          Text('选择并发下载线程数（1～512）；高并发会受系统托管任务上限与服务端限速约束，超出部分自动排队补位。')
             .fontSize(12).fontColor(T.muted).lineHeight(18);
           Row({ space: 8 }) {
-            ForEach([1, 2, 3, 4, 6, 8], (n: number) => {
+            ForEach([1, 2, 4, 8, 16], (n: number) => {
+              Button(n.toString()).fontSize(13).height(38).borderRadius(10).layoutWeight(1)
+                .backgroundColor(this.maxThreads === n ? T.ink : T.background)
+                .fontColor(this.maxThreads === n ? Color.White : T.ink)
+                .onClick(() => { this.updateThreads(n); });
+            }, (n: number) => n.toString())
+          }.width('100%');
+          Row({ space: 8 }) {
+            ForEach([32, 64, 128, 256, 512], (n: number) => {
               Button(n.toString()).fontSize(13).height(38).borderRadius(10).layoutWeight(1)
                 .backgroundColor(this.maxThreads === n ? T.ink : T.background)
                 .fontColor(this.maxThreads === n ? Color.White : T.ink)

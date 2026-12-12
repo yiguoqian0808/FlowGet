@@ -7,7 +7,16 @@ import { DownloadTask, TaskState, isLive } from '../core/Models';
 const LIVE_VIEW_ID: number = 202601;
 const NOTIFY_PROGRESS_ID: number = 202602;
 const NOTIFY_DONE_ID: number = 202603;
+const NOTIFY_FILE_BASE_ID: number = 202610;
 const PREF_NAME: string = 'flowget_live_progress';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 0) return '大小未知';
+  if (bytes < 1024) return bytes.toString() + ' B';
+  if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+  if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' MB';
+  return (bytes / 1073741824).toFixed(2) + ' GB';
+}
 
 class AggregateState {
   active: boolean = false;
@@ -119,6 +128,7 @@ export class LiveProgress {
   private notifyShowing: boolean = false;
   private lastNotifyAt: number = 0;
   private lastSignature: string = '';
+  private fileDoneSeq: number = 0;
   private clickAgent: WantAgent | undefined = undefined;
 
   constructor(context: common.UIAbilityContext) {
@@ -368,6 +378,32 @@ export class LiveProgress {
         }
       };
       await notificationManager.publish(doneReq);
+    } catch (_) {}
+  }
+
+  /** 单个文件下载完成时立即推送一条完成通知。 */
+  async notifyFileCompleted(relativePath: string, sizeBytes: number): Promise<void> {
+    if (!this.enabled) return;
+    try {
+      if (!await this.ensureNotificationPermission()) return;
+      const agent = await this.ensureWantAgent();
+      const name = baseFileName(relativePath);
+      const notifyId = NOTIFY_FILE_BASE_ID + (this.fileDoneSeq % 100);
+      this.fileDoneSeq++;
+      const req: notificationManager.NotificationRequest = {
+        id: notifyId,
+        notificationSlotType: notificationManager.SlotType.CONTENT_INFORMATION,
+        wantAgent: agent,
+        content: {
+          notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
+          normal: {
+            title: '已下载完成',
+            text: `${name}（${formatBytes(sizeBytes)}）`,
+            additionalText: '100%'
+          }
+        }
+      };
+      await notificationManager.publish(req);
     } catch (_) {}
   }
 

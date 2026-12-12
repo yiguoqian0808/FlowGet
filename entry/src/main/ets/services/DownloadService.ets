@@ -56,7 +56,7 @@ export class DownloadService {
     try {
       this.settingsPref = await preferences.getPreferences(context, SETTINGS_PREF);
       const savedConc = await this.settingsPref.get('max_concurrency', 3);
-      if (typeof savedConc === 'number' && Number.isSafeInteger(savedConc) && savedConc >= 1 && savedConc <= 8) {
+      if (typeof savedConc === 'number' && Number.isSafeInteger(savedConc) && savedConc >= 1 && savedConc <= 512) {
         this.maxConcurrency = savedConc;
       }
     } catch (_) {}
@@ -107,7 +107,7 @@ export class DownloadService {
   }
 
   async setMaxConcurrency(limit: number): Promise<void> {
-    const clamped = Math.max(1, Math.min(8, Math.floor(limit)));
+    const clamped = Math.max(1, Math.min(512, Math.floor(limit)));
     this.maxConcurrency = clamped;
     if (this.settingsPref) {
       try {
@@ -238,6 +238,7 @@ export class DownloadService {
               t.fileId = '';
               await this.save(t);
               await this.recordHistory(t, 'completed', n);
+              await this.live.notifyFileCompleted(t.relativePath, n);
             } catch (_) {
               t.status = TaskState.Unknown;
               t.error = '下载结束但文件保存未确认，请检查存储；不会覆盖已有文件';
