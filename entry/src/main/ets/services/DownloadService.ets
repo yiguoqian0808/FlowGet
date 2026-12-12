@@ -1,6 +1,7 @@
 import { releaseQuark } from '../platform/QuarkResolver';
 import { releaseBaidu } from '../platform/BaiduResolver';
 import { common } from '@kit.AbilityKit';
+import { preferences } from '@kit.ArkData';
 import { DownloadTask, HistoryEntry, TaskState, TransferSpec, isLive } from '../core/Models';
 import { nextTasks } from '../core/Scheduler';
 import { planRecovery, RecoveryPlan } from '../core/Recovery';
@@ -12,6 +13,16 @@ import { getHuaweiAccount, markHuaweiSynced } from '../platform/HuaweiAccount';
 import { util } from '@kit.ArkTS';
 
 const SYNC_FILE = 'flowget-history-sync.json';
+const SETTINGS_PREF = 'flowget_settings';
+
+class SpeedSample {
+  bytes: number = 0;
+  at: number = 0;
+  constructor(bytes: number, at: number) {
+    this.bytes = bytes;
+    this.at = at;
+  }
+}
 
 class SyncPayload {
   accountId: string = '';
@@ -24,6 +35,9 @@ export class DownloadService {
   private files: LocalStorage;
   private engine: AgentEngine;
   private live: LiveProgress;
+  private settingsPref: preferences.Preferences | undefined = undefined;
+  private maxConcurrency: number = 3;
+  private speedSamples: Map<string, SpeedSample> = new Map<string, SpeedSample>();
   private tasks: DownloadTask[] = [];
   private historyRows: HistoryEntry[] = [];
   private locked: boolean = false;
@@ -39,8 +53,16 @@ export class DownloadService {
     if (this.initialized) return;
     await this.files.initSystemDownloads();
     await this.live.initialize();
+    try {
+      this.settingsPref = await preferences.getPreferences(context, SETTINGS_PREF);
+      const savedConc = await this.settingsPref.get('max_concurrency', 3);
+      if (typeof savedConc === 'number' && Number.isSafeInteger(savedConc) && savedConc >= 1 && savedConc <= 8) {
+        this.maxConcurrency = savedConc;
+      }
+    } catch (_) {}
     await this.store.open(context);
     this.tasks = await this.store.load();
+    for (const t of this.tasks) { t.speedBps = 0; }
     this.historyRows = await this.store.loadHistory();
     // 创建系统任务之前已落库；未知状态禁止自动重建或覆盖文件。
     for (const t of this.tasks) {
@@ -76,8 +98,31 @@ export class DownloadService {
   async setLiveProgressEnabled(on: boolean): Promise<void> {
     await this.live.setEnabled(on);
     if (on) {
-      await this.live.sync(this.tasks);
+      await this.live.sync(this.tasks, this.totalSpeedBps());
     }
+  }
+
+  getMaxConcurrency(): number {
+    return this.maxConcurrency;
+  }
+
+  async setMaxConcurrency(limit: number): Promise<void> {
+    const clamped = Math.max(1, Math.min(8, Math.floor(limit)));
+    this.maxConcurrency = clamped;
+    if (this.settingsPref) {
+      try {
+        await this.settingsPref.put('max_concurrency', clamped);
+        await this.settingsPref.flush();
+      } catch (_) {}
+    }
+  }
+
+  totalSpeedBps(): number {
+    let sum = 0;
+    for (const t of this.tasks) {
+      if (t.status === TaskState.Running && t.speedBps > 0) sum += t.speedBps;
+    }
+    return sum;
   }
 
   list(): DownloadTask[] {
@@ -164,10 +209,24 @@ export class DownloadService {
           const before = t.status;
           const oldReceived = t.received;
           const oldTotal = t.total;
+          const now = Date.now();
           t.received = p.received;
           t.total = p.total >= 0 ? p.total : t.expectedBytes;
           t.status = p.status;
           t.error = p.error;
+          if (p.status === TaskState.Running) {
+            const prev = this.speedSamples.get(t.id);
+            if (prev && now > prev.at) {
+              const dt = (now - prev.at) / 1000;
+              const delta = Math.max(0, t.received - prev.bytes);
+              const instant = Math.floor(delta / dt);
+              t.speedBps = t.speedBps > 0 ? Math.floor(t.speedBps * 0.4 + instant * 0.6) : instant;
+            }
+            this.speedSamples.set(t.id, new SpeedSample(t.received, now));
+          } else {
+            t.speedBps = 0;
+            this.speedSamples.delete(t.id);
+          }
           if (p.status === TaskState.Completed) {
             try {
               const n = await this.files.finish(t.id, t.relativePath, t.expectedBytes >= 0 ? t.expectedBytes : p.total);
@@ -202,7 +261,7 @@ export class DownloadService {
           }
         }
       }
-      for (const t of nextTasks(this.tasks, 3)) {
+      for (const t of nextTasks(this.tasks, this.maxConcurrency)) {
         t.status = TaskState.Preparing;
         await this.save(t);
         try {
@@ -220,7 +279,7 @@ export class DownloadService {
           await this.save(t);
         }
       }
-      await this.live.sync(this.tasks);
+      await this.live.sync(this.tasks, this.totalSpeedBps());
     } finally { this.locked = false; }
   }
 
@@ -232,7 +291,7 @@ export class DownloadService {
       if (t.status === TaskState.Pending) t.status = TaskState.Paused;
       else if (t.status === TaskState.Paused) {
         if (t.engineId) {
-          if (nextTasks(this.tasks, 3).length === 0 && this.tasks.filter((x: DownloadTask) => isLive(x.status) || x.status === TaskState.Unknown).length >= 3) {
+          if (nextTasks(this.tasks, this.maxConcurrency).length === 0 && this.tasks.filter((x: DownloadTask) => isLive(x.status) || x.status === TaskState.Unknown).length >= this.maxConcurrency) {
             throw new Error('下载并发已满');
           }
           await this.engine.resume(t.engineId);
@@ -247,7 +306,7 @@ export class DownloadService {
         throw new Error('当前任务不能执行暂停或继续');
       }
       await this.save(t);
-      await this.live.sync(this.tasks);
+      await this.live.sync(this.tasks, this.totalSpeedBps());
     } finally { this.locked = false; }
   }
 
@@ -272,7 +331,7 @@ export class DownloadService {
       t.total = t.expectedBytes;
       t.error = '';
       await this.save(t);
-      await this.live.sync(this.tasks);
+      await this.live.sync(this.tasks, this.totalSpeedBps());
     } finally { this.locked = false; }
   }
 

@@ -43,6 +43,8 @@ struct Index {
   @State storagePath: string = '正在初始化存储目录…';
   @State liveOn: boolean = true;
   @State liveLabel: string = '已开启';
+  @State totalSpeed: number = 0;
+  @State maxThreads: number = 3;
   @State hwSignedIn: boolean = false;
   @State hwUserLabel: string = '';
   @State hwSyncedLabel: string = '';
@@ -50,7 +52,7 @@ struct Index {
   @State clipText: string = '';
   @State clipCount: number = 0;
   @State clipTags: string[] = [];
-  @State labels: string[] = ['首页', '下载', '文件', '账号'];
+  @State labels: string[] = ['首页', '下载', '文件', '账号', '设置'];
   @State editingAccount: string = '';
   @State accountDraft: string = '';
   @State accountVersion: number = 0;
@@ -188,6 +190,8 @@ struct Index {
       this.storagePath = this.service.storageLabel();
       this.liveOn = this.service.liveProgressEnabled();
       this.liveLabel = this.service.liveProgressStatus();
+      this.maxThreads = this.service.getMaxConcurrency();
+      this.totalSpeed = this.service.totalSpeedBps();
       this.ready = true;
       await this.refresh();
       this.timer = setInterval(() => { this.refresh(); }, 1000);
@@ -205,6 +209,8 @@ struct Index {
     this.batches = groupBatches(this.rows);
     this.liveOn = this.service.liveProgressEnabled();
     this.liveLabel = this.service.liveProgressStatus();
+    this.maxThreads = this.service.getMaxConcurrency();
+    this.totalSpeed = this.service.totalSpeedBps();
   }
 
   private async refresh(): Promise<void> {
@@ -424,6 +430,13 @@ struct Index {
     }
   }
 
+  private async updateThreads(count: number): Promise<void> {
+    if (!this.service) return;
+    await this.service.setMaxConcurrency(count);
+    this.maxThreads = this.service.getMaxConcurrency();
+    this.setNotice(`已将同时下载线程数设为 ${this.maxThreads}`, false);
+  }
+
   private async toggleLiveProgress(): Promise<void> {
     if (!this.service) return;
     const next = !this.liveOn;
@@ -454,6 +467,13 @@ struct Index {
     if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
     if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' MB';
     return (bytes / 1073741824).toFixed(2) + ' GB';
+  }
+
+  private formatSpeed(bps: number): string {
+    if (bps <= 0) return '0 B/s';
+    if (bps < 1024) return bps.toString() + ' B/s';
+    if (bps < 1048576) return (bps / 1024).toFixed(1) + ' KB/s';
+    return (bps / 1048576).toFixed(1) + ' MB/s';
   }
 
   private formatTime(ms: number): string {
@@ -550,7 +570,7 @@ struct Index {
             });
         }, (label: string) => label)
         Blank()
-        Text(this.stats.active > 0 ? `${this.stats.active} 个下载中` : '空闲')
+        Text(this.stats.active > 0 ? (this.totalSpeed > 0 ? `↓ ${this.formatSpeed(this.totalSpeed)}` : `${this.stats.active} 个下载中`) : '空闲')
           .fontSize(12).fontColor(this.stats.active > 0 ? T.accent : T.muted).padding({ left: 12, bottom: 12 });
       }.alignItems(HorizontalAlign.Start).padding(12).backgroundColor(T.surface)
         .border({ width: { right: 1 }, color: T.line }).width(168).height('100%')
@@ -593,10 +613,17 @@ struct Index {
             .padding({ left: 10, right: 10, top: 4, bottom: 4 })
             .backgroundColor(T.progress).borderRadius(999);
           Blank()
-          Text(this.systemDirReady ? '系统下载目录' : '应用沙箱')
-            .fontSize(12).fontColor(this.systemDirReady ? T.success : T.warning)
-            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-            .backgroundColor(this.systemDirReady ? T.successBg : T.warningBg).borderRadius(999);
+          if (this.totalSpeed > 0) {
+            Text(`↓ ${this.formatSpeed(this.totalSpeed)}`)
+              .fontSize(12).fontWeight(FontWeight.Medium).fontColor(T.accent)
+              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+              .backgroundColor(T.progress).borderRadius(999);
+          } else {
+            Text(this.systemDirReady ? '系统下载目录' : '应用沙箱')
+              .fontSize(12).fontColor(this.systemDirReady ? T.success : T.warning)
+              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+              .backgroundColor(this.systemDirReady ? T.successBg : T.warningBg).borderRadius(999);
+          }
         }.width('100%').alignItems(VerticalAlign.Center);
 
         Column({ space: 14 }) {
@@ -723,7 +750,7 @@ struct Index {
         }.alignItems(HorizontalAlign.Start).padding(T.padding).width('100%')
           .backgroundColor(T.surface).borderRadius(T.radius);
 
-        Text('系统托管引擎 · 默认 3 并发 · 已开启剪贴板链接检测')
+        Text(`系统托管引擎 · 当前 ${this.maxThreads} 线程并发 · 已开启剪贴板链接检测`)
           .fontSize(12).fontColor(T.muted).padding({ left: 4, bottom: 8 });
       }.alignItems(HorizontalAlign.Start).width('100%').padding(this.wide ? T.padding : 16)
     }.layoutWeight(1).scrollBar(BarState.Auto)
@@ -744,8 +771,8 @@ struct Index {
               Text(this.displayState(t)).fontSize(11).fontWeight(FontWeight.Medium)
                 .fontColor(this.stateColor(t)).padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .backgroundColor(this.stateBg(t)).borderRadius(6);
-              Text(t.total >= 0 ? `${this.percent(t)}% · ${this.formatBytes(t.received)} / ${this.formatBytes(t.total)}` : '大小未知')
-                .fontSize(12).fontColor(T.muted).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+              Text((t.total >= 0 ? `${this.percent(t)}% · ${this.formatBytes(t.received)} / ${this.formatBytes(t.total)}` : '大小未知') + (t.status === TaskState.Running && t.speedBps > 0 ? ` · ${this.formatSpeed(t.speedBps)}` : ''))
+                .fontSize(12).fontColor(t.status === TaskState.Running && t.speedBps > 0 ? T.accent : T.muted).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
             }.width('100%');
             if (t.error) {
               Text(t.error).fontSize(12).fontColor(T.error).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -867,8 +894,12 @@ struct Index {
 
       if (this.tab === 1) {
         Column({ space: 10 }) {
-          Row() {
+          Row({ space: 8 }) {
             Text(`${batchPercent(this.stats)}%`).fontSize(26).fontWeight(FontWeight.Bold).fontColor(T.ink);
+            if (this.stats.active > 0) {
+              Text(`↓ ${this.formatSpeed(this.totalSpeed)}`).fontSize(13).fontWeight(FontWeight.Medium).fontColor(T.accent)
+                .padding({ left: 8, right: 8, top: 3, bottom: 3 }).backgroundColor(T.progress).borderRadius(999);
+            }
             Blank()
             Text(`${this.stats.completed}/${this.stats.total} 完成 · ${this.stats.active} 进行中 · ${this.stats.failed} 失败`)
               .fontSize(12).fontColor(T.muted);
@@ -1077,58 +1108,8 @@ struct Index {
     Scroll() {
       Column({ space: T.gap }) {
         Text('账号').fontSize(30).fontWeight(FontWeight.Bold).fontColor(T.ink);
-
-        // 华为账号登录与下载记录同步卡片
-        Column({ space: 12 }) {
-          Row({ space: 8 }) {
-            Text('华为账号').fontSize(18).fontWeight(FontWeight.Bold).fontColor(T.ink).layoutWeight(1);
-            Text(this.hwSignedIn ? '已登录' : '未登录')
-              .fontSize(11).fontWeight(FontWeight.Medium)
-              .fontColor(this.hwSignedIn ? T.success : T.muted)
-              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-              .backgroundColor(this.hwSignedIn ? T.successBg : T.surfaceAlt)
-              .borderRadius(999);
-          }.width('100%');
-          if (this.hwSignedIn) {
-            Text(`账号标识：${this.hwUserLabel} · ${this.hwSyncedLabel}`).fontSize(12).fontColor(T.muted);
-            Row({ space: 10 }) {
-              Button('立即同步下载记录').fontSize(13).height(40).borderRadius(10)
-                .backgroundColor(T.accent).fontColor(Color.White).enabled(!this.busy)
-                .onClick(() => { this.syncNow(); });
-              Button('退出登录').fontSize(13).height(40).borderRadius(10)
-                .backgroundColor(T.surfaceAlt).fontColor(T.ink)
-                .onClick(() => { this.logoutHuawei(); });
-            }
-          } else {
-            Text('使用华为账号登录，绑定并同步你的下载历史记录（同时在系统下载目录生成同步备份文件）。')
-              .fontSize(12).fontColor(T.muted).lineHeight(18);
-            Button('华为账号一键登录').width('100%').height(44).borderRadius(T.radiusSm)
-              .backgroundColor(T.accent).fontColor(Color.White).enabled(!this.busy)
-              .onClick(() => { this.loginHuawei(); });
-          }
-        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radius);
-
-        // 实况窗与通知栏聚合进度开关卡片
-        Column({ space: 10 }) {
-          Row({ space: 8 }) {
-            Text('实况窗与锁屏进度').fontSize(16).fontWeight(FontWeight.Bold).fontColor(T.ink).layoutWeight(1);
-            Text(this.liveOn ? '已开启' : '已关闭')
-              .fontSize(11).fontWeight(FontWeight.Medium)
-              .fontColor(this.liveOn ? T.accent : T.muted)
-              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-              .backgroundColor(this.liveOn ? T.progress : T.surfaceAlt)
-              .borderRadius(999);
-          }.width('100%');
-          Text(this.liveLabel).fontSize(12).fontColor(T.muted).lineHeight(18);
-          Button(this.liveOn ? '关闭实况与通知进度' : '开启实况与通知进度')
-            .fontSize(13).height(38).borderRadius(10)
-            .backgroundColor(this.liveOn ? T.surfaceAlt : T.ink)
-            .fontColor(this.liveOn ? T.ink : Color.White)
-            .onClick(() => { this.toggleLiveProgress(); });
-        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radiusMd);
-
-        Text('第三方平台 Cookie（仅存于本机沙箱，不导出、不上传）')
-          .fontSize(13).fontColor(T.muted).padding({ top: 4 });
+        Text('网盘与视频平台登录会话仅存于本机应用沙箱，不导出、不上传。华为账号登录与同步请在「设置」页管理。')
+          .fontSize(13).fontColor(T.muted).lineHeight(19);
 
         ForEach(ACCOUNT_OPTIONS, (opt: AccountOption) => {
           Column({ space: 10 }) {
@@ -1168,14 +1149,114 @@ struct Index {
             }
           }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radiusMd)
         }, (opt: AccountOption) => opt.key + ':' + this.accountVersion.toString() + ':' + (this.editingAccount === opt.key ? '1' : '0'))
+      }.alignItems(HorizontalAlign.Start).padding(this.wide ? T.padding : 16).width('100%')
+    }.layoutWeight(1).width('100%').scrollBar(BarState.Auto)
+  }
 
+  @Builder settings() {
+    Scroll() {
+      Column({ space: T.gap }) {
+        Text('设置').fontSize(30).fontWeight(FontWeight.Bold).fontColor(T.ink);
+
+        // 1. 华为账号登录与下载历史同步
+        Column({ space: 12 }) {
+          Row({ space: 8 }) {
+            Text('华为账号与历史同步').fontSize(18).fontWeight(FontWeight.Bold).fontColor(T.ink).layoutWeight(1);
+            Text(this.hwSignedIn ? '已登录' : '未登录')
+              .fontSize(11).fontWeight(FontWeight.Medium)
+              .fontColor(this.hwSignedIn ? T.success : T.muted)
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .backgroundColor(this.hwSignedIn ? T.successBg : T.surfaceAlt)
+              .borderRadius(999);
+          }.width('100%');
+          if (this.hwSignedIn) {
+            Text(`账号：${this.hwUserLabel} · ${this.hwSyncedLabel}`).fontSize(12).fontColor(T.muted);
+            Text(`同步内容：下载历史（当前共 ${this.historyList.length} 条记录）`).fontSize(12).fontColor(T.accent);
+            Row({ space: 8 }) {
+              Button('同步下载历史').fontSize(13).height(38).borderRadius(10)
+                .backgroundColor(T.accent).fontColor(Color.White).enabled(!this.busy)
+                .onClick(() => { this.syncNow(); });
+              Button('查看历史').fontSize(13).height(38).borderRadius(10)
+                .backgroundColor(T.surfaceAlt).fontColor(T.ink)
+                .onClick(() => { this.tab = 2; this.fileSubTab = 1; this.page = 0; });
+              Button('退出').fontSize(13).height(38).borderRadius(10)
+                .backgroundColor(T.errorBg).fontColor(T.error)
+                .onClick(() => { this.logoutHuawei(); });
+            }
+          } else {
+            Text('登录华为账号后，自动关联并同步你的下载历史记录（支持在系统下载目录合并备份）。')
+              .fontSize(12).fontColor(T.muted).lineHeight(18);
+            Button('华为账号一键登录').width('100%').height(44).borderRadius(T.radiusSm)
+              .backgroundColor(T.accent).fontColor(Color.White).enabled(!this.busy)
+              .onClick(() => { this.loginHuawei(); });
+          }
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radius);
+
+        // 2. 下载线程数设置
+        Column({ space: 12 }) {
+          Row() {
+            Text('下载线程数').fontSize(16).fontWeight(FontWeight.Bold).fontColor(T.ink);
+            Blank()
+            Text(`当前 ${this.maxThreads} 线程`).fontSize(13).fontWeight(FontWeight.Medium).fontColor(T.accent);
+          }.width('100%');
+          Text('控制同时进行的下载任务线程数（1～8），数值越高同时下载越快，但会占用更多网络与电量。')
+            .fontSize(12).fontColor(T.muted).lineHeight(18);
+          Row({ space: 8 }) {
+            ForEach([1, 2, 3, 4, 6, 8], (n: number) => {
+              Button(n.toString()).fontSize(13).height(38).borderRadius(10).layoutWeight(1)
+                .backgroundColor(this.maxThreads === n ? T.ink : T.background)
+                .fontColor(this.maxThreads === n ? Color.White : T.ink)
+                .onClick(() => { this.updateThreads(n); });
+            }, (n: number) => n.toString())
+          }.width('100%');
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radiusMd);
+
+        // 3. 存储目录设置
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Text('下载保存目录').fontSize(16).fontWeight(FontWeight.Bold).fontColor(T.ink).layoutWeight(1);
+            Text(this.systemDirReady ? '系统目录' : '应用沙箱')
+              .fontSize(11).fontWeight(FontWeight.Medium)
+              .fontColor(this.systemDirReady ? T.success : T.warning)
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .backgroundColor(this.systemDirReady ? T.successBg : T.warningBg)
+              .borderRadius(999);
+          }.width('100%');
+          Text(this.storagePath).fontSize(12).fontColor(T.muted);
+          if (!this.systemDirReady) {
+            Button('授权系统下载目录').fontSize(13).height(38).borderRadius(10)
+              .backgroundColor(T.accent).fontColor(Color.White)
+              .onClick(() => { this.requestDownloadDir(); });
+          }
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radiusMd);
+
+        // 4. 实况窗与锁屏进度开关
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Text('实况窗与锁屏进度').fontSize(16).fontWeight(FontWeight.Bold).fontColor(T.ink).layoutWeight(1);
+            Text(this.liveOn ? '已开启' : '已关闭')
+              .fontSize(11).fontWeight(FontWeight.Medium)
+              .fontColor(this.liveOn ? T.accent : T.muted)
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .backgroundColor(this.liveOn ? T.progress : T.surfaceAlt)
+              .borderRadius(999);
+          }.width('100%');
+          Text(this.liveLabel).fontSize(12).fontColor(T.muted).lineHeight(18);
+          Button(this.liveOn ? '关闭实况与通知进度' : '开启实况与通知进度')
+            .fontSize(13).height(38).borderRadius(10)
+            .backgroundColor(this.liveOn ? T.surfaceAlt : T.ink)
+            .fontColor(this.liveOn ? T.ink : Color.White)
+            .onClick(() => { this.toggleLiveProgress(); });
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radiusMd);
+
+        // 5. 关于
         Column({ space: 8 }) {
           Row() {
             Text('关于 FlowGet').fontSize(16).fontWeight(FontWeight.Medium).fontColor(T.ink);
             Blank()
             Text('v1.0.0').fontSize(12).fontColor(T.accent);
           }.width('100%');
-          Text('支持免登录解析：直链、抖音（视频/图集）、快手（视频/图集）、微博（视频/原图）、普通 B 站、夸克/UC 游客、GitHub Release、Dropbox、PeerTube。')
+          Text('支持直链、抖音、快手、微博、小红书、B 站、夸克、UC、百度网盘、GitHub Release、Dropbox、PeerTube 本地解析与下载管理。')
             .fontSize(12).fontColor(T.muted).lineHeight(18);
           Text('仅支持本人合法授权的公开或个人内容下载，遵守各平台服务端限制。').fontSize(12).fontColor(T.muted);
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radiusMd);
@@ -1258,7 +1339,8 @@ struct Index {
       }
       if (this.tab === 0) { this.home(); }
       else if (this.tab === 1 || this.tab === 2) { this.downloads(); }
-      else { this.accounts(); }
+      else if (this.tab === 3) { this.accounts(); }
+      else { this.settings(); }
     }.layoutWeight(1).height('100%')
   }
 

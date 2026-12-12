@@ -9,6 +9,7 @@ export class DownloadTask {
   expectedBytes: number = -1;
   received: number = 0;
   total: number = -1;
+  speedBps: number = 0;
   status: TaskState = TaskState.Pending;
   engineId: string = '';
   error: string = '';

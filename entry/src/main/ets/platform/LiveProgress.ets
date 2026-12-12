@@ -26,7 +26,13 @@ function baseFileName(relativePath: string): string {
   return name || '下载文件';
 }
 
-function computeAggregate(tasks: DownloadTask[]): AggregateState {
+function formatSpeed(bps: number): string {
+  if (bps < 1024) return bps.toString() + ' B/s';
+  if (bps < 1048576) return (bps / 1024).toFixed(1) + ' KB/s';
+  return (bps / 1048576).toFixed(1) + ' MB/s';
+}
+
+function computeAggregate(tasks: DownloadTask[], totalSpeedBps: number): AggregateState {
   const out = new AggregateState();
   let running = 0;
   let pending = 0;
@@ -80,12 +86,13 @@ function computeAggregate(tasks: DownloadTask[]): AggregateState {
     out.indeterminate = true;
   }
 
+  const speedPart = totalSpeedBps > 0 ? ' · ' + formatSpeed(totalSpeedBps) : '';
   if (workingCount === 1 && completed === 0 && activeSample) {
     out.title = baseFileName(activeSample.relativePath);
-    out.detail = out.indeterminate ? '正在准备或下载…' : `正在下载 · ${out.percent}%`;
+    out.detail = (out.indeterminate ? '正在下载' : `正在下载 · ${out.percent}%`) + speedPart;
   } else {
     out.title = `FlowGet 正在下载 (${workingCount} 项进行中)`;
-    out.detail = `已完成 ${completed}/${effectiveTotal}` + (out.indeterminate ? '' : ` · ${out.percent}%`);
+    out.detail = `已完成 ${completed}/${effectiveTotal}` + (out.indeterminate ? '' : ` · ${out.percent}%`) + speedPart;
   }
   return out;
 }
@@ -366,9 +373,9 @@ export class LiveProgress {
   }
 
   /** 由 DownloadService.tick() 调用，按当前任务队列同步单聚合实况进度。 */
-  async sync(tasks: DownloadTask[]): Promise<void> {
+  async sync(tasks: DownloadTask[], totalSpeedBps: number = 0): Promise<void> {
     if (!this.enabled) return;
-    const state = computeAggregate(tasks);
+    const state = computeAggregate(tasks, totalSpeedBps);
     if (!state.active) {
       const wasActive = this.liveViewRunning || this.notifyShowing;
       await this.stopLiveViewIfRunning(state, state.allCompleted);
