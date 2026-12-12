@@ -16,10 +16,7 @@ export default class EntryAbility extends UIAbility {
     } catch (_) {}
   }
 
-  private applyDarkTheme(): void {
-    try {
-      this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
-    } catch (_) {}
+  private applySystemBarDark(): void {
     AppStorage.setOrCreate('darkMode', true);
     if (this.mainWin) {
       try {
@@ -43,7 +40,10 @@ export default class EntryAbility extends UIAbility {
   }
 
   onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
-    this.applyDarkTheme();
+    AppStorage.setOrCreate('darkMode', true);
+    try {
+      this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
+    } catch (_) {}
     this.applyWant(want);
   }
 
@@ -52,7 +52,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onConfigurationUpdate(_newConfig: Configuration): void {
-    this.applyDarkTheme();
+    this.applySystemBarDark();
   }
 
   onWindowStageCreate(stage: window.WindowStage): void {
@@ -61,7 +61,7 @@ export default class EntryAbility extends UIAbility {
         const win = stage.getMainWindowSync();
         this.mainWin = win;
         win.setWindowLayoutFullScreen(true);
-        this.applyDarkTheme();
+        this.applySystemBarDark();
         this.updateAvoidAreas(win);
         win.on('avoidAreaChange', () => {
           this.updateAvoidAreas(win);
