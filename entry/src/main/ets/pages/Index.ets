@@ -1,4 +1,5 @@
 import { webview } from '@kit.ArkWeb';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { hdsEffect } from '@kit.UIDesignKit';
 import { platformLabel } from '../providers/Provider';
 import { common } from '@kit.AbilityKit';
@@ -94,6 +95,7 @@ struct Index {
   @State loginCapturedCookie: string = '';
   @State loginCapturedSummary: string = '';
   @State loginCapturedComplete: boolean = false;
+  @State contactOpen: boolean = false;
   private loginUserAgent: string = '';
   private loginVisitedUrls: string[] = [];
   private loginPollTimer: number = -1;
@@ -533,6 +535,16 @@ struct Index {
     if (!this.service) return;
     const msg = await this.service.openNotificationSettings();
     this.setNotice(msg, msg.includes('无法打开'));
+  }
+
+  private async copyContact(value: string, label: string): Promise<void> {
+    try {
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, value);
+      await pasteboard.getSystemPasteboard().setData(data);
+      this.setNotice(`已复制${label}：${value}`, false);
+    } catch (_) {
+      this.setNotice(`复制失败，请手动记录${label}：${value}`, true);
+    }
   }
 
   private async logoutHuawei(): Promise<void> {
@@ -1797,6 +1809,21 @@ struct Index {
           Text('仅支持本人合法授权的公开或个人内容下载，遵守各平台服务端限制。').fontSize(12).fontColor(this.c().muted);
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
           .border({ width: 1, color: this.c().cardBorder });
+
+        // 6. 联系作者
+        Row() {
+          Text('联系作者').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
+          Blank()
+          Text('查看 ›').fontSize(13).fontColor(this.c().accent);
+        }
+        .width('100%')
+        .padding(18)
+        .backgroundColor(this.c().surface)
+        .borderRadius(T.radiusMd)
+        .border({ width: 1, color: this.c().cardBorder })
+        .hoverEffect(HoverEffect.Highlight)
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+        .onClick(() => { this.contactOpen = true; });
       }.alignItems(HorizontalAlign.Start).padding(this.wide ? T.padding : 16).width('100%')
     }.layoutWeight(1).width('100%').scrollBar(BarState.Auto)
   }
@@ -1911,6 +1938,60 @@ struct Index {
           }).layoutWeight(2);
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(22).width('90%').constraintSize({ maxWidth: 460 })
+        .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
+        .border({ width: 1, color: this.c().cardBorder })
+        .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
+        .borderRadius(T.radius);
+    }.width('100%').height('100%')
+  }
+
+  @Builder contactModal() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column().width('100%').height('100%').backgroundColor('#77000000')
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .onClick(() => { this.contactOpen = false; });
+      Column({ space: 14 }) {
+        Text('联系作者').fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
+        Text('反馈问题、提交建议或参与测试交流：').fontSize(12).fontColor(this.c().muted);
+
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Text('邮箱').fontSize(11).fontColor(this.c().muted);
+            Text('ygq8@outlook.com').fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
+          }.alignItems(HorizontalAlign.Start).layoutWeight(1);
+          Button('复制').fontSize(12).height(32).borderRadius(8)
+            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().accent)
+            .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+            .onClick(() => { this.copyContact('ygq8@outlook.com', '邮箱'); });
+        }.width('100%').padding(12).backgroundColor(this.c().background).borderRadius(T.radiusSm)
+          .border({ width: 1, color: this.c().line });
+
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Text('QQ').fontSize(11).fontColor(this.c().muted);
+            Text('2710920337').fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
+          }.alignItems(HorizontalAlign.Start).layoutWeight(1);
+          Button('复制').fontSize(12).height(32).borderRadius(8)
+            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().accent)
+            .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+            .onClick(() => { this.copyContact('2710920337', 'QQ'); });
+        }.width('100%').padding(12).backgroundColor(this.c().background).borderRadius(T.radiusSm)
+          .border({ width: 1, color: this.c().line });
+
+        LiquidButton({
+          label: '关闭',
+          bgColor: this.c().accent,
+          fgColor: '#FFFFFF',
+          rimColor: this.c().cardBorder,
+          shadowColor: this.c().accentShadow,
+          primary: true,
+          btnHeight: 42,
+          btnRadius: T.radiusSm,
+          fontSize: 14,
+          btnWidth: '100%',
+          onTap: () => { this.contactOpen = false; }
+        });
+      }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 400 })
         .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
         .border({ width: 1, color: this.c().cardBorder })
         .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
@@ -2041,6 +2122,7 @@ struct Index {
       if (this.clipOpen) { this.clipModal(); }
       if (this.loginOpen) { this.loginSheet(); }
       if (this.loginConfirmOpen) { this.cookieConfirmModal(); }
+      if (this.contactOpen) { this.contactModal(); }
     }.width('100%').height('100%').backgroundColor(this.c().background)
   }
 }
