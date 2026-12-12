@@ -90,7 +90,10 @@ struct Index {
   @State loginLabel: string = '';
   @State loginUrl: string = '';
   @State loginHint: string = '';
-  @State loginForceReady: boolean = false;
+  @State loginConfirmOpen: boolean = false;
+  @State loginCapturedCookie: string = '';
+  @State loginCapturedSummary: string = '';
+  @State loginCapturedComplete: boolean = false;
   private loginUserAgent: string = '';
   private loginVisitedUrls: string[] = [];
   private loginPollTimer: number = -1;
@@ -1277,7 +1280,10 @@ struct Index {
     this.stopLoginPoll();
     this.editingAccount = '';
     this.accountDraft = '';
-    this.loginForceReady = false;
+    this.loginConfirmOpen = false;
+    this.loginCapturedCookie = '';
+    this.loginCapturedSummary = '';
+    this.loginCapturedComplete = false;
     this.loginUserAgent = opt.userAgent;
     this.loginVisitedUrls = [opt.loginUrl];
     this.loginGuestBaseline = '';
@@ -1287,10 +1293,10 @@ struct Index {
     this.loginKey = opt.key;
     this.loginLabel = opt.label;
     this.loginUrl = opt.loginUrl;
-    this.loginHint = '请在下方官方页面登录；登录完成后将自动捕获 Cookie 并关闭（也可点右上角手动保存）。';
+    this.loginHint = '请在下方官方页面登录，完成后点击右上角「保存」查看并确认截取的 Cookie。';
     this.loginController = new webview.WebviewController();
     this.loginOpen = true;
-    // 对齐原安卓 YunX WebLoginAutoDetect：每 1.5 秒自动轮询采样登录态，稳定后自动保存关闭。
+    // 每 1.5 秒检测登录态：检测到完整凭证后在提示栏提醒用户点「保存」确认。
     this.loginPollTimer = setInterval(() => {
       this.pollLoginCookie();
     }, 1500);
@@ -1300,7 +1306,10 @@ struct Index {
     this.stopLoginPoll();
     try { this.loginController.stop(); } catch (_) {}
     this.loginOpen = false;
-    this.loginForceReady = false;
+    this.loginConfirmOpen = false;
+    this.loginCapturedCookie = '';
+    this.loginCapturedSummary = '';
+    this.loginCapturedComplete = false;
     this.loginVisitedUrls = [];
     this.loginGuestBaseline = '';
     this.loginBaselineCaptured = false;
@@ -1391,7 +1400,7 @@ struct Index {
   }
 
   private async pollLoginCookie(): Promise<void> {
-    if (!this.loginOpen || !this.loginKey) return;
+    if (!this.loginOpen || !this.loginKey || this.loginConfirmOpen) return;
     const opt = findAccountOption(this.loginKey);
     if (!opt) return;
     try {
@@ -1413,12 +1422,7 @@ struct Index {
         this.loginStableCount = 1;
       }
       if (this.loginStableCount < opt.stableSamples) return;
-      try { await webview.WebCookieManager.saveCookieAsync(); } catch (_) {}
-      await setAccountCookie(opt.key, sampled);
-      this.accountVersion++;
-      const label = opt.label;
-      this.closePlatformLogin();
-      this.setNotice(`${label} 登录成功，已自动捕获并保存会话`, false);
+      this.loginHint = `已检测到 ${opt.label} 完整登录凭证，请点击右上角「保存」查看并确认。`;
     } catch (_) {}
   }
 
@@ -1428,27 +1432,43 @@ struct Index {
     try {
       try { await webview.WebCookieManager.saveCookieAsync(); } catch (_) {}
       const merged = await this.samplePlatformCookie(opt, true);
+      const keys = merged
+        ? merged.split(';').map((s: string) => s.trim().split('=')[0]).filter((s: string) => s.length > 0)
+        : [];
+      const complete = isCookieComplete(opt, merged);
+      this.loginCapturedCookie = merged;
+      this.loginCapturedComplete = complete;
       if (!merged) {
         let curUrl = '';
         try { curUrl = this.loginController.getUrl(); } catch (_) {}
-        this.loginForceReady = false;
-        this.loginHint = `未读取到任何 Cookie（当前页：${curUrl || '未就绪'}），请确认网页加载并登录后重试。`;
+        this.loginCapturedSummary = `未截取到 Cookie（当前页：${curUrl || '未就绪'}），请确认网页已完成登录或手动粘贴。`;
+      } else if (complete) {
+        this.loginCapturedSummary = `已截取 ${keys.length} 项 Cookie，包含完整登录凭证（${opt.requiredAllKeys.join(' + ') || '会话有效'}）。`;
+      } else {
+        this.loginCapturedSummary = `已截取 ${keys.length} 项 Cookie，暂未检测到完整凭证（${opt.requiredAllKeys.join(' + ')}），请核对后再确认保存。`;
+      }
+      this.loginConfirmOpen = true;
+    } catch (e) {
+      this.loginHint = (e as Error).message || '读取 Cookie 失败，请重试';
+    }
+  }
+
+  private async confirmCapturedCookie(): Promise<void> {
+    const opt = findAccountOption(this.loginKey);
+    if (!opt) { this.closePlatformLogin(); return; }
+    try {
+      const cleaned = this.loginCapturedCookie.trim();
+      if (!cleaned) {
+        this.loginCapturedSummary = 'Cookie 内容为空，请返回完成登录或手动粘贴后再保存。';
         return;
       }
-      if (!isCookieComplete(opt, merged) && !this.loginForceReady) {
-        const keys = merged.split(';').map((s: string) => s.trim().split('=')[0]).filter((s: string) => s.length > 0);
-        const sample = keys.slice(0, 6).join(', ');
-        this.loginForceReady = true;
-        this.loginHint = `已读到 ${keys.length} 项（${sample}），缺少 ${opt.requiredAllKeys.join(' + ')}；若已登录进网盘主页，可再点右上角「仍要保存」。`;
-        return;
-      }
-      await setAccountCookie(opt.key, merged);
+      await setAccountCookie(opt.key, cleaned);
       this.accountVersion++;
       const label = opt.label;
       this.closePlatformLogin();
-      this.setNotice(`${label} 登录成功，已保存会话（仅存于本机沙箱）`, false);
+      this.setNotice(`${label} Cookie 已确认并保存（仅存于本机沙箱）`, false);
     } catch (e) {
-      this.loginHint = (e as Error).message || '读取 Cookie 失败，请重试';
+      this.loginCapturedSummary = (e as Error).message || '保存 Cookie 失败，请检查格式';
     }
   }
 
@@ -1790,7 +1810,7 @@ struct Index {
           .onClick(() => { this.closePlatformLogin(); });
         Text(`登录 ${this.loginLabel}`).fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink)
           .layoutWeight(1).textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        Button(this.loginForceReady ? '仍要保存' : '完成登录').fontSize(13).height(36).borderRadius(10)
+        Button('保存').fontSize(13).height(36).borderRadius(10)
           .backgroundColor(this.c().accent).fontColor(Color.White)
           .lightBtn(true, this.c().cardBorder, this.c().accentShadow)
           .onClick(() => { this.capturePlatformCookie(); });
@@ -1817,7 +1837,6 @@ struct Index {
         .onPageEnd((event) => {
           if (event && event.url) {
             this.recordLoginUrl(event.url);
-            this.loginForceReady = false;
             const opt = findAccountOption(this.loginKey);
             if (opt && opt.needsGuestBaseline && !this.loginBaselineCaptured && event.url !== 'about:blank') {
               this.loginBaselineCaptured = true;
@@ -1839,6 +1858,67 @@ struct Index {
         .layoutWeight(1).width('100%')
     }.width('100%').height('100%').backgroundColor(this.c().surface)
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+  }
+
+  @Builder cookieConfirmModal() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column().width('100%').height('100%').backgroundColor('#77000000')
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .onClick(() => { this.loginConfirmOpen = false; });
+      Column({ space: 14 }) {
+        Row({ space: 8 }) {
+          Text(`确认保存 ${this.loginLabel} Cookie`).fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
+          Text(this.loginCapturedComplete ? '凭证完整' : '待核对')
+            .fontSize(11).fontWeight(FontWeight.Medium)
+            .fontColor(this.loginCapturedComplete ? this.c().success : this.c().warning)
+            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+            .backgroundColor(this.loginCapturedComplete ? this.c().successBg : this.c().warningBg)
+            .borderRadius(999);
+        }.width('100%');
+        Text(this.loginCapturedSummary)
+          .fontSize(12)
+          .fontColor(this.loginCapturedComplete ? this.c().success : this.c().warning)
+          .lineHeight(18);
+        TextArea({ placeholder: '此处展示截取到的 Cookie，可核对或微调', text: this.loginCapturedCookie })
+          .height(168).width('100%').backgroundColor(this.c().background).borderRadius(T.radiusSm)
+          .fontSize(12).fontColor(this.c().ink).placeholderColor(this.c().muted)
+          .border({ width: 1, color: this.c().line })
+          .onChange((v: string) => { this.loginCapturedCookie = v; });
+        Row({ space: 12 }) {
+          LiquidButton({
+            label: '返回登录页',
+            bgColor: this.c().surfaceAlt,
+            fgColor: this.c().ink,
+            rimColor: this.c().cardBorder,
+            shadowColor: this.c().cardShadow,
+            primary: false,
+            btnHeight: 44,
+            btnRadius: T.radiusSm,
+            fontSize: 14,
+            btnWidth: '100%',
+            onTap: () => { this.loginConfirmOpen = false; }
+          }).layoutWeight(1);
+          LiquidButton({
+            label: '确认保存',
+            bgColor: this.c().accent,
+            fgColor: '#FFFFFF',
+            rimColor: this.c().cardBorder,
+            shadowColor: this.c().accentShadow,
+            primary: true,
+            disabled: !this.loginCapturedCookie.trim(),
+            btnHeight: 44,
+            btnRadius: T.radiusSm,
+            fontSize: 14,
+            btnWidth: '100%',
+            onTap: () => { this.confirmCapturedCookie(); }
+          }).layoutWeight(2);
+        }.width('100%');
+      }.alignItems(HorizontalAlign.Start).padding(22).width('90%').constraintSize({ maxWidth: 460 })
+        .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
+        .border({ width: 1, color: this.c().cardBorder })
+        .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
+        .borderRadius(T.radius);
+    }.width('100%').height('100%')
   }
 
   @Builder clipModal() {
@@ -1963,6 +2043,7 @@ struct Index {
       if (this.dyActive) { this.douyinProbe(); }
       if (this.clipOpen) { this.clipModal(); }
       if (this.loginOpen) { this.loginSheet(); }
+      if (this.loginConfirmOpen) { this.cookieConfirmModal(); }
     }.width('100%').height('100%').backgroundColor(this.c().background)
   }
 }
