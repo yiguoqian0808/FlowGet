@@ -4,7 +4,7 @@ import { hdsEffect } from '@kit.UIDesignKit';
 /**
  * 仿 HarmonyOS 控制中心液态光感按钮：
  * 1. 按下时触发非等比果冻微压（curves.springMotion），松手带轻微过冲 Q 弹回弹，支持随时打断；
- * 2. 以指尖落点为中心扩散一层柔光液态波纹（radialGradient）；
+ * 2. 以指尖落点为中心通过 overlay 扩散一层柔光液态波纹（不参与布局宽度测量，避免撑宽自适应按钮）；
  * 3. 结合 UIDesignKit hdsEffect 点光源与 1vp 玻璃高光棱边，过渡自然不爆闪。
  */
 @Component
@@ -58,9 +58,20 @@ export struct LiquidButton {
     });
   }
 
-  build() {
-    Stack({ alignContent: Alignment.Center }) {
-      // 指尖落点液态光波层（常驻以免 opacity 动画被提前卸载）
+  @Builder
+  private liquidOverlay() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      // 顶部柔和液态高光折射带
+      Column()
+        .width('100%')
+        .height('52%')
+        .linearGradient({
+          angle: 180,
+          colors: [[this.pressed ? '#38FFFFFF' : '#1EFFFFFF', 0.0], ['#00FFFFFF', 1.0]]
+        })
+        .hitTestBehavior(HitTestMode.None)
+
+      // 指尖落点液态光波层
       Column()
         .width(88)
         .height(88)
@@ -74,38 +85,33 @@ export struct LiquidButton {
           colors: [['#CCFFFFFF', 0.0], ['#44FFFFFF', 0.55], ['#00FFFFFF', 1.0]]
         })
         .hitTestBehavior(HitTestMode.None)
+    }
+    .width('100%')
+    .height('100%')
+    .hitTestBehavior(HitTestMode.None)
+  }
 
-      // 顶部柔和液态高光折射带
-      Column()
-        .width('100%')
-        .height('52%')
-        .position({ x: 0, y: 0 })
-        .linearGradient({
-          angle: 180,
-          colors: [[this.pressed ? '#38FFFFFF' : '#1EFFFFFF', 0.0], ['#00FFFFFF', 1.0]]
-        })
-        .hitTestBehavior(HitTestMode.None)
-
-      Row({ space: 8 }) {
-        if (this.loading) {
-          LoadingProgress().width(17).height(17).color(this.fgColor);
-        }
-        Text(this.label)
-          .fontSize(this.fontSize)
-          .fontWeight(this.primary ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.fgColor)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis });
+  build() {
+    Row({ space: 8 }) {
+      if (this.loading) {
+        LoadingProgress().width(17).height(17).color(this.fgColor);
       }
-      .padding({ left: 14, right: 14 })
-      .justifyContent(FlexAlign.Center)
-      .alignItems(VerticalAlign.Center)
+      Text(this.label)
+        .fontSize(this.fontSize)
+        .fontWeight(this.primary ? FontWeight.Medium : FontWeight.Normal)
+        .fontColor(this.fgColor)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis });
     }
     .width(this.btnWidth)
     .height(this.btnHeight)
+    .padding({ left: 16, right: 16 })
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
     .borderRadius(this.btnRadius)
     .clip(true)
     .backgroundColor(this.bgColor)
+    .overlay(this.liquidOverlay(), { align: Alignment.TopStart })
     .opacity(this.disabled ? 0.5 : 1.0)
     .border({ width: 1, color: this.pressed ? '#88FFFFFF' : this.rimColor })
     .shadow(this.primary
