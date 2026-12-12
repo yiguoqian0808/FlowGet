@@ -38,7 +38,7 @@ function lightBtn(primary: boolean, borderColor: string, shadowColor: string, bo
 @Entry
 @Component
 struct Index {
-  @StorageProp('darkMode') darkMode: boolean = false;
+  @StorageProp('darkMode') darkMode: boolean = true;
   @StorageProp('safeTopPx') safeTopPx: number = 0;
   @StorageProp('safeBottomPx') safeBottomPx: number = 0;
   @StorageLink('pendingTab') @Watch('onPendingTab') pendingTab: number = -1;
