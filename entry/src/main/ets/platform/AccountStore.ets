@@ -5,23 +5,98 @@ export class AccountOption {
   key: string = '';
   label: string = '';
   hint: string = '';
-  constructor(key: string, label: string, hint: string) {
+  loginUrl: string = '';
+  cookieUrls: string[] = [];
+  requiredCookieKey: string = '';
+  constructor(
+    key: string,
+    label: string,
+    hint: string,
+    loginUrl: string,
+    cookieUrls: string[],
+    requiredCookieKey: string = ''
+  ) {
     this.key = key;
     this.label = label;
     this.hint = hint;
+    this.loginUrl = loginUrl;
+    this.cookieUrls = cookieUrls;
+    this.requiredCookieKey = requiredCookieKey;
   }
 }
 
 export const ACCOUNT_OPTIONS: AccountOption[] = [
-  new AccountOption('quark', '夸克网盘', '粘贴 pan.quark.cn 的 Cookie（支持免转存与转存临时目录取链）'),
-  new AccountOption('uc', 'UC 网盘', '粘贴 drive.uc.cn 的 Cookie'),
-  new AccountOption('baidu', '百度网盘', '粘贴 pan.baidu.com 的 Cookie（需含 BDUSS 与 STOKEN）'),
-  new AccountOption('xhs', '小红书', '粘贴 xiaohongshu.com 的 Cookie（用于通过登录墙）'),
-  new AccountOption('bilibili', '哔哩哔哩', '粘贴 bilibili.com 的 Cookie（可选，用于登录态解析）')
+  new AccountOption(
+    'quark',
+    '夸克网盘',
+    '登录 pan.quark.cn 后自动获取会话，解除游客大小限制',
+    'https://pan.quark.cn/?fr=pc&platform=pc',
+    ['https://pan.quark.cn', 'https://drive-pc.quark.cn'],
+    '__pus'
+  ),
+  new AccountOption(
+    'uc',
+    'UC 网盘',
+    '登录 drive.uc.cn 后自动获取会话',
+    'https://drive.uc.cn/',
+    ['https://drive.uc.cn', 'https://pc-api.uc.cn'],
+    ''
+  ),
+  new AccountOption(
+    'baidu',
+    '百度网盘',
+    '登录 pan.baidu.com 后自动获取 BDUSS 会话',
+    'https://pan.baidu.com/',
+    ['https://pan.baidu.com', 'https://yun.baidu.com'],
+    'BDUSS'
+  ),
+  new AccountOption(
+    'xhs',
+    '小红书',
+    '登录 xiaohongshu.com 后自动通过笔记登录墙',
+    'https://www.xiaohongshu.com/explore',
+    ['https://www.xiaohongshu.com'],
+    ''
+  ),
+  new AccountOption(
+    'bilibili',
+    '哔哩哔哩',
+    '登录 bilibili.com 后启用登录态解析',
+    'https://passport.bilibili.com/login',
+    ['https://www.bilibili.com', 'https://api.bilibili.com'],
+    'SESSDATA'
+  )
 ];
 
 let store: preferences.Preferences | undefined = undefined;
 const cache: Map<string, string> = new Map<string, string>();
+
+export function findAccountOption(key: string): AccountOption | undefined {
+  for (const opt of ACCOUNT_OPTIONS) {
+    if (opt.key === key) return opt;
+  }
+  return undefined;
+}
+
+/** 合并多组 Cookie 字符串并按 key 去重（后者覆盖前者）。 */
+export function mergeCookieStrings(parts: string[]): string {
+  const map = new Map<string, string>();
+  for (const raw of parts) {
+    if (!raw) continue;
+    const segments = raw.split(';');
+    for (const seg of segments) {
+      const trimmed = seg.trim();
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      const k = trimmed.substring(0, eq).trim();
+      const v = trimmed.substring(eq + 1).trim();
+      if (k && v) map.set(k, v);
+    }
+  }
+  const out: string[] = [];
+  map.forEach((v: string, k: string) => { out.push(k + '=' + v); });
+  return out.join('; ');
+}
 
 export async function initAccounts(context: common.UIAbilityContext): Promise<void> {
   if (store) return;

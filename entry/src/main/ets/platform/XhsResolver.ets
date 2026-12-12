@@ -14,6 +14,7 @@ import { LinkInput } from '../core/ShareText';
 import { MediaSite, mediaHostAllowed, inlineObject, videoId } from '../core/VideoPage';
 import { resolvedSpec } from '../providers/Provider';
 import { DOUYIN_UA_DESKTOP, DOUYIN_UA_MEDIA, normalizeMediaUrl, safeTitle } from './DouyinWeb';
+import { getAccountCookie } from './AccountStore';
 
 export const XHS_REFERER = 'https://www.xiaohongshu.com/';
 const XHS_HOME = 'https://www.xiaohongshu.com';
@@ -131,11 +132,10 @@ export async function resolveXhs(input: LinkInput, expandedUrl: string): Promise
   if (!id) throw new Error('小红书未识别到笔记 ID');
   // 保留原链接查询串（含 xsec_token），否则小红书会直接拦截。
   const qs = queryPart(expandedUrl);
-  const exploreHeaders: rcp.RequestHeaders = {
-    'user-agent': DOUYIN_UA_DESKTOP,
-    'accept': XHS_ACCEPT,
-    'referer': XHS_REFERER
-  };
+  const userCookie = getAccountCookie('xhs');
+  const exploreHeaders: rcp.RequestHeaders = userCookie
+    ? { 'user-agent': DOUYIN_UA_DESKTOP, 'accept': XHS_ACCEPT, 'referer': XHS_REFERER, 'cookie': userCookie }
+    : { 'user-agent': DOUYIN_UA_DESKTOP, 'accept': XHS_ACCEPT, 'referer': XHS_REFERER };
   let exploreErr = '';
   try {
     const html = await fetchXhsPage(XHS_HOME + '/explore/' + id + qs, exploreHeaders);
@@ -148,13 +148,9 @@ export async function resolveXhs(input: LinkInput, expandedUrl: string): Promise
     if (exploreErr.includes('需要登录')) throw new Error(exploreErr);
   }
 
-  const discoveryHeaders: rcp.RequestHeaders = {
-    'user-agent': DOUYIN_UA_MEDIA,
-    'accept': XHS_ACCEPT,
-    'referer': XHS_REFERER,
-    'origin': XHS_HOME,
-    'x-requested-with': 'XMLHttpRequest'
-  };
+  const discoveryHeaders: rcp.RequestHeaders = userCookie
+    ? { 'user-agent': DOUYIN_UA_MEDIA, 'accept': XHS_ACCEPT, 'referer': XHS_REFERER, 'origin': XHS_HOME, 'x-requested-with': 'XMLHttpRequest', 'cookie': userCookie }
+    : { 'user-agent': DOUYIN_UA_MEDIA, 'accept': XHS_ACCEPT, 'referer': XHS_REFERER, 'origin': XHS_HOME, 'x-requested-with': 'XMLHttpRequest' };
   try {
     const html = await fetchXhsPage(XHS_HOME + '/discovery/item/' + id + qs, discoveryHeaders);
     const state = extractInitialState(html);

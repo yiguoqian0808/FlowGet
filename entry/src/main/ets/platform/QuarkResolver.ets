@@ -4,6 +4,7 @@ import { LinkInput } from '../core/ShareText';
 import { safeRelativePath, validateDirectUrl } from '../core/PathPolicy';
 import { CloudProvider, CloudItem, FilePage, LinkLease } from '../providers/Provider';
 import { scanCloud } from '../providers/CloudScan';
+import { getAccountCookie, mergeCookieStrings } from './AccountStore';
 
 // Normal guest share flow. No client impersonation, account pool, speed-limit evasion or cloud mutation.
 const BASE: string = 'https://drive-pc.quark.cn/1/clouddrive/';
@@ -31,12 +32,14 @@ function assertSuccess(status: number, code: number, label: string): void {
   if (status !== 200 || code !== 0) throw new Error(label + '分享服务拒绝请求，请检查分享及访问权限');
 }
 
-async function requestText(address: string, body: string = '', origin: string = 'https://pan.quark.cn'): Promise<HttpText> {
+async function requestText(address: string, body: string = '', origin: string = 'https://pan.quark.cn', userCookie: string = ''): Promise<HttpText> {
   const client = http.createHttp();
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Origin': origin, 'Referer': origin + '/' };
+    if (userCookie) headers['Cookie'] = userCookie;
     const options: http.HttpRequestOptions = {
       method: body ? http.RequestMethod.POST : http.RequestMethod.GET,
-      header: { 'Content-Type': 'application/json', 'Origin': origin, 'Referer': origin + '/' },
+      header: headers,
       expectDataType: http.HttpDataType.STRING,
       connectTimeout: 10000, readTimeout: 15000, maxLimit: 4194304,
       usingCache: false
@@ -45,9 +48,16 @@ async function requestText(address: string, body: string = '', origin: string = 
     const response = await client.request(address, options);
     if (response.responseCode !== 200 || typeof response.result !== 'string') throw new Error('夸克网络请求失败或访问受限');
     const out = new HttpText(); out.text = response.result;
-    // Only accept the guest cookie issued by this response, not any user account cookie.
-    const m = /(?:^|[\s;,])(__pugs=[A-Za-z0-9%._~+\/=-]{1,4096})(?=[\s;,]|$)/.exec(response.cookies || '');
-    if (m) out.cookie = m[1];
+    const respCookies: string[] = [];
+    if (userCookie) respCookies.push(userCookie);
+    const rawRespCookie = response.cookies || '';
+    const pugs = /(?:^|[\s;,])(__pugs=[A-Za-z0-9%._~+\/=-]{1,4096})(?=[\s;,]|$)/.exec(rawRespCookie);
+    if (pugs) respCookies.push(pugs[1]);
+    const puus = /(?:^|[\s;,])(__puus=[A-Za-z0-9%._~+\/=-]{1,4096})(?=[\s;,]|$)/.exec(rawRespCookie);
+    if (puus) respCookies.push(puus[1]);
+    const pus = /(?:^|[\s;,])(__pus=[A-Za-z0-9%._~+\/=-]{1,4096})(?=[\s;,]|$)/.exec(rawRespCookie);
+    if (pus) respCookies.push(pus[1]);
+    out.cookie = mergeCookieStrings(respCookies);
     return out;
   } finally { client.destroy(); }
 }
@@ -67,7 +77,8 @@ class GuestSession implements CloudProvider {
     const extra = this.uc ? '&fetch_file_list=1&passcode=&_fetch_task=1&_fetch_share=1&_sort=' : '&ver=2&_sort=file_type:asc,file_name:asc';
     const url = endpoint + '&pwd_id=' + encodeURIComponent(this.id) + '&stoken=' + encodeURIComponent(this.token) + '&pdir_fid=' + encodeURIComponent(folderId) +
       '&_page=' + page.toString() + '&_size=' + pageSize.toString() + '&_fetch_total=1' + extra;
-    const response = await requestText(url, '', this.uc ? 'https://fast.uc.cn' : 'https://pan.quark.cn');
+    const userCookie = getAccountCookie(this.uc ? 'uc' : 'quark');
+    const response = await requestText(url, '', this.uc ? 'https://fast.uc.cn' : 'https://pan.quark.cn', userCookie);
     const reply = JSON.parse(response.text) as ListReply;
     assertSuccess(reply.status, reply.code, this.uc ? 'UC 网盘' : '夸克');
     if (!reply.data) throw new Error('目录响应格式异常');
@@ -102,7 +113,8 @@ class GuestSession implements CloudProvider {
       body.fids = [fileId]; body.fids_token = [file.share_fid_token]; payload = JSON.stringify(body);
     }
     const endpoint = this.uc ? UC_BASE + 'file/download?entry=ft&fr=pc&pr=UCBrowser' : BASE + 'file/download?pr=ucpro&fr=pc';
-    const response = await requestText(endpoint, payload, this.uc ? 'https://drive.uc.cn' : 'https://pan.quark.cn');
+    const userCookie = getAccountCookie(this.uc ? 'uc' : 'quark');
+    const response = await requestText(endpoint, payload, this.uc ? 'https://drive.uc.cn' : 'https://pan.quark.cn', userCookie);
     const reply = JSON.parse(response.text) as DownloadReply;
     assertSuccess(reply.status, reply.code, this.uc ? 'UC 网盘' : '夸克');
     if (!Array.isArray(reply.data) || reply.data.length !== 1 || !reply.data[0] || reply.data[0].fid !== fileId) throw new Error('夸克没有返回此文件的下载地址');
@@ -126,7 +138,8 @@ export async function resolveQuark(input: LinkInput, uc: boolean = false): Promi
   if (uc) { const body = new UCTokenBody(); body.pwd_id = match[1]; body.passcode = code; payload = JSON.stringify(body); }
   else { const body = new TokenBody(); body.pwd_id = match[1]; body.passcode = code; payload = JSON.stringify(body); }
   const endpoint = uc ? UC_BASE + 'share/sharepage/token?pr=UCBrowser&fr=pc' : BASE + 'share/sharepage/token?pr=ucpro&fr=pc';
-  const response = await requestText(endpoint, payload, uc ? 'https://drive.uc.cn' : 'https://pan.quark.cn');
+  const userCookie = getAccountCookie(uc ? 'uc' : 'quark');
+  const response = await requestText(endpoint, payload, uc ? 'https://drive.uc.cn' : 'https://pan.quark.cn', userCookie);
   const reply = JSON.parse(response.text) as TokenReply;
   assertSuccess(reply.status, reply.code, uc ? 'UC 网盘' : '夸克');
   if (!reply.data || typeof reply.data.stoken !== 'string' || !reply.data.stoken) throw new Error('夸克分享未返回访问授权');

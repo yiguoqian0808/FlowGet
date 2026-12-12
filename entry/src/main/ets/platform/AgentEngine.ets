@@ -1,6 +1,7 @@
 import { request } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import { quarkLease } from './QuarkResolver';
+import { getAccountCookie } from './AccountStore';
 import { DOUYIN_REFERER, DOUYIN_UA_DESKTOP, DOUYIN_UA_MEDIA } from './DouyinWeb';
 import { WEIBO_REFERER } from './WeiboResolver';
 import { XHS_REFERER } from './XhsResolver';
@@ -16,7 +17,10 @@ export class AgentEngine {
   async create(task: DownloadTask, path: string): Promise<string> {
     const config: request.agent.Config = { action: request.agent.Action.DOWNLOAD, url: task.sourceUrl, title: 'FlowGet 文件下载', mode: request.agent.Mode.BACKGROUND, method: 'GET', saveas: path, overwrite: false, network: request.agent.Network.ANY, metered: false, roaming: false, retry: false, redirect: true, gauge: false };
     if (task.provider === 'bilibili' && /^https:\/\/(?:[a-z0-9-]+\.)+bilivideo\.com(?:[/:?]|$)/i.test(task.sourceUrl)) {
-      config.headers = { 'Referer': 'https://www.bilibili.com/' };
+      const bHeaders: Record<string, string> = { 'Referer': 'https://www.bilibili.com/' };
+      const bc = getAccountCookie('bilibili');
+      if (bc) bHeaders['Cookie'] = bc;
+      config.headers = bHeaders;
     }
     // 与安卓版 buildMediaHeaders 一致：抖音 CDN 只需 Referer + 移动端 UA，不带 Cookie。
     if (task.provider === 'douyin' && mediaHostAllowed(task.sourceUrl, MediaSite.Douyin)) {
@@ -29,7 +33,10 @@ export class AgentEngine {
       config.headers = { 'Referer': WEIBO_REFERER, 'User-Agent': DOUYIN_UA_DESKTOP };
     }
     if (task.provider === 'xhs' && mediaHostAllowed(task.sourceUrl, MediaSite.Xhs)) {
-      config.headers = { 'Referer': XHS_REFERER, 'User-Agent': DOUYIN_UA_DESKTOP };
+      const xHeaders: Record<string, string> = { 'Referer': XHS_REFERER, 'User-Agent': DOUYIN_UA_DESKTOP };
+      const xc = getAccountCookie('xhs');
+      if (xc) xHeaders['Cookie'] = xc;
+      config.headers = xHeaders;
     }
     if ((task.provider === 'quark-guest' || task.provider === 'uc-guest')) {
       const lease = await quarkLease(task.fileId);

@@ -2,6 +2,7 @@ import { http } from '@kit.NetworkKit';
 import { TransferSpec } from '../core/Models';
 import { LinkInput } from '../core/ShareText';
 import { resolvedSpec } from '../providers/Provider';
+import { getAccountCookie } from './AccountStore';
 
 // Independent implementation using the public Web metadata and playback interfaces.
 // Do not request member-only quality, sign private requests, or retry blocked requests.
@@ -29,9 +30,12 @@ class StreamReply {
 async function fetchText(address: string): Promise<string> {
   const client = http.createHttp();
   try {
+    const headers: Record<string, string> = { 'Referer': 'https://www.bilibili.com/' };
+    const cookie = getAccountCookie('bilibili');
+    if (cookie) headers['Cookie'] = cookie;
     const response = await client.request(address, {
       method: http.RequestMethod.GET,
-      header: { 'Referer': 'https://www.bilibili.com/' },
+      header: headers,
       expectDataType: http.HttpDataType.STRING,
       connectTimeout: 10000,
       readTimeout: 15000,

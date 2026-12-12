@@ -8,7 +8,7 @@ import { parseInputs } from '../core/ShareText';
 import { RecoveryPlan } from '../core/Recovery';
 import { Tokens as T } from '../design/Tokens';
 import { setDouyinExtractor, isReady, DOUYIN_HOOK_JS, DOUYIN_READY_JS, DOUYIN_EXTRACT_JS, DOUYIN_DIAG_JS, DOUYIN_UA_DESKTOP, DOUYIN_TIMEOUT_MS } from '../platform/DouyinWeb';
-import { ACCOUNT_OPTIONS, AccountOption, initAccounts, hasAccountCookie, setAccountCookie, clearAccountCookie } from '../platform/AccountStore';
+import { ACCOUNT_OPTIONS, AccountOption, findAccountOption, mergeCookieStrings, initAccounts, hasAccountCookie, setAccountCookie, clearAccountCookie } from '../platform/AccountStore';
 import { initHuaweiAccount, isHuaweiSignedIn, maskedHuaweiId, getHuaweiAccount, signInHuawei, signOutHuawei } from '../platform/HuaweiAccount';
 import { detectClipboardLinks, ClipboardMatch, resetLastPrompted } from '../platform/PasteboardWatcher';
 
@@ -52,6 +52,13 @@ struct Index {
   @State editingAccount: string = '';
   @State accountDraft: string = '';
   @State accountVersion: number = 0;
+  // 官方网页登录截取 Cookie 弹窗（仅用于账号登录，不用于浏览/网页下载）。
+  @State loginOpen: boolean = false;
+  @State loginKey: string = '';
+  @State loginLabel: string = '';
+  @State loginUrl: string = '';
+  @State loginHint: string = '';
+  private loginController: webview.WebviewController = new webview.WebviewController();
   private service: DownloadService | undefined = undefined;
   private hostContext: common.UIAbilityContext | undefined = undefined;
   private timer: number = -1;
@@ -970,6 +977,63 @@ struct Index {
     }.alignItems(HorizontalAlign.Start).padding(this.wide ? T.padding : 16).width('100%').layoutWeight(1)
   }
 
+  private openPlatformLogin(opt: AccountOption): void {
+    this.editingAccount = '';
+    this.accountDraft = '';
+    this.loginKey = opt.key;
+    this.loginLabel = opt.label;
+    this.loginUrl = opt.loginUrl;
+    this.loginHint = '请在下方官方页面完成登录，成功后点击右上角「完成登录」自动读取 Cookie。';
+    this.loginController = new webview.WebviewController();
+    this.loginOpen = true;
+  }
+
+  private closePlatformLogin(): void {
+    try { this.loginController.stop(); } catch (_) {}
+    this.loginOpen = false;
+    this.loginKey = '';
+    this.loginLabel = '';
+    this.loginUrl = '';
+  }
+
+  private async capturePlatformCookie(): Promise<void> {
+    const opt = findAccountOption(this.loginKey);
+    if (!opt) { this.closePlatformLogin(); return; }
+    try {
+      try { await webview.WebCookieManager.saveCookieAsync(); } catch (_) {}
+      const parts: string[] = [];
+      for (const u of opt.cookieUrls) {
+        try {
+          const c = webview.WebCookieManager.fetchCookieSync(u);
+          if (c) parts.push(c);
+        } catch (_) {}
+      }
+      try {
+        const cur = this.loginController.getUrl();
+        if (cur && /^https:\/\//i.test(cur)) {
+          const c = webview.WebCookieManager.fetchCookieSync(cur);
+          if (c) parts.push(c);
+        }
+      } catch (_) {}
+      const merged = mergeCookieStrings(parts);
+      if (!merged) {
+        this.loginHint = '未读取到登录 Cookie，请确认已在页面内完成登录后再试。';
+        return;
+      }
+      if (opt.requiredCookieKey && !merged.includes(opt.requiredCookieKey + '=')) {
+        this.loginHint = `尚未检测到登录凭证（缺少 ${opt.requiredCookieKey}），请确认登录成功后再点「完成登录」。`;
+        return;
+      }
+      await setAccountCookie(opt.key, merged);
+      this.accountVersion++;
+      const label = opt.label;
+      this.closePlatformLogin();
+      this.setNotice(`${label} 登录成功，已自动保存会话（仅存于本机沙箱）`, false);
+    } catch (e) {
+      this.loginHint = (e as Error).message || '读取 Cookie 失败，请重试';
+    }
+  }
+
   private async saveAccount(key: string): Promise<void> {
     try {
       if (!this.accountDraft.trim()) { this.setNotice('请先粘贴 Cookie 内容', true); return; }
@@ -1055,12 +1119,15 @@ struct Index {
                   .onClick(() => { this.saveAccount(opt.key); });
               }
             } else {
-              Row({ space: 10 }) {
-                Button(hasAccountCookie(opt.key) ? '更新 Cookie' : '填写 Cookie')
+              Row({ space: 8 }) {
+                Button(hasAccountCookie(opt.key) ? '重新登录' : '官方网页登录')
                   .fontSize(13).height(38).borderRadius(10).backgroundColor(T.ink).fontColor(Color.White)
+                  .onClick(() => { this.openPlatformLogin(opt); });
+                Button('手动填写')
+                  .fontSize(12).height(38).borderRadius(10).backgroundColor(T.surfaceAlt).fontColor(T.ink)
                   .onClick(() => { this.editingAccount = opt.key; this.accountDraft = ''; });
                 if (hasAccountCookie(opt.key)) {
-                  Button('清除').fontSize(13).height(38).borderRadius(10).backgroundColor(T.surfaceAlt).fontColor(T.error)
+                  Button('退出').fontSize(12).height(38).borderRadius(10).backgroundColor(T.errorBg).fontColor(T.error)
                     .onClick(() => { this.removeAccount(opt.key); });
                 }
               }
@@ -1080,6 +1147,37 @@ struct Index {
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(T.surface).borderRadius(T.radiusMd);
       }.alignItems(HorizontalAlign.Start).padding(this.wide ? T.padding : 16).width('100%')
     }.layoutWeight(1).width('100%').scrollBar(BarState.Auto)
+  }
+
+  @Builder loginSheet() {
+    Column() {
+      Row({ space: 8 }) {
+        Button('取消').fontSize(13).height(36).borderRadius(10)
+          .backgroundColor(T.surfaceAlt).fontColor(T.ink)
+          .onClick(() => { this.closePlatformLogin(); });
+        Text(`登录 ${this.loginLabel}`).fontSize(16).fontWeight(FontWeight.Bold).fontColor(T.ink)
+          .layoutWeight(1).textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        Button('完成登录').fontSize(13).height(36).borderRadius(10)
+          .backgroundColor(T.accent).fontColor(Color.White)
+          .onClick(() => { this.capturePlatformCookie(); });
+      }.width('100%').padding({ left: 12, right: 12, top: 10, bottom: 10 })
+        .backgroundColor(T.surface).border({ width: { bottom: 1 }, color: T.line });
+
+      Text(this.loginHint).fontSize(12).fontColor(T.accent).width('100%')
+        .padding({ left: 16, right: 16, top: 8, bottom: 8 }).backgroundColor(T.progress);
+
+      Web({ src: this.loginUrl, controller: this.loginController })
+        .javaScriptAccess(true).domStorageAccess(true).databaseAccess(true).fileAccess(false).mixedMode(MixedMode.None)
+        .onControllerAttached(() => {
+          try { this.loginController.setCustomUserAgent(DOUYIN_UA_DESKTOP); } catch (_) {}
+        })
+        .onLoadIntercept((event) => {
+          if (!event) return true;
+          const address = event.data.getRequestUrl();
+          return address !== 'about:blank' && !/^https:\/\//i.test(address);
+        })
+        .layoutWeight(1).width('100%')
+    }.width('100%').height('100%').backgroundColor(T.surface)
   }
 
   @Builder clipModal() {
@@ -1155,6 +1253,7 @@ struct Index {
         .onAreaChange((oldArea: Area, newArea: Area) => { this.wide = Number(newArea.width) >= 720; })
       if (this.dyActive) { this.douyinProbe(); }
       if (this.clipOpen) { this.clipModal(); }
+      if (this.loginOpen) { this.loginSheet(); }
     }.width('100%').height('100%')
   }
 }

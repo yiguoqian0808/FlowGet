@@ -80,4 +80,5 @@
     - 系统下载目录直存（`LocalStorage.ets`，`DocumentPickerMode.DOWNLOAD` + `fileShare.persistPermission/activatePermission`，未授权时降级到应用沙箱）。
     - 应用内删除已下载文件（同步移除磁盘文件与任务项，保留记录到 `history` 表）及「文件与历史」双视图切换。
     - 剪贴板自动检测（`PasteboardWatcher.ets`，`onPageShow` 检测链接并弹出引导下载弹窗）。
+    - 第三方平台官方网页登录抓取 Cookie（`AccountStore.ets` + `Index.ets` `loginSheet`，通过 `WebCookieManager.fetchCookieSync` 自动采集夸克/UC/百度/小红书/B 站登录会话，并接入 `QuarkResolver`、`XhsResolver`、`BilibiliResolver`、`AgentEngine`）。
   - 状态：上述新增能力尚未在 DevEco Studio 编译与真机实测。
