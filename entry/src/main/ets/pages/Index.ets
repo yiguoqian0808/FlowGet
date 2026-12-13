@@ -1048,7 +1048,7 @@ struct Index {
         Text(`系统托管引擎 · 当前 ${this.maxThreads} 线程并发 · ${this.autoClipOn ? '已开启剪贴板自动识别' : '可点击右上角粘贴并识别'}`)
           .fontSize(12).fontColor(this.c().muted).padding({ left: 4, bottom: 8 });
       }.alignItems(HorizontalAlign.Start).width('100%').padding(this.wide ? T.padding : 16)
-    }.layoutWeight(1).scrollBar(BarState.Auto)
+    }.layoutWeight(1).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
   @Builder taskRow(t: DownloadTask) {
@@ -1312,7 +1312,7 @@ struct Index {
                   .onClick(() => { this.batch = item.id; this.filter = 0; this.page = 0; });
               }
             }, (item: BatchSummary) => item.id + ':' + item.stats.completed + ':' + item.stats.failed + ':' + item.stats.active + ':' + item.stats.total)
-          }.layoutWeight(1).width('100%');
+          }.layoutWeight(1).width('100%').edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
           this.pagination(this.batches.length);
         }
       } else if (this.tab === 2 && this.fileSubTab === 1) {
@@ -1328,7 +1328,7 @@ struct Index {
             ForEach(this.historyList.slice(this.page * 50, (this.page + 1) * 50), (h: HistoryEntry) => {
               ListItem() { this.historyRow(h); }
             }, (h: HistoryEntry) => h.id + ':' + h.status + ':' + h.finishedAt.toString())
-          }.layoutWeight(1).width('100%');
+          }.layoutWeight(1).width('100%').edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
           this.pagination(this.historyList.length);
         }
       } else if (this.visible().length === 0) {
@@ -1345,14 +1345,14 @@ struct Index {
           ForEach(this.visible().slice(this.page * 50, (this.page + 1) * 50), (task: DownloadTask) => {
             ListItem() { this.fileRow(task); }
           }, (task: DownloadTask) => task.id + ':' + task.updatedAt.toString() + ':' + (this.confirmDeleteId === task.id ? '1' : '0'))
-        }.layoutWeight(1).width('100%');
+        }.layoutWeight(1).width('100%').edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
         this.pagination(this.visible().length);
       } else {
         List({ space: 0 }) {
           ForEach(this.visible().slice(this.page * 50, (this.page + 1) * 50), (task: DownloadTask) => {
             ListItem() { this.taskRow(task); }
           }, (task: DownloadTask) => task.id + ':' + task.updatedAt.toString() + ':' + (this.peekId === task.id ? '1' : '0'))
-        }.layoutWeight(1).width('100%').borderRadius(T.radiusMd).clip(true);
+        }.layoutWeight(1).width('100%').borderRadius(T.radiusMd).clip(true).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
         this.pagination(this.visible().length);
       }
     }.alignItems(HorizontalAlign.Start).padding(this.wide ? T.padding : 16).width('100%').layoutWeight(1)
@@ -1665,7 +1665,7 @@ struct Index {
             .shadow({ radius: 16, color: this.c().cardShadow, offsetX: 0, offsetY: 5 })
         }, (opt: AccountOption) => opt.key + ':' + this.accountVersion.toString() + ':' + (this.editingAccount === opt.key ? '1' : '0'))
       }.alignItems(HorizontalAlign.Start).padding(this.wide ? T.padding : 16).width('100%')
-    }.layoutWeight(1).width('100%').scrollBar(BarState.Auto)
+    }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
   @Builder settings() {
@@ -1931,7 +1931,7 @@ struct Index {
         .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
         .onClick(() => { this.contactOpen = true; });
       }.alignItems(HorizontalAlign.Start).padding(this.wide ? T.padding : 16).width('100%')
-    }.layoutWeight(1).width('100%').scrollBar(BarState.Auto)
+    }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
   @Builder loginSheet() {
