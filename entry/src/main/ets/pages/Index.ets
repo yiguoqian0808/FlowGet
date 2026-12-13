@@ -747,7 +747,7 @@ struct Index {
       Column({ space: 8 }) {
         Column({ space: 4 }) {
           Text('FlowGet').fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
-          Text('1.1.1').fontSize(11).fontColor(this.c().accent)
+          Text('1.1.2 dev-2').fontSize(11).fontColor(this.c().accent)
             .padding({ left: 8, right: 8, top: 2, bottom: 2 })
             .backgroundColor(this.c().progress).borderRadius(999);
         }.alignItems(HorizontalAlign.Start).width('100%').padding({ left: 12, top: 12, bottom: 16 })
@@ -870,7 +870,7 @@ struct Index {
       Column({ space: T.gap }) {
         Row({ space: 10 }) {
           Text('FlowGet').fontSize(32).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
-          Text('1.1.1').fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
+          Text('1.1.2 dev-2').fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
             .padding({ left: 10, right: 10, top: 4, bottom: 4 })
             .backgroundColor(this.c().progress).borderRadius(999);
           Blank()
@@ -1908,7 +1908,7 @@ struct Index {
           Row() {
             Text('关于 FlowGet').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
             Blank()
-            Text('1.1.1').fontSize(12).fontColor(this.c().accent);
+            Text('1.1.2 dev-2').fontSize(12).fontColor(this.c().accent);
           }.width('100%');
           Text('支持直链、抖音、快手、微博、小红书、B 站、夸克、UC、百度网盘、GitHub Release、Dropbox、PeerTube 本地解析与下载管理。')
             .fontSize(12).fontColor(this.c().muted).lineHeight(18);
