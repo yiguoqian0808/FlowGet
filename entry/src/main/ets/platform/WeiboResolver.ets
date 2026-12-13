@@ -87,24 +87,36 @@ function rewritePicSize(url: string, size: string): string {
   return url;
 }
 
-async function probeImageSize(url: string): Promise<number> {
+function wbHeader(headers: rcp.ResponseHeaders, name: string): string {
+  const low = name.toLowerCase();
+  const keys = Object.keys(headers);
+  for (const k of keys) {
+    if (k.toLowerCase() === low) {
+      const val = (headers as Record<string, Object>)[k];
+      if (Array.isArray(val) && val.length > 0) return String(val[0]);
+      if (val !== undefined && val !== null) return String(val);
+    }
+  }
+  return '';
+}
+
+async function probeImageSize(url: string, sharedSession: rcp.Session): Promise<number> {
   if (!mediaHostAllowed(url, MediaSite.Weibo)) return -1;
-  const session = rcp.createSession();
   try {
     const headers: rcp.RequestHeaders = { 'user-agent': DOUYIN_UA_DESKTOP, 'referer': WEIBO_REFERER };
-    const reply = await session.fetch(new rcp.Request(url, 'HEAD', headers));
+    const reply = await sharedSession.fetch(new rcp.Request(url, 'HEAD', headers));
     if (reply.statusCode < 200 || reply.statusCode >= 300) return -1;
-    const type = String(reply.headers['content-type'] || '').toLowerCase();
+    const type = wbHeader(reply.headers, 'content-type').toLowerCase();
     if (type && !type.startsWith('image/')) return -1;
-    const raw = String(reply.headers['content-length'] || '').trim();
+    const raw = wbHeader(reply.headers, 'content-length').trim();
     const n = Number(raw);
     return raw && Number.isSafeInteger(n) && n > 0 ? n : -1;
   } catch (_) {
     return -1;
-  } finally { session.close(); }
+  }
 }
 
-async function resolveBestPic(pic: WbPic): Promise<PicPick> {
+async function resolveBestPic(pic: WbPic, sharedSession: rcp.Session): Promise<PicPick> {
   const direct: string[] = [];
   if (pic.largest?.url) direct.push(normalizeMediaUrl(pic.largest.url));
   if (pic.large?.url) direct.push(normalizeMediaUrl(pic.large.url));
@@ -119,7 +131,7 @@ async function resolveBestPic(pic: WbPic): Promise<PicPick> {
     }
     if (!candidates.includes(baseUrl)) candidates.push(baseUrl);
   }
-  const sizes = await Promise.all(candidates.map((u: string): Promise<number> => probeImageSize(u)));
+  const sizes = await Promise.all(candidates.map((u: string): Promise<number> => probeImageSize(u, sharedSession)));
   const best = new PicPick();
   for (let i = 0; i < candidates.length; i++) {
     if (sizes[i] > best.size) { best.url = candidates[i]; best.size = sizes[i]; }
@@ -141,7 +153,17 @@ async function buildFromStatus(input: LinkInput, data: WbStatusData, id: string,
     }
   }
   if (Array.isArray(data.pics) && data.pics.length > 0) {
-    const picks = await Promise.all(data.pics.map((p: WbPic): Promise<PicPick> => resolveBestPic(p)));
+    const sharedSession = rcp.createSession({
+      requestConfiguration: {
+        transfer: { timeout: { connectMs: 3500, transferMs: 4500 } }
+      }
+    });
+    let picks: PicPick[] = [];
+    try {
+      picks = await Promise.all(data.pics.map((p: WbPic): Promise<PicPick> => resolveBestPic(p, sharedSession)));
+    } finally {
+      sharedSession.close();
+    }
     let n = 0;
     for (const pick of picks) {
       if (!pick.url || !mediaHostAllowed(pick.url, MediaSite.Weibo)) continue;

@@ -156,24 +156,21 @@ function watermarkFreeOrRaw(raw: string): string {
   return id ? (XHS_IMAGE_CDN + '/' + id) : raw;
 }
 
-async function resolveCleanImageUrl(raw: string, cookie: string): Promise<string> {
+async function resolveCleanImageUrl(raw: string, cookie: string, sharedSession: rcp.Session): Promise<string> {
   const normalizedRaw = normalizeMediaUrl(raw);
   const clean = watermarkFreeOrRaw(normalizedRaw);
   if (clean === normalizedRaw) return normalizedRaw;
-  const session = rcp.createSession();
   try {
     const headers: rcp.RequestHeaders = cookie
       ? { 'User-Agent': DOUYIN_UA_DESKTOP, 'Referer': XHS_REFERER, 'Cookie': cookie }
       : { 'User-Agent': DOUYIN_UA_DESKTOP, 'Referer': XHS_REFERER };
-    const reply = await session.fetch(new rcp.Request(clean, 'HEAD', headers));
+    const reply = await sharedSession.fetch(new rcp.Request(clean, 'HEAD', headers));
     if (reply.statusCode === 404 || reply.statusCode === 410) {
       return normalizedRaw;
     }
     return clean;
   } catch (_) {
     return clean;
-  } finally {
-    session.close();
   }
 }
 
@@ -197,7 +194,17 @@ async function buildNoteSpecs(input: LinkInput, note: XhsNote, id: string, cooki
       const raw = item.urlDefault || item.url || item.urlSizeLarge || '';
       if (raw && raw !== 'null') rawUrls.push(raw);
     }
-    const cleanUrls = await Promise.all(rawUrls.map((u: string): Promise<string> => resolveCleanImageUrl(u, cookie)));
+    const probeSession = rcp.createSession({
+      requestConfiguration: {
+        transfer: { timeout: { connectMs: 3500, transferMs: 4500 } }
+      }
+    });
+    let cleanUrls: string[] = [];
+    try {
+      cleanUrls = await Promise.all(rawUrls.map((u: string): Promise<string> => resolveCleanImageUrl(u, cookie, probeSession)));
+    } finally {
+      probeSession.close();
+    }
     let n = 0;
     for (const url of cleanUrls) {
       if (!mediaHostAllowed(url, MediaSite.Xhs)) continue;

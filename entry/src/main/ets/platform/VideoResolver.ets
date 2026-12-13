@@ -12,6 +12,7 @@ import {
   DouyinPayload,
   decodePayload,
   douyinExtractor,
+  cancelDouyinProbe,
   normalizeMediaUrl,
   safeTitle,
   DOUYIN_REFERER,
@@ -150,7 +151,10 @@ async function expand(url: string, site: MediaSite): Promise<string> {
 
   const session = rcp.createSession({
     requestConfiguration: {
-      transfer: { autoRedirect: false }
+      transfer: {
+        autoRedirect: false,
+        timeout: { connectMs: 5000, transferMs: 8000 }
+      }
     }
   });
   try {
@@ -213,7 +217,11 @@ async function fetchPage(address: string, referer: string, cookie: string = ''):
 
 /** 尽力探测视频大小（Range 0-1）；不因部分 CDN 拒绝 Range 而阻断下载。 */
 async function probeDouyinVideo(url: string): Promise<number> {
-  const session = rcp.createSession();
+  const session = rcp.createSession({
+    requestConfiguration: {
+      transfer: { timeout: { connectMs: 3500, transferMs: 4500 } }
+    }
+  });
   try {
     const headers: rcp.RequestHeaders = { 'range': 'bytes=0-1', 'referer': DOUYIN_REFERER, 'user-agent': DOUYIN_UA_MEDIA };
     const reply = await session.fetch(new rcp.Request(url, 'GET', headers));
@@ -232,46 +240,52 @@ async function probeDouyinVideo(url: string): Promise<number> {
 }
 
 /**
- * 对齐安卓版 DouyinParser.probePlay：按 1080p -> 720p -> 540p -> 360p 探测 aweme/v1/play 无水印直链，
+ * 并发探测 aweme/v1/play 无水印直链（1080p / 720p / 540p / 360p 同步发出，复用单条 Session），
  * 选取体积最大的一路真实 CDN 地址与文件字节数；探测不可用时返回 undefined 由调用方退回 play_addr。
  */
 async function probeDouyinPlay(videoUri: string): Promise<ProbedVideo | undefined> {
   if (!videoUri || !/^[A-Za-z0-9_-]{6,64}$/.test(videoUri)) return undefined;
-  const session = rcp.createSession();
-  let best: ProbedVideo | undefined = undefined;
+  const session = rcp.createSession({
+    requestConfiguration: {
+      transfer: { timeout: { connectMs: 3000, transferMs: 4000 } }
+    }
+  });
   try {
-    for (const ratio of PLAY_RATIOS) {
+    const headers: rcp.RequestHeaders = {
+      'range': 'bytes=0-1',
+      'referer': IESDOUYIN_REFERER,
+      'user-agent': DOUYIN_UA_MEDIA
+    };
+    const tasks: Promise<ProbedVideo | undefined>[] = PLAY_RATIOS.map(async (ratio: string): Promise<ProbedVideo | undefined> => {
       const playUrl = `https://aweme.snssdk.com/aweme/v1/play/?video_id=${encodeURIComponent(videoUri)}&ratio=${ratio}&line=0`;
       try {
-        const headers: rcp.RequestHeaders = {
-          'range': 'bytes=0-1',
-          'referer': IESDOUYIN_REFERER,
-          'user-agent': DOUYIN_UA_MEDIA
-        };
         const reply = await session.fetch(new rcp.Request(playUrl, 'GET', headers));
-        if (reply.statusCode < 200 || reply.statusCode >= 300) continue;
+        if (reply.statusCode < 200 || reply.statusCode >= 300) return undefined;
         const ctype = headerValue(reply.headers, 'content-type').toLowerCase();
-        if (ctype.includes('text/html') || ctype.includes('json')) continue;
+        if (ctype.includes('text/html') || ctype.includes('json')) return undefined;
         const range = /\/([0-9]+)\s*$/.exec(headerValue(reply.headers, 'content-range'));
         const rawLen = range ? range[1] : headerValue(reply.headers, 'content-length');
         const size = Number(rawLen);
-        if (!rawLen || !Number.isSafeInteger(size) || size <= 1024) continue;
+        if (!rawLen || !Number.isSafeInteger(size) || size <= 1024) return undefined;
         const finalUrl = normalizeMediaUrl(reply.effectiveUrl ? reply.effectiveUrl.toString() : playUrl);
-        if (!mediaHostAllowed(finalUrl, MediaSite.Douyin)) continue;
-        if (!best || size > best.size) {
-          const item = new ProbedVideo();
-          item.url = finalUrl;
-          item.size = size;
-          best = item;
-        }
+        if (!mediaHostAllowed(finalUrl, MediaSite.Douyin)) return undefined;
+        const item = new ProbedVideo();
+        item.url = finalUrl;
+        item.size = size;
+        return item;
       } catch (_) {
-        continue;
+        return undefined;
       }
+    });
+    const results = await Promise.all(tasks);
+    let best: ProbedVideo | undefined = undefined;
+    for (const item of results) {
+      if (item && (!best || item.size > best.size)) best = item;
     }
+    return best;
   } finally {
     session.close();
   }
-  return best;
 }
 
 function extractTtwidFromCookies(setCookies: string[]): string {
@@ -285,7 +299,10 @@ function extractTtwidFromCookies(setCookies: string[]): string {
 async function registerDouyinTtwid(): Promise<string> {
   const session = rcp.createSession({
     requestConfiguration: {
-      transfer: { autoRedirect: false }
+      transfer: {
+        autoRedirect: false,
+        timeout: { connectMs: 5000, transferMs: 8000 }
+      }
     }
   });
   try {
@@ -422,24 +439,68 @@ async function resolveDouyin(input: LinkInput): Promise<TransferSpec[]> {
 
   let payload: DouyinPayload | undefined = undefined;
   let webError = '';
-  try {
-    payload = decodePayload(await run(desktopPage, mobilePage));
-    if (payload.error === 'not_found') {
-      throw new Error('抖音作品不存在或已被作者删除');
-    }
-    if (payload.error) {
-      webError = '抖音页面脚本执行异常';
-      payload = undefined;
-    }
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : '';
-    if (msg.includes('不存在或已被作者删除')) throw new Error(msg);
-    webError = msg;
-  }
+  let shareWon = false;
 
-  if ((!payload || (payload.images.length === 0 && !payload.video && !payload.videoUri)) && id) {
-    const fallback = await fetchDouyinShareFallback(id, type);
-    if (fallback) payload = fallback;
+  // 并发竞速：在启动隐藏 ArkWeb 的同时并发尝试轻量级 iesdouyin 分享页 HTTP 解析；
+  // 哪一路先返回有效媒体即立即采用并停止隐藏页，显著降低首包等待。
+  const webPromise: Promise<DouyinPayload | undefined> = run(desktopPage, mobilePage)
+    .then((raw: string): DouyinPayload | undefined => {
+      const p = decodePayload(raw);
+      if (p.error === 'not_found') {
+        throw new Error('抖音作品不存在或已被作者删除');
+      }
+      if (p.error) {
+        webError = '抖音页面脚本执行异常';
+        return undefined;
+      }
+      return (p.images.length > 0 || p.video || p.videoUri) ? p : undefined;
+    })
+    .catch((e: Object): DouyinPayload | undefined => {
+      const msg = e instanceof Error ? e.message : '';
+      if (msg.includes('不存在或已被作者删除')) throw new Error(msg);
+      if (!shareWon) webError = msg;
+      return undefined;
+    });
+
+  if (id) {
+    const sharePromise: Promise<DouyinPayload | undefined> = fetchDouyinShareFallback(id, type)
+      .catch((): DouyinPayload | undefined => undefined);
+    payload = await new Promise<DouyinPayload | undefined>((
+      resolve: (v: DouyinPayload | undefined) => void,
+      reject: (err: Error) => void
+    ) => {
+      let finished = false;
+      let pending = 2;
+      const done = (res: DouyinPayload | undefined, fromShare: boolean): void => {
+        if (finished) return;
+        if (res) {
+          finished = true;
+          if (fromShare) {
+            shareWon = true;
+            cancelDouyinProbe();
+          }
+          resolve(res);
+          return;
+        }
+        pending--;
+        if (pending <= 0) {
+          finished = true;
+          resolve(undefined);
+        }
+      };
+      webPromise.then(
+        (res: DouyinPayload | undefined) => done(res, false),
+        (err: Object) => {
+          if (!finished) {
+            finished = true;
+            reject(err instanceof Error ? err : new Error(String(err)));
+          }
+        }
+      );
+      sharePromise.then((res: DouyinPayload | undefined) => done(res, true));
+    });
+  } else {
+    payload = await webPromise;
   }
 
   if (!payload) {

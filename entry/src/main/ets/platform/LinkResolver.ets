@@ -90,45 +90,83 @@ async function resolvePeerTube(input: LinkInput): Promise<TransferSpec> {
   }
 }
 
+async function resolveSingleEntry(entry: LinkInput, index: number): Promise<TransferSpec[]> {
+  try {
+    const kind = classifyLink(entry.url);
+    if (kind === LinkKind.Direct) {
+      return [directSpec(entry.url, entry.name, entry.size)];
+    } else if (kind === LinkKind.Quark || kind === LinkKind.UC) {
+      return await resolveQuark(entry, kind === LinkKind.UC);
+    } else if (kind === LinkKind.Baidu) {
+      return await resolveBaidu(entry);
+    } else if (kind === LinkKind.GitHub) {
+      return await resolveGitHub(entry);
+    } else if (kind === LinkKind.Dropbox) {
+      return [await resolveDropbox(entry)];
+    } else if (kind === LinkKind.PeerTube) {
+      return [await resolvePeerTube(entry)];
+    } else if (/^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\//i.test(entry.url)) {
+      return [await resolveBilibili(entry)];
+    } else if (mediaSite(entry.url) !== MediaSite.Unknown) {
+      return await resolveLocalVideo(entry);
+    } else if (kind === LinkKind.VideoPage) {
+      throw new Error(platformLabel(entry.url) + ' 本地解析尚未接入');
+    } else {
+      throw new Error(platformLabel(entry.url) + (entry.code ? '（已识别提取码）' : '') + ' 本地解析尚未接入');
+    }
+  } catch (e) {
+    // 不将服务器异常、签名地址或提取码写入日志和用户提示。
+    if (kindForError(entry.url) === LinkKind.Direct) throw new Error('第 ' + (index + 1).toString() + ' 个链接或文件路径无效，请检查输入');
+    if (e instanceof Error && (e.message.includes('尚未接入') || e.message.startsWith('夸克') || e.message.startsWith('UC 网盘') || e.message.startsWith('百度网盘') || e.message.startsWith('分享中没有文件') || e.message.startsWith('抖音') || e.message.startsWith('快手') || e.message.startsWith('微博') || e.message.startsWith('小红书'))) throw new Error('第 ' + (index + 1).toString() + ' 个链接：' + e.message);
+    throw new Error('第 ' + (index + 1).toString() + ' 个链接解析失败，请检查链接是否有效或需要登录');
+  }
+}
+
 export async function resolveInputBatch(text: string): Promise<TransferSpec[]> {
   const entries = parseInputs(text);
-  const result: TransferSpec[] = [];
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i];
-    try {
-      const kind = classifyLink(entry.url);
-      if (kind === LinkKind.Direct) {
-        result.push(directSpec(entry.url, entry.name, entry.size));
-      } else if (kind === LinkKind.Quark || kind === LinkKind.UC) {
-        const files = await resolveQuark(entry, kind === LinkKind.UC);
-        for (const file of files) result.push(file);
-      } else if (kind === LinkKind.Baidu) {
-        const files = await resolveBaidu(entry);
-        for (const file of files) result.push(file);
-      } else if (kind === LinkKind.GitHub) {
-        const files = await resolveGitHub(entry);
-        for (const file of files) result.push(file);
-      } else if (kind === LinkKind.Dropbox) {
-        result.push(await resolveDropbox(entry));
-      } else if (kind === LinkKind.PeerTube) {
-        result.push(await resolvePeerTube(entry));
-      } else if (/^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\//i.test(entry.url)) {
-        result.push(await resolveBilibili(entry));
-      } else if (mediaSite(entry.url) !== MediaSite.Unknown) {
-        // 抖音 / 快手 / B 站短链：本地解析，不再跳转网页。
-        const files = await resolveLocalVideo(entry);
-        for (const file of files) result.push(file);
-      } else if (kind === LinkKind.VideoPage) {
-        throw new Error(platformLabel(entry.url) + ' 本地解析尚未接入');
-      } else {
-        throw new Error(platformLabel(entry.url) + (entry.code ? '（已识别提取码）' : '') + ' 本地解析尚未接入');
+  const buckets: TransferSpec[][] = [];
+  for (let i = 0; i < entries.length; i++) buckets.push([]);
+
+  // 多链接并发解析（最多 4 路并行保持原顺序）；抖音链接共用单个隐藏 WebView，自动串行防冲突。
+  const maxWorkers = Math.min(4, entries.length);
+  let cursor = 0;
+  let douyinLock: Promise<void> = Promise.resolve();
+  let firstError: Error | undefined = undefined;
+
+  const runWorker = async (): Promise<void> => {
+    while (cursor < entries.length && !firstError) {
+      const idx = cursor++;
+      const entry = entries[idx];
+      try {
+        if (mediaSite(entry.url) === MediaSite.Douyin) {
+          const prev = douyinLock;
+          let release: () => void = () => {};
+          douyinLock = new Promise<void>((r: () => void) => { release = r; });
+          await prev;
+          try {
+            if (!firstError) buckets[idx] = await resolveSingleEntry(entry, idx);
+          } finally {
+            release();
+          }
+        } else {
+          buckets[idx] = await resolveSingleEntry(entry, idx);
+        }
+      } catch (e) {
+        if (!firstError) {
+          firstError = e instanceof Error ? e : new Error(String(e));
+        }
       }
-    } catch (e) {
-      // 不将服务器异常、签名地址或提取码写入日志和用户提示。
-      if (kindForError(entry.url) === LinkKind.Direct) throw new Error('第 ' + (i + 1).toString() + ' 个链接或文件路径无效，请检查输入');
-      if (e instanceof Error && (e.message.includes('尚未接入') || e.message.startsWith('夸克') || e.message.startsWith('UC 网盘') || e.message.startsWith('百度网盘') || e.message.startsWith('分享中没有文件') || e.message.startsWith('抖音') || e.message.startsWith('快手') || e.message.startsWith('微博') || e.message.startsWith('小红书'))) throw new Error('第 ' + (i + 1).toString() + ' 个链接：' + e.message);
-      throw new Error('第 ' + (i + 1).toString() + ' 个链接解析失败，请检查链接是否有效或需要登录');
     }
+  };
+
+  const workers: Promise<void>[] = [];
+  for (let w = 0; w < maxWorkers; w++) workers.push(runWorker());
+  await Promise.all(workers);
+  if (firstError) throw firstError;
+
+  const result: TransferSpec[] = [];
+  for (const list of buckets) {
+    for (const file of list) result.push(file);
   }
   if (result.length > 10000) throw new Error('单批最多 10000 个文件');
   return result;

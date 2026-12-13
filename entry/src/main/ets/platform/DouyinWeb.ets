@@ -20,8 +20,8 @@ export const DOUYIN_UA_MEDIA =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
 export const DOUYIN_REFERER = 'https://www.douyin.com/';
 export const IESDOUYIN_REFERER = 'https://www.iesdouyin.com/';
-export const DOUYIN_TIMEOUT_MS = 38000;
-export const DOUYIN_SWITCH_MOBILE_MS = 14000;
+export const DOUYIN_TIMEOUT_MS = 32000;
+export const DOUYIN_SWITCH_MOBILE_MS = 8000;
 
 /** 文档开始前注入：捕获页面自己发出的作品详情响应（兼容 PC 端与移动 H5 端三类详情接口）并静音隐藏视频 */
 export const DOUYIN_HOOK_JS = `
@@ -326,14 +326,14 @@ export const DOUYIN_READY_JS = `
     } else if (unique.length !== window.__fgDomLastCount) {
       window.__fgDomLastCount = unique.length; window.__fgDomStableSince = now;
     }
-    if (now - window.__fgDomStableSince >= 1500 || now - window.__fgDomFirstSeenAt >= 8000) return 'ready';
+    if (now - window.__fgDomStableSince >= 900 || now - window.__fgDomFirstSeenAt >= 5500) return 'ready';
     return 'wait';
   }
   if (isNotFoundPage()) return 'ready';
   var diag = String(window.__fgHookDiag || '');
   if ((diag.indexOf(':200:0') > 0 || diag.indexOf(':403:') > 0) && location.hostname === 'www.douyin.com') {
     if (!window.__fgStallSince) window.__fgStallSince = now;
-    if (now - window.__fgStallSince >= 2000) return 'stall';
+    if (now - window.__fgStallSince >= 800) return 'stall';
   }
   return 'wait';
 })()
@@ -532,6 +532,16 @@ export function safeTitle(title: string, fallback: string): string {
 
 // 隐藏网页由 UI 层持有（系统 Web 组件必须挂在组件树上），解析层通过此桥调用。
 export type PageExtractor = (pageUrl: string, fallbackMobileUrl?: string) => Promise<string>;
+export type PageCanceller = () => void;
 let extractor: PageExtractor | undefined = undefined;
-export function setDouyinExtractor(f: PageExtractor | undefined): void { extractor = f; }
+let canceller: PageCanceller | undefined = undefined;
+export function setDouyinExtractor(f: PageExtractor | undefined, cancel?: PageCanceller): void {
+  extractor = f;
+  canceller = cancel;
+}
 export function douyinExtractor(): PageExtractor | undefined { return extractor; }
+export function cancelDouyinProbe(): void {
+  if (canceller) {
+    try { canceller(); } catch (_) {}
+  }
+}

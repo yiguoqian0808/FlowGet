@@ -122,10 +122,15 @@ struct Index {
   private dySrc: string = '';
   private dyController: webview.WebviewController = new webview.WebviewController();
   private dyBusy: boolean = false;
+  private dyCancel: (() => void) | undefined = undefined;
+  private dyPollNow: (() => void) | undefined = undefined;
   private readonly douyinScripts: Array<ScriptItem> = [{ script: DOUYIN_HOOK_JS, scriptRules: ['*'] }];
 
   aboutToAppear(): void {
-    setDouyinExtractor((url: string, fallbackMobileUrl?: string): Promise<string> => this.extractDouyin(url, fallbackMobileUrl));
+    setDouyinExtractor(
+      (url: string, fallbackMobileUrl?: string): Promise<string> => this.extractDouyin(url, fallbackMobileUrl),
+      (): void => { if (this.dyCancel) this.dyCancel(); }
+    );
     this.consumePendingTab();
     this.init();
   }
@@ -279,6 +284,8 @@ struct Index {
         if (done) return;
         done = true;
         clearInterval(timer);
+        this.dyCancel = undefined;
+        this.dyPollNow = undefined;
         try { this.dyController.stop(); } catch (_) {}
         this.dyActive = false;
         this.dySrc = '';
@@ -289,6 +296,7 @@ struct Index {
         if (error) reject(new Error(error));
         else resolve(value);
       };
+      this.dyCancel = (): void => { finish('', '已取消抖音解析'); };
       const poll = async (): Promise<void> => {
         try {
           const rawState = await this.dyController.runJavaScript(DOUYIN_READY_JS);
@@ -308,7 +316,7 @@ struct Index {
         } catch (_) { /* 页面尚未挂载或正在重载，下次再试 */ }
         finally { polling = false; }
       };
-      timer = setInterval(() => {
+      const triggerPoll = (): void => {
         if (done || polling) return;
         if (Date.now() - started > DOUYIN_TIMEOUT_MS) {
           polling = true;
@@ -321,7 +329,9 @@ struct Index {
         }
         polling = true;
         poll();
-      }, 400);
+      };
+      this.dyPollNow = triggerPoll;
+      timer = setInterval(triggerPoll, 180);
     });
   }
 
@@ -2225,6 +2235,9 @@ struct Index {
       })
       .onPageBegin(() => {
         try { this.dyController.runJavaScript(DOUYIN_HOOK_JS); } catch (_) {}
+      })
+      .onPageEnd(() => {
+        if (this.dyPollNow) this.dyPollNow();
       })
       .onLoadIntercept((event) => {
         if (!event) return true;
