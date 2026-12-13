@@ -13,7 +13,15 @@ import { LiquidButton } from '../design/LiquidButton';
 import { setDouyinExtractor, pollStatus, DOUYIN_HOOK_JS, DOUYIN_READY_JS, DOUYIN_EXTRACT_JS, DOUYIN_DIAG_JS, DOUYIN_TIMEOUT_MS, DOUYIN_SWITCH_MOBILE_MS } from '../platform/DouyinWeb';
 import { ACCOUNT_OPTIONS, AccountOption, findAccountOption, mergeCookieStrings, isCookieComplete, hasCookieKey, initAccounts, getAccountCookie, hasAccountCookie, setAccountCookie, clearAccountCookie } from '../platform/AccountStore';
 import { initHuaweiAccount, isHuaweiSignedIn, maskedHuaweiId, getHuaweiAccount, signInHuawei, signOutHuawei } from '../platform/HuaweiAccount';
-import { detectClipboardLinks, ClipboardMatch, resetLastPrompted } from '../platform/PasteboardWatcher';
+import {
+  initPasteboardWatcher,
+  isAutoClipboardEnabled,
+  setAutoClipboardEnabled,
+  readClipboardOnUserAction,
+  detectClipboardLinks,
+  ClipboardMatch,
+  resetLastPrompted
+} from '../platform/PasteboardWatcher';
 
 @Extend(Button)
 function lightBtn(primary: boolean, borderColor: string, shadowColor: string, boost: boolean = false) {
@@ -80,6 +88,7 @@ struct Index {
   @State clipText: string = '';
   @State clipCount: number = 0;
   @State clipTags: string[] = [];
+  @State autoClipOn: boolean = false;
   @State labels: string[] = ['首页', '下载', '文件', '账号', '设置'];
   @State navHoverIndex: number = -1;
   @State editingAccount: string = '';
@@ -200,6 +209,39 @@ struct Index {
     this.preview();
   }
 
+  private async pasteFromClipboard(): Promise<void> {
+    if (!this.hostContext || this.busy) return;
+    try {
+      const text = await readClipboardOnUserAction(this.hostContext);
+      if (!text) {
+        this.setNotice('剪贴板中暂无文本内容', true);
+        return;
+      }
+      this.inputChanged(text);
+      if (this.inputCount > 0) {
+        this.setNotice(`已从剪贴板粘贴并识别到 ${this.inputCount} 个链接`, false);
+      } else {
+        this.setNotice('已粘贴剪贴板文本，但未识别到有效下载链接', true);
+      }
+    } catch (e) {
+      this.setNotice((e as Error).message || '读取剪贴板失败，请手动长按输入框粘贴', true);
+    }
+  }
+
+  private async toggleAutoClipboard(): Promise<void> {
+    if (!this.hostContext) return;
+    const next = !this.autoClipOn;
+    const ok = await setAutoClipboardEnabled(this.hostContext, next);
+    this.autoClipOn = isAutoClipboardEnabled();
+    if (next && !ok) {
+      this.setNotice('未获得剪贴板读取权限，剪贴板自动识别保持关闭', true);
+    } else if (ok) {
+      this.setNotice('已开启剪贴板自动识别，切回应用时将自动检测链接', false);
+    } else {
+      this.setNotice('已关闭剪贴板自动识别', false);
+    }
+  }
+
   private dismissClipboard(): void {
     this.clipOpen = false;
   }
@@ -289,6 +331,8 @@ struct Index {
       this.hostContext = context;
       await initAccounts(context);
       await initHuaweiAccount(context);
+      await initPasteboardWatcher(context);
+      this.autoClipOn = isAutoClipboardEnabled();
       this.refreshHuaweiState();
       this.accountVersion++;
       this.service = new DownloadService(context);
@@ -844,11 +888,14 @@ struct Index {
         }.width('100%').alignItems(VerticalAlign.Center);
 
         Column({ space: 14 }) {
-          Row() {
+          Row({ space: 10 }) {
             Text('新建下载').fontSize(20).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
             Blank()
+            Text('粘贴并识别').fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
+              .padding({ left: 8, right: 6, top: 4, bottom: 4 })
+              .onClick(() => { this.pasteFromClipboard(); });
             if (this.input.length > 0) {
-              Text('清空').fontSize(13).fontColor(this.c().muted).padding({ left: 8, right: 4, top: 4, bottom: 4 })
+              Text('清空').fontSize(13).fontColor(this.c().muted).padding({ left: 6, right: 4, top: 4, bottom: 4 })
                 .onClick(() => { this.inputChanged(''); this.notice = ''; });
             }
           }.width('100%');
@@ -998,7 +1045,7 @@ struct Index {
           .border({ width: 1, color: this.c().cardBorder })
           .shadow({ radius: 20, color: this.c().cardShadow, offsetX: 0, offsetY: 6 });
 
-        Text(`系统托管引擎 · 当前 ${this.maxThreads} 线程并发 · 已开启剪贴板链接检测`)
+        Text(`系统托管引擎 · 当前 ${this.maxThreads} 线程并发 · ${this.autoClipOn ? '已开启剪贴板自动识别' : '可点击右上角粘贴并识别'}`)
           .fontSize(12).fontColor(this.c().muted).padding({ left: 4, bottom: 8 });
       }.alignItems(HorizontalAlign.Start).width('100%').padding(this.wide ? T.padding : 16)
     }.layoutWeight(1).scrollBar(BarState.Auto)
@@ -1823,6 +1870,35 @@ struct Index {
               onTap: () => { this.openNotifySettings(); }
             });
           }
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
+          .border({ width: 1, color: this.c().cardBorder })
+          .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
+
+        // 4.5 剪贴板自动识别开关（默认关闭，用户主动开启时才申请读取剪贴板权限）
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Text('剪贴板自动识别').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
+            Text(this.autoClipOn ? '已开启' : '已关闭')
+              .fontSize(11).fontWeight(FontWeight.Medium)
+              .fontColor(this.autoClipOn ? this.c().accent : this.c().muted)
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .backgroundColor(this.autoClipOn ? this.c().progress : this.c().surfaceAlt)
+              .borderRadius(999);
+          }.width('100%');
+          Text('开启后，切回 FlowGet 时将自动检测剪贴板中的分享链接并弹窗引导下载；关闭时仅在点击首页「粘贴并识别」时读取。')
+            .fontSize(12).fontColor(this.c().muted).lineHeight(18);
+          LiquidButton({
+            label: this.autoClipOn ? '关闭自动识别' : '开启自动识别',
+            bgColor: this.autoClipOn ? this.c().surfaceAlt : this.c().primaryBtn,
+            fgColor: this.autoClipOn ? this.c().ink : this.c().primaryBtnInk,
+            rimColor: this.c().cardBorder,
+            shadowColor: this.c().cardShadow,
+            primary: !this.autoClipOn,
+            btnHeight: 38,
+            btnRadius: 10,
+            fontSize: 13,
+            onTap: () => { this.toggleAutoClipboard(); }
+          });
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
           .border({ width: 1, color: this.c().cardBorder })
           .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });

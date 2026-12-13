@@ -1,4 +1,5 @@
-import { abilityAccessCtrl, common } from '@kit.AbilityKit';
+import { abilityAccessCtrl, bundleManager, common } from '@kit.AbilityKit';
+import { preferences } from '@kit.ArkData';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { parseInputs } from '../core/ShareText';
 import { platformLabel } from '../providers/Provider';
@@ -9,31 +10,97 @@ export class ClipboardMatch {
   platforms: string[] = [];
 }
 
-let permissionAsked: boolean = false;
-let permissionGranted: boolean = false;
+const PREF_NAME = 'flowget_clipboard_prefs';
+const KEY_AUTO_ENABLED = 'auto_clipboard_enabled';
+
+let prefStore: preferences.Preferences | undefined = undefined;
+let autoEnabled: boolean = false;
 let lastPromptedText: string = '';
 
-export async function ensurePasteboardPermission(context: common.UIAbilityContext, interactive: boolean = true): Promise<boolean> {
-  if (permissionGranted) return true;
-  if (!interactive && permissionAsked) return false;
-  permissionAsked = true;
+/**
+ * 仅读取本地持久化开关状态，不触发任何权限弹窗（满足华为应用市场 7.20 审核规范，禁止启动时提前索权）。
+ */
+export async function initPasteboardWatcher(context: common.UIAbilityContext): Promise<void> {
+  if (prefStore) return;
   try {
+    prefStore = await preferences.getPreferences(context, PREF_NAME);
+    const saved = await prefStore.get(KEY_AUTO_ENABLED, false);
+    autoEnabled = saved === true;
+  } catch (_) {
+    autoEnabled = false;
+  }
+}
+
+/** 静默检查是否已获得剪贴板读取权限，绝不弹窗。 */
+export function hasPasteboardPermission(): boolean {
+  try {
+    const bundleInfo = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
+    const tokenId = bundleInfo.appInfo.accessTokenId;
     const atManager = abilityAccessCtrl.createAtManager();
-    const res = await atManager.requestPermissionsFromUser(context, ['ohos.permission.READ_PASTEBOARD']);
-    permissionGranted = res.authResults.length > 0 && res.authResults[0] === 0;
-    return permissionGranted;
+    const status = atManager.checkAccessTokenSync(tokenId, 'ohos.permission.READ_PASTEBOARD');
+    return status === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
   } catch (_) {
     return false;
   }
+}
+
+export function isAutoClipboardEnabled(): boolean {
+  return autoEnabled;
+}
+
+/** 仅在用户主动点击「粘贴并识别」或主动开启「剪贴板自动识别」时调用。 */
+export async function requestPasteboardPermission(context: common.UIAbilityContext): Promise<boolean> {
+  if (hasPasteboardPermission()) return true;
+  try {
+    const atManager = abilityAccessCtrl.createAtManager();
+    const res = await atManager.requestPermissionsFromUser(context, ['ohos.permission.READ_PASTEBOARD']);
+    return res.authResults.length > 0 && res.authResults[0] === 0;
+  } catch (_) {
+    return false;
+  }
+}
+
+/** 由用户在「设置」页主动切换剪贴板自动识别开关。 */
+export async function setAutoClipboardEnabled(context: common.UIAbilityContext, enabled: boolean): Promise<boolean> {
+  if (enabled) {
+    const granted = await requestPasteboardPermission(context);
+    if (!granted) {
+      autoEnabled = false;
+      if (prefStore) {
+        await prefStore.put(KEY_AUTO_ENABLED, false);
+        await prefStore.flush();
+      }
+      return false;
+    }
+  }
+  autoEnabled = enabled;
+  if (prefStore) {
+    await prefStore.put(KEY_AUTO_ENABLED, enabled);
+    await prefStore.flush();
+  }
+  return autoEnabled;
+}
+
+/** 由用户在首页主动点击「粘贴并识别」按钮时触发：按需申请权限并读取当前剪贴板文本。 */
+export async function readClipboardOnUserAction(context: common.UIAbilityContext): Promise<string> {
+  const granted = await requestPasteboardPermission(context);
+  if (!granted) {
+    throw new Error('未获得剪贴板读取权限，请在系统设置中开启或手动长按输入框粘贴');
+  }
+  const board = pasteboard.getSystemPasteboard();
+  const data = await board.getData();
+  return (data.getPrimaryText() || '').trim();
 }
 
 export function resetLastPrompted(text: string): void {
   lastPromptedText = text;
 }
 
+/**
+ * 前台自动检测：仅当用户已主动开启自动识别且系统已授权时才静默读取，绝不在未开启/未授权时弹窗索权。
+ */
 export async function detectClipboardLinks(context: common.UIAbilityContext): Promise<ClipboardMatch | undefined> {
-  const ok = await ensurePasteboardPermission(context, !permissionAsked);
-  if (!ok) return undefined;
+  if (!autoEnabled || !hasPasteboardPermission()) return undefined;
   try {
     const board = pasteboard.getSystemPasteboard();
     const data = await board.getData();
