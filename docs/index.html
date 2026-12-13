@@ -116,6 +116,17 @@
       text-align: center; margin-top: 22px; font-size: 12px; color: #64748b;
     }
     .footer a { color: #93c5fd; text-decoration: none; }
+    .qr-card { text-align: center; }
+    .qr-img {
+      display: block;
+      width: 100%;
+      max-width: 340px;
+      height: auto;
+      margin: 4px auto 12px;
+      border-radius: 20px;
+      box-shadow: 0 12px 32px rgba(2, 132, 199, 0.25);
+    }
+    .qr-tip { font-size: 13px; color: var(--muted); }
     .toast {
       position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%) translateY(20px);
       background: rgba(16, 185, 129, 0.95); color: #fff;
@@ -141,6 +152,12 @@
       <div id="inviteHint" class="hint">
         当前批次华为官方内测链接请前往 <b>官方交流 QQ 群（1140143559）</b> 群公告直接领取（已为你自动复制群号）。
       </div>
+    </div>
+
+    <div class="card qr-card">
+      <div class="section-title" style="justify-content:center;">扫码直达华为应用市场内测</div>
+      <img class="qr-img" src="./invite-qr.png" alt="FlowGet 华为应用市场官方内部测试二维码" loading="eager" />
+      <p class="qr-tip">电脑浏览或分享给好友时，可用华为手机/平板自带相机或浏览器直接扫码</p>
     </div>
 
     <div class="card">
