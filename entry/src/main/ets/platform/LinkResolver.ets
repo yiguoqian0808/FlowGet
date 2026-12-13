@@ -131,10 +131,10 @@ export async function resolveInputBatch(text: string): Promise<TransferSpec[]> {
   const maxWorkers = Math.min(4, entries.length);
   let cursor = 0;
   let douyinLock: Promise<void> = Promise.resolve();
-  let firstError: Error | undefined = undefined;
+  let firstErrorMsg: string = '';
 
   const runWorker = async (): Promise<void> => {
-    while (cursor < entries.length && !firstError) {
+    while (cursor < entries.length && !firstErrorMsg) {
       const idx = cursor++;
       const entry = entries[idx];
       try {
@@ -144,7 +144,7 @@ export async function resolveInputBatch(text: string): Promise<TransferSpec[]> {
           douyinLock = new Promise<void>((r: () => void) => { release = r; });
           await prev;
           try {
-            if (!firstError) buckets[idx] = await resolveSingleEntry(entry, idx);
+            if (!firstErrorMsg) buckets[idx] = await resolveSingleEntry(entry, idx);
           } finally {
             release();
           }
@@ -152,8 +152,8 @@ export async function resolveInputBatch(text: string): Promise<TransferSpec[]> {
           buckets[idx] = await resolveSingleEntry(entry, idx);
         }
       } catch (e) {
-        if (!firstError) {
-          firstError = e instanceof Error ? e : new Error(String(e));
+        if (!firstErrorMsg) {
+          firstErrorMsg = e instanceof Error ? e.message : String(e);
         }
       }
     }
@@ -162,7 +162,7 @@ export async function resolveInputBatch(text: string): Promise<TransferSpec[]> {
   const workers: Promise<void>[] = [];
   for (let w = 0; w < maxWorkers; w++) workers.push(runWorker());
   await Promise.all(workers);
-  if (firstError) throw firstError;
+  if (firstErrorMsg) throw new Error(firstErrorMsg);
 
   const result: TransferSpec[] = [];
   for (const list of buckets) {
