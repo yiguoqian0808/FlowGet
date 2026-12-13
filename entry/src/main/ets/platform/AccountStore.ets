@@ -83,6 +83,17 @@ export const ACCOUNT_OPTIONS: AccountOption[] = [
     false
   ),
   new AccountOption(
+    'douyin',
+    '抖音',
+    '默认免登录解析；若遇平台登录墙或验证限制，可在此登录 douyin.com',
+    'https://www.douyin.com/',
+    '',
+    ['https://www.douyin.com', 'https://douyin.com', 'https://www.iesdouyin.com'],
+    ['sessionid'],
+    1,
+    true
+  ),
+  new AccountOption(
     'xhs',
     '小红书',
     '登录 xiaohongshu.com 后自动通过笔记登录墙',

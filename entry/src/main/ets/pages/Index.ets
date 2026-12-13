@@ -10,8 +10,8 @@ import { parseInputs } from '../core/ShareText';
 import { RecoveryPlan } from '../core/Recovery';
 import { Tokens as T, ThemePalette, palette } from '../design/Tokens';
 import { LiquidButton } from '../design/LiquidButton';
-import { setDouyinExtractor, isReady, DOUYIN_HOOK_JS, DOUYIN_READY_JS, DOUYIN_EXTRACT_JS, DOUYIN_DIAG_JS, DOUYIN_UA_DESKTOP, DOUYIN_TIMEOUT_MS } from '../platform/DouyinWeb';
-import { ACCOUNT_OPTIONS, AccountOption, findAccountOption, mergeCookieStrings, isCookieComplete, hasCookieKey, initAccounts, hasAccountCookie, setAccountCookie, clearAccountCookie } from '../platform/AccountStore';
+import { setDouyinExtractor, pollStatus, DOUYIN_HOOK_JS, DOUYIN_READY_JS, DOUYIN_EXTRACT_JS, DOUYIN_DIAG_JS, DOUYIN_TIMEOUT_MS, DOUYIN_SWITCH_MOBILE_MS } from '../platform/DouyinWeb';
+import { ACCOUNT_OPTIONS, AccountOption, findAccountOption, mergeCookieStrings, isCookieComplete, hasCookieKey, initAccounts, getAccountCookie, hasAccountCookie, setAccountCookie, clearAccountCookie } from '../platform/AccountStore';
 import { initHuaweiAccount, isHuaweiSignedIn, maskedHuaweiId, getHuaweiAccount, signInHuawei, signOutHuawei } from '../platform/HuaweiAccount';
 import { detectClipboardLinks, ClipboardMatch, resetLastPrompted } from '../platform/PasteboardWatcher';
 
@@ -113,9 +113,10 @@ struct Index {
   private dySrc: string = '';
   private dyController: webview.WebviewController = new webview.WebviewController();
   private dyBusy: boolean = false;
+  private readonly douyinScripts: Array<ScriptItem> = [{ script: DOUYIN_HOOK_JS, scriptRules: ['*'] }];
 
   aboutToAppear(): void {
-    setDouyinExtractor((url: string): Promise<string> => this.extractDouyin(url));
+    setDouyinExtractor((url: string, fallbackMobileUrl?: string): Promise<string> => this.extractDouyin(url, fallbackMobileUrl));
     this.consumePendingTab();
     this.init();
   }
@@ -203,17 +204,34 @@ struct Index {
     this.clipOpen = false;
   }
 
-  private extractDouyin(url: string): Promise<string> {
+  private syncDouyinCookiesToWebView(): void {
+    const raw = getAccountCookie('douyin');
+    if (!raw) return;
+    const origins: string[] = ['https://www.douyin.com', 'https://m.douyin.com', 'https://www.iesdouyin.com'];
+    const parts = raw.split(';');
+    for (const part of parts) {
+      const pair = part.trim();
+      if (!pair || pair.indexOf('=') <= 0) continue;
+      for (const origin of origins) {
+        try {
+          webview.WebCookieManager.configCookieSync(origin, `${pair}; Domain=.douyin.com; Path=/; Secure`);
+        } catch (_) {}
+      }
+    }
+  }
+
+  private extractDouyin(url: string, fallbackMobileUrl?: string): Promise<string> {
     return new Promise<string>((resolve: (v: string) => void, reject: (e: Error) => void) => {
       if (this.dyBusy) { reject(new Error('抖音解析进行中，请稍候')); return; }
       this.dyBusy = true;
       this.dySrc = url;
       this.dyController = new webview.WebviewController();
       this.dyActive = true;
-      this.setNotice('正在本地解析抖音链接（最长约 40 秒）…', false);
+      this.setNotice('正在本地解析抖音链接…', false);
       const started = Date.now();
       let done = false;
       let polling = false;
+      let switched = false;
       let timer = -1;
       const finish = (value: string, error: string): void => {
         if (done) return;
@@ -223,16 +241,28 @@ struct Index {
         this.dyActive = false;
         this.dySrc = '';
         this.dyBusy = false;
-        if (this.notice.startsWith('正在本地解析抖音')) this.notice = '';
+        if (this.notice.startsWith('正在本地解析抖音') || this.notice.startsWith('桌面页未返回详情')) {
+          this.notice = '';
+        }
         if (error) reject(new Error(error));
         else resolve(value);
       };
       const poll = async (): Promise<void> => {
         try {
-          const ready = await this.dyController.runJavaScript(DOUYIN_READY_JS);
-          if (done || !isReady(ready)) return;
-          const out = await this.dyController.runJavaScript(DOUYIN_EXTRACT_JS);
-          finish(out, '');
+          const rawState = await this.dyController.runJavaScript(DOUYIN_READY_JS);
+          if (done) return;
+          const st = pollStatus(rawState);
+          if (st === 'ready') {
+            const out = await this.dyController.runJavaScript(DOUYIN_EXTRACT_JS);
+            finish(out, '');
+            return;
+          }
+          if (!switched && fallbackMobileUrl && fallbackMobileUrl !== url &&
+            (st === 'stall' || Date.now() - started > DOUYIN_SWITCH_MOBILE_MS)) {
+            switched = true;
+            this.setNotice('桌面页未返回详情，正在自动切换移动分享页重试…', false);
+            try { this.dyController.loadUrl(fallbackMobileUrl); } catch (_) {}
+          }
         } catch (_) { /* 页面尚未挂载或正在重载，下次再试 */ }
         finally { polling = false; }
       };
@@ -1855,7 +1885,9 @@ struct Index {
           try {
             webview.WebCookieManager.putAcceptCookieEnabled(true);
             webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(true);
-            this.loginController.setCustomUserAgent(this.loginUserAgent || DOUYIN_UA_DESKTOP);
+            if (this.loginUserAgent) {
+              this.loginController.setCustomUserAgent(this.loginUserAgent);
+            }
           } catch (_) {}
         })
         .onPageEnd((event) => {
@@ -1953,6 +1985,18 @@ struct Index {
       Column({ space: 14 }) {
         Text('联系作者').fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
         Text('反馈问题、提交建议或参与测试交流：').fontSize(12).fontColor(this.c().muted);
+
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Text('官方交流 QQ 群').fontSize(11).fontColor(this.c().muted);
+            Text('1140143559').fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.c().accent);
+          }.alignItems(HorizontalAlign.Start).layoutWeight(1);
+          Button('复制').fontSize(12).height(32).borderRadius(8)
+            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().accent)
+            .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+            .onClick(() => { this.copyContact('1140143559', '官方交流 QQ 群'); });
+        }.width('100%').padding(12).backgroundColor(this.c().background).borderRadius(T.radiusSm)
+          .border({ width: 1, color: this.c().line });
 
         Row({ space: 10 }) {
           Column({ space: 2 }) {
@@ -2087,17 +2131,31 @@ struct Index {
 
   @Builder douyinProbe() {
     Web({ src: this.dySrc, controller: this.dyController })
-      .javaScriptAccess(true).domStorageAccess(true).databaseAccess(true).fileAccess(false).mixedMode(MixedMode.None)
-      .javaScriptOnDocumentStart([{ script: DOUYIN_HOOK_JS, scriptRules: ['*'] }])
+      .javaScriptAccess(true)
+      .domStorageAccess(true)
+      .databaseAccess(true)
+      .imageAccess(true)
+      .onlineImageAccess(true)
+      .mediaPlayGestureAccess(false)
+      .fileAccess(false)
+      .mixedMode(MixedMode.Compatible)
+      .javaScriptOnDocumentStart(this.douyinScripts)
       .onControllerAttached(() => {
-        try { this.dyController.setCustomUserAgent(DOUYIN_UA_DESKTOP); } catch (_) {}
+        try {
+          webview.WebCookieManager.putAcceptCookieEnabled(true);
+          webview.WebCookieManager.putAcceptThirdPartyCookieEnabled(true);
+          this.syncDouyinCookiesToWebView();
+        } catch (_) {}
+      })
+      .onPageBegin(() => {
+        try { this.dyController.runJavaScript(DOUYIN_HOOK_JS); } catch (_) {}
       })
       .onLoadIntercept((event) => {
         if (!event) return true;
         const address = event.data.getRequestUrl();
-        return address !== 'about:blank' && !/^https:\/\//i.test(address);
+        return !/^(?:https?:|about:|blob:|data:)/i.test(address);
       })
-      .width(390).height(700).opacity(0).hitTestBehavior(HitTestMode.None)
+      .width('100%').height('100%').opacity(0).hitTestBehavior(HitTestMode.None)
   }
 
   build() {

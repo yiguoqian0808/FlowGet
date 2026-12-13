@@ -85,5 +85,8 @@
     - 百度网盘登录态解析（`BaiduResolver.ets`，AGPL-3.0）：使用「账号」页官方登录采集的 `BDUSS` 会话，支持提取码校验、目录递归遍历、下载前临时转存至 `/FlowGet临时转存` 并通过 `filemetas` 取链，`finally` 自动清理临时文件。
     - 夸克网盘登录态转存兜底（`QuarkResolver.ets`）：登录态免转存直取失败时自动回退至 `FlowGet临时转存` 唯一子目录转存、轮询取链并在下载完成后自动删除临时子目录。
     - 实时下载速度与「设置」选项卡（`Models.ets`、`DownloadService.ets`、`LiveProgress.ets`、`Index.ets`）：按任务计算实时平滑速度（`speedBps`）及全局总速度并在首页、下载总览、任务行与实况进度中展示；新增独立「设置」一级选项卡，集中提供下载线程数（1/2/4/8/16/32/64/128/256/512 持久化）、华为账号登录与下载历史同步、系统下载目录授权、实况窗与完成通知开关/测试/系统通知设置直达与关于信息。
-    - 本地通知闭环与沉浸光感视觉（`LiveProgress.ets`、`EntryAbility.ets`、`Tokens.ets`、`Index.ets`）：完成通知切换至支持顶部横幅的 `SOCIAL_COMMUNICATION` 通道并显式注册 Slot，加入 2 秒批量完成合并防刷屏限流，点击完成通知经 `WantAgent` 直达「文件与历史」页；窗口开启 `setWindowLayoutFullScreen(true)` 与动态安全区避让，适配系统深浅色自动切换（暖白 / `#101114` 暗夜），并加入顶部漫射微光层、`backgroundBlurStyle` 玻璃导航栏与剪贴板弹层、高光描边、弥散柔光阴影及悬停高光反馈。
-  - 状态：上述新增与视觉升级尚未在 DevEco Studio 编译与真机实测。
+    - 本地通知闭环与沉浸光感视觉（`LiveProgress.ets`、`EntryAbility.ets`、`Tokens.ets`、`Index.ets`）：完成通知切换至支持顶部横幅的 `SOCIAL_COMMUNICATION` 通道并显式注册 Slot，加入 2 秒批量完成合并防刷屏限流，点击完成通知经 `WantAgent` 直达「文件与历史」页；窗口开启 `setWindowLayoutFullScreen(true)` 与动态安全区避让，全局暗夜模式（`#101114`），并加入顶部漫射微光层、`backgroundBlurStyle` 玻璃导航栏与剪贴板弹层、高光描边及液态回弹按钮 `LiquidButton`。
+  - 2026-12-13 抖音视频解析超时修复（对照 `YunX` `DouyinParser.kt` / `HeadlessWebView.kt` 与真机诊断 `hook=0 | rd=210240(app) | imgs=11`）：
+    - 根因：`douyinProbe` 强制调用 `setCustomUserAgent(DOUYIN_UA_DESKTOP)` 固定 Windows Chrome 131 UA，与鸿蒙 ArkWeb 真实内核版本及 `Sec-CH-UA-Platform: OpenHarmony` 客户端提示冲突，导致抖音仅返回空壳 `#RENDER_DATA`（无 `app.videoDetail`）且 `detail` 接口返回空包（`hook=0`）；同时 `<video>` 在 `blob:` 流模式下跳过了 `<source>` 子节点遍历。
+    - 修复：移除隐藏解析 Web 组件的自定义 Windows UA 覆盖以保持 ArkWeb 原生自洽指纹，补齐 `WebCookieManager` Cookie 开关、`mediaPlayGestureAccess(false)`、全尺寸透明布局与视频自动静音；`DouyinWeb.ets` 同时覆盖 PC 端（`#RENDER_DATA` / `SSR_RENDER_DATA` / `detail`）与移动 H5 端（`window._ROUTER_DATA` / `iteminfo` / `slidesinfo`）及 `<video>/<source>` 遍历；若桌面页停滞在空壳状态则自动切换 `m.douyin.com` 分享页，并在 `VideoResolver.ets` 补齐 `aweme/v1/play` 多清晰度探测与 `ttwid` + `iesdouyin` 分享页 HTTP 回退；「账号」页新增抖音可选官方登录入口（使用原生 UA），「联系作者」弹窗补充官方交流群。
+  - 状态：上述 2026-12-13 修复已通过 Node V8 脚本语法与模拟提取校验，待用户在 DevEco Studio 重新编译与真机实测。

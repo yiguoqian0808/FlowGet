@@ -2,14 +2,95 @@ import { http } from '@kit.NetworkKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { TransferSpec } from '../core/Models';
 import { LinkInput } from '../core/ShareText';
-import { MediaSite, mediaSite, isShortVideoUrl, videoId, kuaishouResult, mediaHostAllowed } from '../core/VideoPage';
+import { MediaSite, mediaSite, isShortVideoUrl, videoId, kuaishouResult, mediaHostAllowed, inlineObject } from '../core/VideoPage';
 import { resolveBilibili } from './BilibiliResolver';
 import { resolveWeibo } from './WeiboResolver';
 import { resolveXhs } from './XhsResolver';
+import { getAccountCookie } from './AccountStore';
 import { resolvedSpec } from '../providers/Provider';
-import { decodePayload, douyinExtractor, normalizeMediaUrl, safeTitle, DOUYIN_REFERER, DOUYIN_UA_DESKTOP, DOUYIN_UA_MEDIA } from './DouyinWeb';
+import {
+  DouyinPayload,
+  decodePayload,
+  douyinExtractor,
+  normalizeMediaUrl,
+  safeTitle,
+  DOUYIN_REFERER,
+  IESDOUYIN_REFERER,
+  DOUYIN_UA_DESKTOP,
+  DOUYIN_UA_MEDIA
+} from './DouyinWeb';
 
 const KUAISHOU_REFERER = 'https://v.kuaishou.com/';
+const TTWID_REGISTER_URL = 'https://ttwid.bytedance.com/ttwid/union/register/';
+const PLAY_RATIOS: string[] = ['1080p', '720p', '540p', '360p'];
+
+let cachedTtwid: string = '';
+
+class ProbedVideo {
+  url: string = '';
+  size: number = -1;
+}
+
+class TtwidRegisterBody {
+  redirect_url?: string;
+}
+
+class DouyinUrlNode {
+  uri?: string;
+  url_list?: string[];
+  urlList?: string[];
+}
+
+class DouyinRateNode {
+  play_addr?: DouyinUrlNode;
+  playAddr?: DouyinUrlNode;
+}
+
+class DouyinVideoNode {
+  vid?: string;
+  play_addr?: DouyinUrlNode;
+  playAddr?: DouyinUrlNode;
+  play_addr_h264?: DouyinUrlNode;
+  download_addr?: DouyinUrlNode;
+  downloadAddr?: DouyinUrlNode;
+  bit_rate?: DouyinRateNode[];
+  bitRateList?: DouyinRateNode[];
+}
+
+class DouyinImageNode {
+  url_list?: string[];
+  urlList?: string[];
+  download_url_list?: string[];
+  display_image?: DouyinUrlNode;
+  owner_watermark_image?: DouyinUrlNode;
+}
+
+class DouyinImagePostNode {
+  images?: DouyinImageNode[];
+}
+
+class DouyinRouterWork {
+  aweme_id?: string;
+  awemeId?: string;
+  desc?: string;
+  video?: DouyinVideoNode;
+  images?: DouyinImageNode[];
+  image_post_info?: DouyinImagePostNode;
+}
+
+class DouyinRouterRes {
+  item_list?: DouyinRouterWork[];
+  itemList?: DouyinRouterWork[];
+}
+
+class DouyinRouterPage {
+  videoInfoRes?: DouyinRouterRes;
+  video_info_res?: DouyinRouterRes;
+}
+
+class DouyinRouterRoot {
+  loaderData?: Record<string, DouyinRouterPage>;
+}
 
 function resolveRedirectLocation(baseUrl: string, location: string): string {
   const loc = location.trim();
@@ -33,6 +114,25 @@ function headerValue(headers: rcp.ResponseHeaders, name: string): string {
     }
   }
   return '';
+}
+
+function headerValues(headers: rcp.ResponseHeaders, name: string): string[] {
+  const low = name.toLowerCase();
+  const out: string[] = [];
+  const keys = Object.keys(headers);
+  for (const k of keys) {
+    if (k.toLowerCase() === low) {
+      const val = (headers as Record<string, Object>)[k];
+      if (Array.isArray(val)) {
+        for (const item of val) {
+          if (item !== undefined && item !== null) out.push(String(item));
+        }
+      } else if (val !== undefined && val !== null) {
+        out.push(String(val));
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -60,7 +160,6 @@ async function expand(url: string, site: MediaSite): Promise<string> {
         const rawLoc = headerValue(reply.headers, 'location');
         const next = resolveRedirectLocation(current, rawLoc);
         if (!next) break;
-        // 若被跳到含 redirectPath 参数的登录墙，优先还原出原始笔记地址（保留 xsec_token）
         const redirParam = /[?&]redirectPath=([^&#]+)/i.exec(next);
         if (redirParam && redirParam[1]) {
           try {
@@ -93,13 +192,15 @@ async function expand(url: string, site: MediaSite): Promise<string> {
   return current;
 }
 
-async function fetchPage(address: string, referer: string): Promise<string> {
+async function fetchPage(address: string, referer: string, cookie: string = ''): Promise<string> {
   const client = http.createHttp();
   try {
+    const reqHeaders: Record<string, string> = { 'User-Agent': DOUYIN_UA_MEDIA, 'Referer': referer };
+    if (cookie) reqHeaders['Cookie'] = cookie;
     const reply = await client.request(address, {
       method: http.RequestMethod.GET,
       expectDataType: http.HttpDataType.STRING,
-      header: { 'User-Agent': DOUYIN_UA_MEDIA, 'Referer': referer },
+      header: reqHeaders,
       connectTimeout: 10000,
       readTimeout: 15000,
       maxLimit: 4194304,
@@ -117,16 +218,185 @@ async function probeDouyinVideo(url: string): Promise<number> {
     const headers: rcp.RequestHeaders = { 'range': 'bytes=0-1', 'referer': DOUYIN_REFERER, 'user-agent': DOUYIN_UA_MEDIA };
     const reply = await session.fetch(new rcp.Request(url, 'GET', headers));
     if (reply.statusCode < 200 || reply.statusCode >= 300) return -1;
-    const type = String(reply.headers['content-type'] || '').toLowerCase();
+    const type = headerValue(reply.headers, 'content-type').toLowerCase();
     if (type.includes('text/html') || type.includes('json')) throw new Error('抖音返回的不是视频文件');
-    const range = /\/([0-9]+)\s*$/.exec(String(reply.headers['content-range'] || ''));
-    const raw = range ? range[1] : (reply.statusCode === 200 ? String(reply.headers['content-length'] || '') : '');
+    const contentRange = headerValue(reply.headers, 'content-range');
+    const range = /\/([0-9]+)\s*$/.exec(contentRange);
+    const raw = range ? range[1] : (reply.statusCode === 200 ? headerValue(reply.headers, 'content-length') : '');
     const n = Number(raw);
     return raw && Number.isSafeInteger(n) && n > 2 ? n : -1;
   } catch (e) {
     if (e instanceof Error && e.message.startsWith('抖音返回')) throw e;
     return -1;
   } finally { session.close(); }
+}
+
+/**
+ * 对齐安卓版 DouyinParser.probePlay：按 1080p -> 720p -> 540p -> 360p 探测 aweme/v1/play 无水印直链，
+ * 选取体积最大的一路真实 CDN 地址与文件字节数；探测不可用时返回 undefined 由调用方退回 play_addr。
+ */
+async function probeDouyinPlay(videoUri: string): Promise<ProbedVideo | undefined> {
+  if (!videoUri || !/^[A-Za-z0-9_-]{6,64}$/.test(videoUri)) return undefined;
+  const session = rcp.createSession();
+  let best: ProbedVideo | undefined = undefined;
+  try {
+    for (const ratio of PLAY_RATIOS) {
+      const playUrl = `https://aweme.snssdk.com/aweme/v1/play/?video_id=${encodeURIComponent(videoUri)}&ratio=${ratio}&line=0`;
+      try {
+        const headers: rcp.RequestHeaders = {
+          'range': 'bytes=0-1',
+          'referer': IESDOUYIN_REFERER,
+          'user-agent': DOUYIN_UA_MEDIA
+        };
+        const reply = await session.fetch(new rcp.Request(playUrl, 'GET', headers));
+        if (reply.statusCode < 200 || reply.statusCode >= 300) continue;
+        const ctype = headerValue(reply.headers, 'content-type').toLowerCase();
+        if (ctype.includes('text/html') || ctype.includes('json')) continue;
+        const range = /\/([0-9]+)\s*$/.exec(headerValue(reply.headers, 'content-range'));
+        const rawLen = range ? range[1] : headerValue(reply.headers, 'content-length');
+        const size = Number(rawLen);
+        if (!rawLen || !Number.isSafeInteger(size) || size <= 1024) continue;
+        const finalUrl = normalizeMediaUrl(reply.effectiveUrl ? reply.effectiveUrl.toString() : playUrl);
+        if (!mediaHostAllowed(finalUrl, MediaSite.Douyin)) continue;
+        if (!best || size > best.size) {
+          const item = new ProbedVideo();
+          item.url = finalUrl;
+          item.size = size;
+          best = item;
+        }
+      } catch (_) {
+        continue;
+      }
+    }
+  } finally {
+    session.close();
+  }
+  return best;
+}
+
+function extractTtwidFromCookies(setCookies: string[]): string {
+  for (const line of setCookies) {
+    const m = /(?:^|;\s*|\b)ttwid=([^;\s]+)/i.exec(line);
+    if (m && m[1]) return m[1];
+  }
+  return '';
+}
+
+async function registerDouyinTtwid(): Promise<string> {
+  const session = rcp.createSession({
+    requestConfiguration: {
+      transfer: { autoRedirect: false }
+    }
+  });
+  try {
+    const body = '{"region":"cn","aid":1768,"needFid":false,"service":"www.iesdouyin.com","union":true,"fid":""}';
+    const headers: rcp.RequestHeaders = {
+      'user-agent': DOUYIN_UA_MEDIA,
+      'referer': IESDOUYIN_REFERER,
+      'content-type': 'application/json'
+    };
+    const req = new rcp.Request(TTWID_REGISTER_URL, 'POST', headers, body);
+    const resp = await session.fetch(req);
+    if (resp.statusCode < 200 || resp.statusCode >= 300) return '';
+    let ttwid = extractTtwidFromCookies(headerValues(resp.headers, 'set-cookie'));
+    const rawBody = resp.toString() || '';
+    if (rawBody) {
+      try {
+        const parsed = JSON.parse(rawBody) as TtwidRegisterBody;
+        if (parsed.redirect_url && /^https?:\/\//i.test(parsed.redirect_url)) {
+          const cbResp = await session.fetch(new rcp.Request(normalizeMediaUrl(parsed.redirect_url), 'GET', {
+            'user-agent': DOUYIN_UA_MEDIA,
+            'referer': IESDOUYIN_REFERER
+          }));
+          const cbTtwid = extractTtwidFromCookies(headerValues(cbResp.headers, 'set-cookie'));
+          if (cbTtwid) ttwid = cbTtwid;
+        }
+      } catch (_) {}
+    }
+    return ttwid;
+  } catch (_) {
+    return '';
+  } finally {
+    session.close();
+  }
+}
+
+function firstNodeUrl(node: DouyinUrlNode | undefined): string {
+  if (!node) return '';
+  const list = node.url_list || node.urlList;
+  if (!Array.isArray(list)) return '';
+  for (const u of list) {
+    if (typeof u === 'string' && u.trim() && !u.includes('.m3u8')) return u.trim();
+  }
+  return list.length > 0 && typeof list[0] === 'string' ? list[0].trim() : '';
+}
+
+/**
+ * 对齐安卓版 DouyinParser.fetchWorkData：当隐藏 WebView 超时或未取到媒体时，
+ * 回退请求 iesdouyin 分享页 SSR 的 window._ROUTER_DATA（自动注册/刷新匿名 ttwid）。
+ */
+async function fetchDouyinShareFallback(id: string, type: string): Promise<DouyinPayload | undefined> {
+  if (!id) return undefined;
+  const shareUrl = `https://www.iesdouyin.com/share/${type}/${id}/`;
+  const userCookie = getAccountCookie('douyin');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt === 1) cachedTtwid = '';
+    if (!cachedTtwid) cachedTtwid = await registerDouyinTtwid();
+    const cookieParts: string[] = [];
+    if (cachedTtwid) cookieParts.push(`ttwid=${cachedTtwid}`);
+    if (userCookie) cookieParts.push(userCookie);
+    try {
+      const html = await fetchPage(shareUrl, IESDOUYIN_REFERER, cookieParts.join('; '));
+      const routerText = inlineObject(html, 'window._ROUTER_DATA');
+      if (!routerText) continue;
+      const router = JSON.parse(routerText) as DouyinRouterRoot;
+      const ld = router.loaderData;
+      if (!ld) continue;
+      let work: DouyinRouterWork | undefined = undefined;
+      for (const k of Object.keys(ld)) {
+        const page = ld[k];
+        const res = page?.videoInfoRes || page?.video_info_res;
+        const list = res?.item_list || res?.itemList;
+        if (Array.isArray(list) && list.length > 0 && list[0]) {
+          work = list[0];
+          break;
+        }
+      }
+      if (!work) continue;
+      const out = new DouyinPayload();
+      out.id = String(work.aweme_id || work.awemeId || id);
+      out.title = typeof work.desc === 'string' ? work.desc : '';
+      const rawImgs = (work.images && work.images.length > 0) ? work.images : (work.image_post_info?.images || []);
+      if (Array.isArray(rawImgs) && rawImgs.length > 0) {
+        for (const img of rawImgs) {
+          let u = firstNodeUrl(img);
+          if (!u && img.display_image) u = firstNodeUrl(img.display_image);
+          if (!u && img.owner_watermark_image) u = firstNodeUrl(img.owner_watermark_image);
+          if (!u && Array.isArray(img.download_url_list) && img.download_url_list.length > 0) {
+            u = String(img.download_url_list[0] || '');
+          }
+          if (u) out.images.push(u);
+        }
+      }
+      if (out.images.length === 0 && work.video) {
+        const playNode = work.video.play_addr || work.video.playAddr;
+        out.videoUri = (playNode?.uri && !playNode.uri.startsWith('http')) ? playNode.uri : (work.video.vid || '');
+        let vUrl = firstNodeUrl(playNode) || firstNodeUrl(work.video.play_addr_h264) || firstNodeUrl(work.video.download_addr || work.video.downloadAddr);
+        const rates = work.video.bit_rate || work.video.bitRateList;
+        if (!vUrl && Array.isArray(rates)) {
+          for (const r of rates) {
+            const c = firstNodeUrl(r.play_addr || r.playAddr);
+            if (c) { vUrl = c; break; }
+          }
+        }
+        if (vUrl) out.video = vUrl.replace('/playwm/', '/play/');
+      }
+      if (out.images.length > 0 || out.video || out.videoUri) return out;
+    } catch (_) {
+      continue;
+    }
+  }
+  return undefined;
 }
 
 function imageExt(url: string): string {
@@ -146,15 +416,39 @@ async function resolveDouyin(input: LinkInput): Promise<TransferSpec[]> {
       id = videoId(targetUrl, MediaSite.Douyin);
     } catch (_) { id = ''; }
   }
-  // 与安卓版 YunX DouyinParser 一致：只用提取出的干净 ID 重拼无埋点地址 www.douyin.com/{note|video}/{id}；
-  // 短链展开失败时退回原短链让隐藏页跟随跳转。
   const type = /\/(?:share\/|m\/)?note\//i.test(targetUrl) ? 'note' : 'video';
-  const page = id ? 'https://www.douyin.com/' + type + '/' + id : targetUrl;
-  const payload = decodePayload(await run(page));
-  if (payload.error) throw new Error('抖音页面脚本出错，请稍后重试');
+  const desktopPage = id ? `https://www.douyin.com/${type}/${id}` : targetUrl;
+  const mobilePage = id ? `https://m.douyin.com/share/${type}/${id}` : undefined;
+
+  let payload: DouyinPayload | undefined = undefined;
+  let webError = '';
+  try {
+    payload = decodePayload(await run(desktopPage, mobilePage));
+    if (payload.error === 'not_found') {
+      throw new Error('抖音作品不存在或已被作者删除');
+    }
+    if (payload.error) {
+      webError = '抖音页面脚本执行异常';
+      payload = undefined;
+    }
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : '';
+    if (msg.includes('不存在或已被作者删除')) throw e;
+    webError = msg;
+  }
+
+  if ((!payload || (payload.images.length === 0 && !payload.video && !payload.videoUri)) && id) {
+    const fallback = await fetchDouyinShareFallback(id, type);
+    if (fallback) payload = fallback;
+  }
+
+  if (!payload) {
+    throw new Error(webError || '抖音解析超时，若遇平台风控可在「账号」页登录抖音后重试');
+  }
   if (!id && /^[0-9]{10,24}$/.test(payload.id)) id = payload.id;
   if (!id) throw new Error('抖音未识别到作品 ID');
   if (id && payload.id && payload.id !== id) throw new Error('抖音页面返回的作品与链接不一致');
+
   const base = safeTitle(payload.title, 'douyin_' + id);
   const out: TransferSpec[] = [];
   if (payload.images.length > 0) {
@@ -168,8 +462,19 @@ async function resolveDouyin(input: LinkInput): Promise<TransferSpec[]> {
     if (out.length === 0) throw new Error('抖音图集没有可用的图片地址');
     return out;
   }
+
+  if (payload.videoUri) {
+    const bestPlay = await probeDouyinPlay(payload.videoUri);
+    if (bestPlay) {
+      out.push(resolvedSpec(input, bestPlay.url, 'douyin', base + '.mp4', bestPlay.size, 'douyin:' + id));
+      return out;
+    }
+  }
+
   const video = normalizeMediaUrl(payload.video);
-  if (!video) throw new Error('抖音页面没有给出视频地址（可能需要登录或作品已删除）');
+  if (!video) {
+    throw new Error(webError || '抖音页面未返回视频地址（可能需要先在「账号」页登录抖音，或作品已删除）');
+  }
   if (!mediaHostAllowed(video, MediaSite.Douyin)) throw new Error('抖音视频地址来自未知域名，已拒绝');
   const size = await probeDouyinVideo(video);
   out.push(resolvedSpec(input, video, 'douyin', base + '.mp4', size, 'douyin:' + id));
@@ -191,7 +496,7 @@ async function resolveKuaishou(input: LinkInput): Promise<TransferSpec[]> {
     try {
       const headHeaders: rcp.RequestHeaders = { 'user-agent': DOUYIN_UA_MEDIA, 'referer': KUAISHOU_REFERER };
       const reply = await session.fetch(new rcp.Request(cleanUrl, 'HEAD', headHeaders));
-      const rawSize = String(reply.headers['content-length'] || '');
+      const rawSize = headerValue(reply.headers, 'content-length');
       const n = Number(rawSize);
       if (reply.statusCode >= 200 && reply.statusCode < 300 && rawSize && Number.isSafeInteger(n) && n > 0) size = n;
     } catch (_) { size = -1; }
