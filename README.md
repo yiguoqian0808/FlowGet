@@ -5,7 +5,8 @@
 ## 内测体验与官方交流
 
 - **华为官方内测直达页（GitHub Pages）**：https://yiguoqian0808.github.io/FlowGet/
-- **官方内测交流 QQ 群**：`1140143559`（获取最新华为应用市场内部测试邀请链接与版本更新）
+- **华为应用市场官方邀测直链**：https://appgallery.huawei.com/link/invite-test-wap?taskId=19535aa56656406d27c940f3c1fbd87d&invitationCode=NqF6bJSxI8
+- **官方内测交流 QQ 群**：`1140143559`（获取最新批次华为应用市场内部测试邀请与版本更新）
 - **作者联系**：QQ `2710920337` / 邮箱 `ygq8@outlook.com`
 
 ## 当前可验收范围
