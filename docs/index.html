@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>FlowGet · 鸿蒙原生链接解析与高速下载器（官方内测）</title>
+  <meta name="description" content="FlowGet 是专为 HarmonyOS NEXT 手机、平板、2in1 开发的原生链接解析与多线程高速下载器，零广告公益项目。" />
+  <style>
+    :root {
+      --bg: #070b14;
+      --card: rgba(18, 25, 42, 0.86);
+      --border: rgba(96, 165, 250, 0.24);
+      --accent: #2563eb;
+      --accent-glow: #38bdf8;
+      --green: #34d399;
+      --ink: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at 20% 10%, rgba(37, 99, 235, 0.25), transparent 45%),
+                  radial-gradient(circle at 82% 28%, rgba(6, 182, 212, 0.18), transparent 42%),
+                  var(--bg);
+      color: var(--ink);
+      min-height: 100vh;
+      line-height: 1.6;
+      padding: 24px 16px 48px;
+    }
+    .wrap { max-width: 560px; margin: 0 auto; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 14px; border-radius: 999px;
+      background: rgba(30, 58, 138, 0.45);
+      border: 1px solid rgba(96, 165, 250, 0.4);
+      color: #bfdbfe; font-size: 13px; font-weight: 600;
+      margin-bottom: 18px;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
+    .hero { text-align: center; padding: 12px 0 22px; }
+    .logo {
+      width: 76px; height: 76px; margin: 0 auto 14px;
+      border-radius: 20px;
+      background: linear-gradient(135deg, #4f46e5, #0ea5e9 65%, #14b8a6);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 30px; font-weight: 800; color: #fff;
+      box-shadow: 0 12px 32px rgba(37, 99, 235, 0.45), inset 0 1px 1px rgba(255,255,255,0.4);
+    }
+    h1 { font-size: 30px; font-weight: 800; letter-spacing: -0.5px; margin-bottom: 8px; }
+    .sub { color: var(--muted); font-size: 15px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 20px;
+      margin-top: 16px;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+    }
+    .btn {
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      width: 100%; height: 52px; border-radius: 16px; border: none;
+      font-size: 16px; font-weight: 700; cursor: pointer; text-decoration: none;
+      transition: transform 0.14s ease, box-shadow 0.14s ease, opacity 0.14s ease;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-primary {
+      background: linear-gradient(135deg, #2563eb, #0284c7);
+      color: #fff;
+      box-shadow: 0 8px 24px rgba(37, 99, 235, 0.45);
+    }
+    .btn-secondary {
+      margin-top: 12px;
+      background: rgba(30, 41, 59, 0.9);
+      color: #e2e8f0;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+    }
+    .hint {
+      margin-top: 12px; padding: 12px 14px; border-radius: 14px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      font-size: 13px; color: #cbd5e1;
+      display: none;
+    }
+    .hint.show { display: block; }
+    .section-title { font-size: 16px; font-weight: 700; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
+    .steps { list-style: none; display: flex; flex-direction: column; gap: 12px; }
+    .steps li { display: flex; gap: 12px; align-items: flex-start; font-size: 14px; color: #cbd5e1; }
+    .step-num {
+      flex-shrink: 0; width: 24px; height: 24px; border-radius: 8px;
+      background: rgba(37, 99, 235, 0.28); border: 1px solid rgba(96, 165, 250, 0.45);
+      color: #93c5fd; font-size: 12px; font-weight: 700;
+      display: flex; align-items: center; justify-content: center; margin-top: 1px;
+    }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .feat {
+      padding: 12px; border-radius: 14px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(71, 85, 105, 0.32);
+    }
+    .feat b { display: block; font-size: 14px; color: #f1f5f9; margin-bottom: 4px; }
+    .feat span { font-size: 12px; color: var(--muted); }
+    .contact-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 12px; border-radius: 12px;
+      background: rgba(15, 23, 42, 0.75);
+      margin-top: 8px; font-size: 13px;
+    }
+    .contact-row button {
+      background: rgba(37, 99, 235, 0.24); color: #93c5fd;
+      border: 1px solid rgba(96, 165, 250, 0.35);
+      border-radius: 8px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+    }
+    .footer {
+      text-align: center; margin-top: 22px; font-size: 12px; color: #64748b;
+    }
+    .footer a { color: #93c5fd; text-decoration: none; }
+    .toast {
+      position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%) translateY(20px);
+      background: rgba(16, 185, 129, 0.95); color: #fff;
+      padding: 10px 20px; border-radius: 999px; font-size: 14px; font-weight: 600;
+      opacity: 0; pointer-events: none; transition: all 0.22s ease;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hero">
+      <div class="badge"><span class="dot"></span>HarmonyOS NEXT 原生开发 · v1.1.1</div>
+      <div class="logo">FG</div>
+      <h1>FlowGet</h1>
+      <p class="sub">鸿蒙原生链接解析与多线程高速下载器 · 纯净免费零广告</p>
+    </div>
+
+    <div class="card">
+      <button id="inviteBtn" class="btn btn-primary">领取华为官方内测邀请（直接安装）</button>
+      <button id="copyQqBtn" class="btn btn-secondary">复制官方交流 QQ 群：1140143559</button>
+      <div id="inviteHint" class="hint">
+        当前批次华为官方内测链接请前往 <b>官方交流 QQ 群（1140143559）</b> 群公告直接领取（已为你自动复制群号）。
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-title">核心能力</div>
+      <div class="grid">
+        <div class="feat">
+          <b>无水印原画直存</b>
+          <span>自动剥离分享口令埋点，一键保存社交平台高清图片与视频</span>
+        </div>
+        <div class="feat">
+          <b>网盘多线程提速</b>
+          <span>官方网页登录直连，支持 1~512 线程并发与实时网速监控</span>
+        </div>
+        <div class="feat">
+          <b>直存系统下载目录</b>
+          <span>文件直接保存至系统 Download/FlowGet，支持应用内管理</span>
+        </div>
+        <div class="feat">
+          <b>多端暗夜光感</b>
+          <span>鸿蒙手机 / 平板 / 2in1 统一适配，支持华为账号历史同步</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-title">华为官方内测安装步骤</div>
+      <ol class="steps">
+        <li><span class="step-num">1</span><span>点击上方按钮打开华为官方内部测试链接，登录你的华为账号并点击「接受邀请」。</span></li>
+        <li><span class="step-num">2</span><span>系统将自动跳转至华为应用市场并弹出 FlowGet 安装页面，点击安装即可。</span></li>
+        <li><span class="step-num">3</span><span>如遇当前内测名额已满或链接更新，请加入官方交流 QQ 群获取最新批次邀请。</span></li>
+      </ol>
+    </div>
+
+    <div class="card">
+      <div class="section-title">交流与反馈</div>
+      <div class="contact-row">
+        <span>官方交流 QQ 群：<b>1140143559</b></span>
+        <button onclick="copyText('1140143559', '官方交流 QQ 群')">复制</button>
+      </div>
+      <div class="contact-row">
+        <span>作者 QQ：<b>2710920337</b></span>
+        <button onclick="copyText('2710920337', '作者 QQ')">复制</button>
+      </div>
+      <div class="contact-row">
+        <span>反馈邮箱：<b>ygq8@outlook.com</b></span>
+        <button onclick="copyText('ygq8@outlook.com', '邮箱')">复制</button>
+      </div>
+    </div>
+
+    <div class="footer">
+      <p>仅用于有合法访问授权的个人/公开资源下载，遵守各平台服务限制。</p>
+      <p style="margin-top:6px;">
+        <a href="https://github.com/yiguoqian0808/FlowGet" target="_blank" rel="noopener">GitHub 项目仓库</a>
+        · 原创内容采用 CC BY-NC-SA 4.0 许可协议
+      </p>
+    </div>
+  </div>
+
+  <div id="toast" class="toast">已复制到剪贴板</div>
+
+  <script>
+    // =========================================================================
+    // 将你最新的华为 AGC 官方内部测试邀请链接粘贴到下方引号内，保存推送后全网自动生效：
+    // 例如：const BETA_INVITE_URL = 'https://appgallery.huawei.com/...';
+    // =========================================================================
+    const BETA_INVITE_URL = '';
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+    }
+
+    function copyText(text, label) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast('已复制' + label + '：' + text))
+          .catch(() => fallbackCopy(text, label));
+      } else {
+        fallbackCopy(text, label);
+      }
+    }
+
+    function fallbackCopy(text, label) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('已复制' + label + '：' + text);
+      } catch (e) {
+        showToast('请手动复制：' + text);
+      }
+      document.body.removeChild(ta);
+    }
+
+    document.getElementById('inviteBtn').addEventListener('click', function () {
+      if (BETA_INVITE_URL && /^https?:\/\//i.test(BETA_INVITE_URL.trim())) {
+        window.location.href = BETA_INVITE_URL.trim();
+      } else {
+        document.getElementById('inviteHint').classList.add('show');
+        copyText('1140143559', '官方交流 QQ 群');
+      }
+    });
+
+    document.getElementById('copyQqBtn').addEventListener('click', function () {
+      copyText('1140143559', '官方交流 QQ 群');
+    });
+  </script>
+</body>
+</html>
