@@ -57,9 +57,7 @@ class DouyinVideoNode {
   bitRateList?: DouyinRateNode[];
 }
 
-class DouyinImageNode {
-  url_list?: string[];
-  urlList?: string[];
+class DouyinImageNode extends DouyinUrlNode {
   download_url_list?: string[];
   display_image?: DouyinUrlNode;
   owner_watermark_image?: DouyinUrlNode;
@@ -124,7 +122,9 @@ function headerValues(headers: rcp.ResponseHeaders, name: string): string[] {
     if (k.toLowerCase() === low) {
       const val = (headers as Record<string, Object>)[k];
       if (Array.isArray(val)) {
-        for (const item of val) {
+        const arr = val as Object[];
+        for (let i = 0; i < arr.length; i++) {
+          const item = arr[i];
           if (item !== undefined && item !== null) out.push(String(item));
         }
       } else if (val !== undefined && val !== null) {
@@ -433,7 +433,7 @@ async function resolveDouyin(input: LinkInput): Promise<TransferSpec[]> {
     }
   } catch (e) {
     const msg = e instanceof Error ? e.message : '';
-    if (msg.includes('不存在或已被作者删除')) throw e;
+    if (msg.includes('不存在或已被作者删除')) throw new Error(msg);
     webError = msg;
   }
 
