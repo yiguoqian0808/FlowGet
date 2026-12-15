@@ -12,7 +12,7 @@ import { Tokens as T, ThemePalette, palette } from '../design/Tokens';
 import { LiquidButton } from '../design/LiquidButton';
 import { setDouyinExtractor, pollStatus, DOUYIN_HOOK_JS, DOUYIN_READY_JS, DOUYIN_EXTRACT_JS, DOUYIN_DIAG_JS, DOUYIN_TIMEOUT_MS, DOUYIN_SWITCH_MOBILE_MS } from '../platform/DouyinWeb';
 import { ACCOUNT_OPTIONS, AccountOption, findAccountOption, mergeCookieStrings, isCookieComplete, hasCookieKey, initAccounts, getAccountCookie, hasAccountCookie, setAccountCookie, clearAccountCookie } from '../platform/AccountStore';
-import { initHuaweiAccount, isHuaweiSignedIn, maskedHuaweiId, getHuaweiAccount, signInHuawei, signOutHuawei } from '../platform/HuaweiAccount';
+import { initHuaweiAccount, isHuaweiSignedIn, maskedHuaweiId, getHuaweiAccount, getHuaweiAvatarSource, signInHuawei, signOutHuawei } from '../platform/HuaweiAccount';
 import {
   initPasteboardWatcher,
   isAutoClipboardEnabled,
@@ -83,7 +83,11 @@ struct Index {
   @State maxThreads: number = 3;
   @State hwSignedIn: boolean = false;
   @State hwUserLabel: string = '';
+  @State hwNickName: string = '';
+  @State hwAvatarSrc: string = '';
+  @State hwProfileAuth: boolean = false;
   @State hwSyncedLabel: string = '';
+  @State hwLoginConfirmOpen: boolean = false;
   @State clipOpen: boolean = false;
   @State clipText: string = '';
   @State clipCount: number = 0;
@@ -188,9 +192,13 @@ struct Index {
   }
 
   private refreshHuaweiState(): void {
+    const acc = getHuaweiAccount();
     this.hwSignedIn = isHuaweiSignedIn();
     this.hwUserLabel = maskedHuaweiId();
-    const synced = getHuaweiAccount().lastSyncedAt;
+    this.hwNickName = acc.nickName;
+    this.hwAvatarSrc = getHuaweiAvatarSource();
+    this.hwProfileAuth = acc.profileAuthorized;
+    const synced = acc.lastSyncedAt;
     this.hwSyncedLabel = synced > 0 ? '上次同步 ' + this.formatTime(synced) : '尚未同步';
   }
 
@@ -554,19 +562,30 @@ struct Index {
     }
   }
 
+  private requestHuaweiLogin(): void {
+    if (!this.hostContext || this.busy) return;
+    this.hwLoginConfirmOpen = true;
+  }
+
   private async loginHuawei(): Promise<void> {
     if (!this.hostContext || this.busy) return;
+    this.hwLoginConfirmOpen = false;
     this.busy = true;
     try {
       const profile = await signInHuawei(this.hostContext);
       this.refreshHuaweiState();
+      const displayName = profile.nickName || maskedHuaweiId();
       if (this.service) {
         const count = await this.service.syncHistoryWithAccount(profile.unionId);
         this.syncLocalLists();
         this.refreshHuaweiState();
-        this.setNotice(`华为账号已登录，已同步 ${count} 条下载记录`, false);
+        if (profile.profileAuthorized) {
+          this.setNotice(`华为账号已登录（${displayName}），已同步 ${count} 条下载记录`, false);
+        } else {
+          this.setNotice(`华为账号已登录并同步 ${count} 条记录（AGC 暂未开通头像/昵称权限，已使用基础账号登录）`, false);
+        }
       } else {
-        this.setNotice('华为账号登录成功', false);
+        this.setNotice(profile.profileAuthorized ? `华为账号已登录（${displayName}）` : '华为账号登录成功', false);
       }
     } catch (e) {
       this.setNotice((e as Error).message || '华为账号登录失败', true);
@@ -632,9 +651,9 @@ struct Index {
   }
 
   private async logoutHuawei(): Promise<void> {
-    await signOutHuawei();
+    await signOutHuawei(this.hostContext);
     this.refreshHuaweiState();
-    this.setNotice('已退出华为账号', false);
+    this.setNotice('已退出华为账号（本地下载历史已保留）', false);
   }
 
   private jumpDownloads(filterIndex: number): void {
@@ -1695,8 +1714,50 @@ struct Index {
               .borderRadius(999);
           }.width('100%');
           if (this.hwSignedIn) {
-            Text(`账号：${this.hwUserLabel} · ${this.hwSyncedLabel}`).fontSize(12).fontColor(this.c().muted);
-            Text(`同步内容：下载历史（当前共 ${this.historyList.length} 条记录）`).fontSize(12).fontColor(this.c().accent);
+            Row({ space: 12 }) {
+              if (this.hwAvatarSrc) {
+                Image(this.hwAvatarSrc)
+                  .width(48).height(48).borderRadius(24)
+                  .objectFit(ImageFit.Cover)
+                  .backgroundColor(this.c().surfaceAlt)
+                  .border({ width: 1, color: this.c().cardBorder })
+                  .onError(() => { this.hwAvatarSrc = ''; });
+              } else {
+                Stack({ alignContent: Alignment.Center }) {
+                  Text(this.hwNickName ? this.hwNickName.substring(0, 1) : '华')
+                    .fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().accent);
+                }.width(48).height(48).borderRadius(24)
+                  .backgroundColor(this.c().progress)
+                  .border({ width: 1, color: this.c().cardBorder });
+              }
+              Column({ space: 3 }) {
+                Text(this.hwNickName || '华为账号用户')
+                  .fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.c().ink)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                Text(`ID：${this.hwUserLabel}`)
+                  .fontSize(12).fontColor(this.c().muted)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                Text(`${this.hwSyncedLabel} · 共 ${this.historyList.length} 条下载记录`)
+                  .fontSize(12).fontColor(this.c().accent)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+              }.alignItems(HorizontalAlign.Start).layoutWeight(1);
+            }.width('100%').alignItems(VerticalAlign.Center);
+            if (!this.hwNickName && !this.hwAvatarSrc) {
+              LiquidButton({
+                label: '授权获取头像与昵称',
+                bgColor: this.c().surfaceAlt,
+                fgColor: this.c().accent,
+                rimColor: this.c().cardBorder,
+                shadowColor: this.c().cardShadow,
+                primary: false,
+                disabled: this.busy,
+                btnHeight: 36,
+                btnRadius: 10,
+                fontSize: 12,
+                btnWidth: '100%',
+                onTap: () => { this.requestHuaweiLogin(); }
+              });
+            }
             Row({ space: 8 }) {
               LiquidButton({
                 label: '同步下载历史',
@@ -1738,10 +1799,10 @@ struct Index {
               });
             }
           } else {
-            Text('登录华为账号后，自动关联并同步你的下载历史记录（支持在系统下载目录合并备份）。')
+            Text('登录华为账号后，将展示你的头像、昵称与账号 ID，并自动关联同步下载历史记录（支持在系统下载目录合并备份）。')
               .fontSize(12).fontColor(this.c().muted).lineHeight(18);
             LiquidButton({
-              label: '华为账号一键登录',
+              label: '华为账号登录',
               bgColor: this.c().accent,
               fgColor: '#FFFFFF',
               rimColor: this.c().cardBorder,
@@ -1752,7 +1813,7 @@ struct Index {
               btnRadius: T.radiusSm,
               fontSize: 14,
               btnWidth: '100%',
-              onTap: () => { this.loginHuawei(); }
+              onTap: () => { this.requestHuaweiLogin(); }
             });
           }
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radius)
@@ -2188,6 +2249,64 @@ struct Index {
     }.width('100%').height('100%')
   }
 
+  @Builder huaweiLoginConfirmModal() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column().width('100%').height('100%').backgroundColor('#80000000')
+        .onClick(() => { this.hwLoginConfirmOpen = false; });
+      Column({ space: 14 }) {
+        Text('华为账号登录授权确认').fontSize(17).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
+        Text('即将拉起华为账号官方授权页面，申请以下信息：')
+          .fontSize(13).fontColor(this.c().muted).lineHeight(19);
+        Column({ space: 6 }) {
+          Text('• 华为账号唯一标识（UnionID）：用于关联并合并你的下载历史记录，与旧版已同步数据完全兼容。')
+            .fontSize(12).fontColor(this.c().ink).lineHeight(18);
+          Text('• 华为账号头像与昵称：仅用于在设置页展示你的账号信息，不上传第三方服务器。')
+            .fontSize(12).fontColor(this.c().ink).lineHeight(18);
+        }.alignItems(HorizontalAlign.Start).padding(12).width('100%')
+          .backgroundColor(this.c().surfaceAlt).borderRadius(T.radiusSm)
+          .border({ width: 1, color: this.c().cardBorder });
+        Row({ space: 12 }) {
+          LiquidButton({
+            label: '取消',
+            bgColor: this.c().surfaceAlt,
+            fgColor: this.c().ink,
+            rimColor: this.c().cardBorder,
+            shadowColor: this.c().cardShadow,
+            primary: false,
+            btnHeight: 44,
+            btnRadius: T.radiusSm,
+            fontSize: 14,
+            btnWidth: '100%',
+            onTap: () => { this.hwLoginConfirmOpen = false; }
+          }).layoutWeight(1);
+          LiquidButton({
+            label: '确认授权并登录',
+            bgColor: this.c().accent,
+            fgColor: '#FFFFFF',
+            rimColor: this.c().cardBorder,
+            shadowColor: this.c().accentShadow,
+            primary: true,
+            disabled: this.busy,
+            btnHeight: 44,
+            btnRadius: T.radiusSm,
+            fontSize: 14,
+            btnWidth: '100%',
+            onTap: () => { this.loginHuawei(); }
+          }).layoutWeight(2);
+        }.width('100%');
+      }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
+        .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
+        .border({ width: 1, color: this.c().cardBorder })
+        .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
+        .borderRadius(T.radius)
+        .visualEffect(
+          new hdsEffect.HdsEffectBuilder()
+            .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+            .buildEffect()
+        );
+    }.width('100%').height('100%')
+  }
+
   @Builder body() {
     Column() {
       if (this.notice) {
@@ -2267,6 +2386,7 @@ struct Index {
         .onAreaChange((oldArea: Area, newArea: Area) => { this.wide = Number(newArea.width) >= 720; })
       if (this.dyActive) { this.douyinProbe(); }
       if (this.clipOpen) { this.clipModal(); }
+      if (this.hwLoginConfirmOpen) { this.huaweiLoginConfirmModal(); }
       if (this.loginOpen) { this.loginSheet(); }
       if (this.loginConfirmOpen) { this.cookieConfirmModal(); }
       if (this.contactOpen) { this.contactModal(); }
