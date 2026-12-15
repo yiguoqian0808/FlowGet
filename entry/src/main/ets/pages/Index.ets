@@ -13,6 +13,7 @@ import { LiquidButton } from '../design/LiquidButton';
 import { setDouyinExtractor, pollStatus, DOUYIN_HOOK_JS, DOUYIN_READY_JS, DOUYIN_EXTRACT_JS, DOUYIN_DIAG_JS, DOUYIN_TIMEOUT_MS, DOUYIN_SWITCH_MOBILE_MS } from '../platform/DouyinWeb';
 import { ACCOUNT_OPTIONS, AccountOption, findAccountOption, mergeCookieStrings, isCookieComplete, hasCookieKey, initAccounts, getAccountCookie, hasAccountCookie, setAccountCookie, clearAccountCookie } from '../platform/AccountStore';
 import { initHuaweiAccount, isHuaweiSignedIn, maskedHuaweiId, getHuaweiAccount, getHuaweiAvatarSource, signInHuawei, signOutHuawei } from '../platform/HuaweiAccount';
+import { isCloudConfigured, getCloudStatusHint } from '../platform/CloudSync';
 import {
   initPasteboardWatcher,
   isAutoClipboardEnabled,
@@ -87,6 +88,8 @@ struct Index {
   @State hwAvatarSrc: string = '';
   @State hwProfileAuth: boolean = false;
   @State hwSyncedLabel: string = '';
+  @State hwCloudReady: boolean = false;
+  @State hwCloudHint: string = '';
   @State hwLoginConfirmOpen: boolean = false;
   @State clipOpen: boolean = false;
   @State clipText: string = '';
@@ -198,6 +201,8 @@ struct Index {
     this.hwNickName = acc.nickName;
     this.hwAvatarSrc = getHuaweiAvatarSource();
     this.hwProfileAuth = acc.profileAuthorized;
+    this.hwCloudReady = isCloudConfigured();
+    this.hwCloudHint = getCloudStatusHint();
     const synced = acc.lastSyncedAt;
     this.hwSyncedLabel = synced > 0 ? '上次同步 ' + this.formatTime(synced) : '尚未同步';
   }
@@ -576,13 +581,13 @@ struct Index {
       this.refreshHuaweiState();
       const displayName = profile.nickName || maskedHuaweiId();
       if (this.service) {
-        const count = await this.service.syncHistoryWithAccount(profile.unionId);
+        const report = await this.service.syncHistoryWithAccount(profile.unionId);
         this.syncLocalLists();
         this.refreshHuaweiState();
-        if (profile.profileAuthorized) {
-          this.setNotice(`华为账号已登录（${displayName}），已同步 ${count} 条下载记录`, false);
+        if (report.cloudSynced) {
+          this.setNotice(`华为账号已登录（${displayName}），云端已同步 ${report.total} 条记录（上传 ${report.uploaded} / 拉取 ${report.downloaded}）`, false);
         } else {
-          this.setNotice(`华为账号已登录并同步 ${count} 条记录（AGC 暂未开通头像/昵称权限，已使用基础账号登录）`, false);
+          this.setNotice(`华为账号已登录（${displayName}），本机已保留 ${report.total} 条记录；${report.hint}`, false);
         }
       } else {
         this.setNotice(profile.profileAuthorized ? `华为账号已登录（${displayName}）` : '华为账号登录成功', false);
@@ -600,10 +605,14 @@ struct Index {
     if (!uid) { this.setNotice('请先登录华为账号', true); return; }
     this.busy = true;
     try {
-      const count = await this.service.syncHistoryWithAccount(uid);
+      const report = await this.service.syncHistoryWithAccount(uid);
       this.syncLocalLists();
       this.refreshHuaweiState();
-      this.setNotice(`下载记录同步完成（共 ${count} 条）`, false);
+      if (report.cloudSynced) {
+        this.setNotice(`华为云同步完成（共 ${report.total} 条，上传 ${report.uploaded} / 拉取 ${report.downloaded}）`, false);
+      } else {
+        this.setNotice(`本机已整理 ${report.total} 条记录；${report.hint}`, true);
+      }
     } catch (e) {
       this.setNotice((e as Error).message || '同步失败', true);
     } finally {
@@ -1742,6 +1751,8 @@ struct Index {
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
               }.alignItems(HorizontalAlign.Start).layoutWeight(1);
             }.width('100%').alignItems(VerticalAlign.Center);
+            Text(this.hwCloudReady ? '同步引擎：华为云数据库（Cloud DB · 跨设备实时同步）' : `同步状态：${this.hwCloudHint}`)
+              .fontSize(11).fontColor(this.hwCloudReady ? this.c().success : this.c().muted).lineHeight(16);
             if (!this.hwNickName && !this.hwAvatarSrc) {
               LiquidButton({
                 label: '授权获取头像与昵称',
@@ -1799,7 +1810,7 @@ struct Index {
               });
             }
           } else {
-            Text('登录华为账号后，将展示你的头像、昵称与账号 ID，并自动关联同步下载历史记录（支持在系统下载目录合并备份）。')
+            Text('登录华为账号后，将展示你的头像、昵称与账号 ID，并通过华为云数据库跨设备同步下载历史记录（同时保留本机离线备份）。')
               .fontSize(12).fontColor(this.c().muted).lineHeight(18);
             LiquidButton({
               label: '华为账号登录',

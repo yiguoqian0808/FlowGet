@@ -16,3 +16,4 @@ local.properties
 *.log
 
 .sign/
+agconnect-services.json

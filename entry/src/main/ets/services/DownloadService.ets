@@ -10,10 +10,19 @@ import { LocalStorage } from '../platform/LocalStorage';
 import { AgentEngine } from '../platform/AgentEngine';
 import { LiveProgress } from '../platform/LiveProgress';
 import { getHuaweiAccount, markHuaweiSynced } from '../platform/HuaweiAccount';
+import { syncHistoryWithCloudDB } from '../platform/CloudSync';
 import { util } from '@kit.ArkTS';
 
 const SYNC_FILE = 'flowget-history-sync.json';
 const SETTINGS_PREF = 'flowget_settings';
+
+export class HistorySyncReport {
+  total: number = 0;
+  cloudSynced: boolean = false;
+  uploaded: number = 0;
+  downloaded: number = 0;
+  hint: string = '';
+}
 
 class SpeedSample {
   bytes: number = 0;
@@ -388,12 +397,12 @@ export class DownloadService {
     } finally { this.locked = false; }
   }
 
-  /** 将下载历史与当前华为账号关联，并与下载目录下的同步文件合并。 */
-  async syncHistoryWithAccount(unionId: string): Promise<number> {
+  /** 将下载历史与当前华为账号关联，并与旧版本地同步文件及华为云数据库进行三方无损合并。 */
+  async syncHistoryWithAccount(unionId: string): Promise<HistorySyncReport> {
     if (!unionId) throw new Error('请先登录华为账号');
     this.acquire();
     try {
-      // 先把已有未绑定账号的本地历史归属到当前华为账号，并补充已完成任务。
+      // 1. 先把已有未绑定账号的本地历史归属到当前华为账号，并补充已完成任务。
       for (const t of this.tasks) {
         if (t.status === TaskState.Completed && !this.historyRows.some((h: HistoryEntry) => h.id === t.id)) {
           await this.recordHistory(t, 'completed', t.total);
@@ -407,7 +416,7 @@ export class DownloadService {
         }
         merged.set(h.id, h);
       }
-      // 读取同一华为账号的同步记录文件并合并（避免覆盖更新记录）。
+      // 2. 合并旧版本地同步文件（确保老用户历史记录 100% 保留并迁移上云）。
       const raw = await this.files.readSyncFile(SYNC_FILE);
       if (raw) {
         try {
@@ -425,17 +434,33 @@ export class DownloadService {
           }
         } catch (_) { /* 同步文件损坏时以本地记录重建 */ }
       }
-      const list: HistoryEntry[] = [];
-      merged.forEach((v: HistoryEntry) => { list.push(v); });
-      list.sort((a: HistoryEntry, b: HistoryEntry) => b.finishedAt - a.finishedAt);
-      this.historyRows = list;
+      const localMerged: HistoryEntry[] = [];
+      merged.forEach((v: HistoryEntry) => { localMerged.push(v); });
+      localMerged.sort((a: HistoryEntry, b: HistoryEntry) => b.finishedAt - a.finishedAt);
+
+      // 3. 与华为云数据库（Cloud DB）进行跨设备双向合并同步。
+      const cloudRes = await syncHistoryWithCloudDB(unionId, localMerged);
+      for (const item of cloudRes.newFromCloud) {
+        await this.store.saveHistory(item);
+      }
+      const finalList = cloudRes.merged;
+      this.historyRows = finalList;
+
+      // 4. 更新本地离线备份文件作为兜底。
       const out = new SyncPayload();
       out.accountId = unionId;
       out.updatedAt = Date.now();
-      out.entries = list.slice(0, 2000);
+      out.entries = finalList.slice(0, 2000);
       await this.files.writeSyncFile(SYNC_FILE, JSON.stringify(out));
       await markHuaweiSynced();
-      return list.length;
+
+      const report = new HistorySyncReport();
+      report.total = finalList.length;
+      report.cloudSynced = cloudRes.cloudSynced;
+      report.uploaded = cloudRes.uploaded;
+      report.downloaded = cloudRes.downloaded;
+      report.hint = cloudRes.hint;
+      return report;
     } finally { this.locked = false; }
   }
 
