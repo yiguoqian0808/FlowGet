@@ -5,12 +5,10 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
-import { initCloudEnvironment, isCloudConfigured, signInCloudAuth, signOutCloudAuth } from './CloudSync';
 
 export class HuaweiAccountProfile {
   unionId: string = '';
   openId: string = '';
-  agcUid: string = '';
   nickName: string = '';
   avatarUri: string = '';
   avatarLocalPath: string = '';
@@ -87,7 +85,6 @@ async function saveProfile(p: HuaweiAccountProfile): Promise<void> {
   if (!pref) return;
   await pref.put('unionId', p.unionId);
   await pref.put('openId', p.openId);
-  await pref.put('agcUid', p.agcUid);
   await pref.put('nickName', p.nickName);
   await pref.put('avatarUri', p.avatarUri);
   await pref.put('avatarLocalPath', p.avatarLocalPath);
@@ -98,13 +95,11 @@ async function saveProfile(p: HuaweiAccountProfile): Promise<void> {
 }
 
 export async function initHuaweiAccount(context: common.UIAbilityContext): Promise<HuaweiAccountProfile> {
-  initCloudEnvironment(context);
   if (!pref) {
     pref = await preferences.getPreferences(context, 'flowget_huawei_account');
   }
   const uid = await pref.get('unionId', '');
   const oid = await pref.get('openId', '');
-  const agc = await pref.get('agcUid', '');
   const nick = await pref.get('nickName', '');
   const avatar = await pref.get('avatarUri', '');
   const localPath = await pref.get('avatarLocalPath', '');
@@ -114,7 +109,6 @@ export async function initHuaweiAccount(context: common.UIAbilityContext): Promi
   const p = new HuaweiAccountProfile();
   p.unionId = typeof uid === 'string' ? uid : '';
   p.openId = typeof oid === 'string' ? oid : '';
-  p.agcUid = typeof agc === 'string' ? agc : '';
   p.nickName = typeof nick === 'string' ? nick : '';
   p.avatarUri = typeof avatar === 'string' ? avatar : '';
   p.avatarLocalPath = typeof localPath === 'string' && fileExists(localPath) ? localPath : '';
@@ -159,18 +153,9 @@ async function loginBasicFallback(context: common.UIAbilityContext): Promise<Hua
     throw new Error('华为账号未返回身份标识，请检查 AGC 中 Account Kit 配置');
   }
   const sameAccount = unionId === current.unionId;
-  let agcUid = sameAccount ? current.agcUid : '';
-  if (isCloudConfigured()) {
-    try {
-      agcUid = await signInCloudAuth();
-    } catch (_) {
-      // 云认证失败不阻断本地登录与旧数据保留
-    }
-  }
   const p = new HuaweiAccountProfile();
   p.unionId = unionId;
   p.openId = openId;
-  p.agcUid = agcUid;
   p.nickName = sameAccount ? current.nickName : '';
   p.avatarUri = sameAccount ? current.avatarUri : '';
   p.avatarLocalPath = sameAccount ? current.avatarLocalPath : '';
@@ -183,7 +168,6 @@ async function loginBasicFallback(context: common.UIAbilityContext): Promise<Hua
 }
 
 export async function signInHuawei(context: common.UIAbilityContext): Promise<HuaweiAccountProfile> {
-  initCloudEnvironment(context);
   const provider = new authentication.HuaweiIDProvider();
   const authRequest = provider.createAuthorizationWithHuaweiIDRequest();
   // 申请 profile 作用域以拉起华为账号官方授权确认页并获取昵称与头像。
@@ -216,18 +200,9 @@ export async function signInHuawei(context: common.UIAbilityContext): Promise<Hu
     } else if (!localPath && !sameAccount && oldAvatarPath) {
       removeFileQuietly(oldAvatarPath);
     }
-    let agcUid = sameAccount ? current.agcUid : '';
-    if (isCloudConfigured()) {
-      try {
-        agcUid = await signInCloudAuth();
-      } catch (_) {
-        // AGC Auth 暂未就绪时仍保留华为账号登录态，同步时再提示云端状态
-      }
-    }
     const p = new HuaweiAccountProfile();
     p.unionId = unionId;
     p.openId = openId;
-    p.agcUid = agcUid;
     p.nickName = nickName || (sameAccount ? current.nickName : '');
     p.avatarUri = avatarUri || (sameAccount ? current.avatarUri : '');
     p.avatarLocalPath = localPath;
@@ -262,7 +237,6 @@ export async function markHuaweiSynced(): Promise<void> {
 
 export async function signOutHuawei(context?: common.UIAbilityContext): Promise<void> {
   const oldAvatarPath = current.avatarLocalPath;
-  await signOutCloudAuth();
   if (context) {
     try {
       const provider = new authentication.HuaweiIDProvider();
@@ -278,7 +252,6 @@ export async function signOutHuawei(context?: common.UIAbilityContext): Promise<
   if (pref) {
     await pref.delete('unionId');
     await pref.delete('openId');
-    await pref.delete('agcUid');
     await pref.delete('nickName');
     await pref.delete('avatarUri');
     await pref.delete('avatarLocalPath');

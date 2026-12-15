@@ -10,7 +10,6 @@ import { LocalStorage } from '../platform/LocalStorage';
 import { AgentEngine } from '../platform/AgentEngine';
 import { LiveProgress } from '../platform/LiveProgress';
 import { getHuaweiAccount, markHuaweiSynced } from '../platform/HuaweiAccount';
-import { syncHistoryWithCloudDB } from '../platform/CloudSync';
 import { util } from '@kit.ArkTS';
 
 const SYNC_FILE = 'flowget-history-sync.json';
@@ -397,7 +396,15 @@ export class DownloadService {
     } finally { this.locked = false; }
   }
 
-  /** 将下载历史与当前华为账号关联，并与旧版本地同步文件及华为云数据库进行三方无损合并。 */
+  isCloudSyncReady(): boolean {
+    return this.store.isCloudSyncReady();
+  }
+
+  cloudSyncHint(): string {
+    return this.store.cloudSyncHint();
+  }
+
+  /** 将下载历史与当前华为账号关联，并与旧版本地同步文件及华为云空间（DISTRIBUTED_CLOUD）进行无损双向合并。 */
   async syncHistoryWithAccount(unionId: string): Promise<HistorySyncReport> {
     if (!unionId) throw new Error('请先登录华为账号');
     this.acquire();
@@ -416,7 +423,7 @@ export class DownloadService {
         }
         merged.set(h.id, h);
       }
-      // 2. 合并旧版本地同步文件（确保老用户历史记录 100% 保留并迁移上云）。
+      // 2. 合并旧版本地同步文件并写入 history 表（确保老用户历史记录 100% 保留并同步上云）。
       const raw = await this.files.readSyncFile(SYNC_FILE);
       if (raw) {
         try {
@@ -434,16 +441,24 @@ export class DownloadService {
           }
         } catch (_) { /* 同步文件损坏时以本地记录重建 */ }
       }
-      const localMerged: HistoryEntry[] = [];
-      merged.forEach((v: HistoryEntry) => { localMerged.push(v); });
-      localMerged.sort((a: HistoryEntry, b: HistoryEntry) => b.finishedAt - a.finishedAt);
 
-      // 3. 与华为云数据库（Cloud DB）进行跨设备双向合并同步。
-      const cloudRes = await syncHistoryWithCloudDB(unionId, localMerged);
-      for (const item of cloudRes.newFromCloud) {
-        await this.store.saveHistory(item);
+      // 3. 触发华为云空间端云双向同步（SYNC_MODE_TIME_FIRST），并重新从 RDB 加载其他设备同步下来的记录。
+      const cloudRes = await this.store.syncHistoryCloud();
+      const freshRows = await this.store.loadHistory();
+      for (const item of freshRows) {
+        if (!item || !item.id || !item.relativePath) continue;
+        if (!item.accountId) {
+          item.accountId = unionId;
+          await this.store.saveHistory(item);
+        }
+        const existing = merged.get(item.id);
+        if (!existing || item.finishedAt >= existing.finishedAt) {
+          merged.set(item.id, item);
+        }
       }
-      const finalList = cloudRes.merged;
+      const finalList: HistoryEntry[] = [];
+      merged.forEach((v: HistoryEntry) => { finalList.push(v); });
+      finalList.sort((a: HistoryEntry, b: HistoryEntry) => b.finishedAt - a.finishedAt);
       this.historyRows = finalList;
 
       // 4. 更新本地离线备份文件作为兜底。
