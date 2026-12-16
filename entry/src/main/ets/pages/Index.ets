@@ -22,6 +22,13 @@ import {
   ClipboardMatch,
   resetLastPrompted
 } from '../platform/PasteboardWatcher';
+import {
+  initUpdateChecker,
+  checkForAppUpdate,
+  snoozeUpdateThreeDays,
+  openUpdateDownloadPage,
+  DEFAULT_DOWNLOAD_PAGE
+} from '../platform/UpdateChecker';
 
 @Extend(Button)
 function lightBtn(primary: boolean, borderColor: string, shadowColor: string, boost: boolean = false) {
@@ -111,6 +118,11 @@ struct Index {
   @State loginCapturedSummary: string = '';
   @State loginCapturedComplete: boolean = false;
   @State contactOpen: boolean = false;
+  @State updateOpen: boolean = false;
+  @State updateChecking: boolean = false;
+  @State updateLatestName: string = '';
+  @State updateNotes: string = '';
+  @State updateUrl: string = DEFAULT_DOWNLOAD_PAGE;
   private loginUserAgent: string = '';
   private loginVisitedUrls: string[] = [];
   private loginPollTimer: number = -1;
@@ -354,6 +366,7 @@ struct Index {
       await initAccounts(context);
       await initHuaweiAccount(context);
       await initPasteboardWatcher(context);
+      await initUpdateChecker(context);
       this.autoClipOn = isAutoClipboardEnabled();
       this.refreshHuaweiState();
       this.accountVersion++;
@@ -370,6 +383,7 @@ struct Index {
       await this.refresh();
       this.timer = setInterval(() => { this.refresh(); }, 1000);
       this.checkClipboard();
+      this.checkAppUpdate(false);
     } catch (_) {
       this.setNotice('初始化失败，请重启应用检查存储权限', true);
     }
@@ -663,6 +677,51 @@ struct Index {
     await signOutHuawei(this.hostContext);
     this.refreshHuaweiState();
     this.setNotice('已退出华为账号（本地下载历史已保留）', false);
+  }
+
+  private async checkAppUpdate(manual: boolean): Promise<void> {
+    if (this.updateChecking) return;
+    this.updateChecking = true;
+    try {
+      const res = await checkForAppUpdate(manual);
+      if (res.hasUpdate) {
+        this.updateLatestName = res.latestName;
+        this.updateNotes = res.notes;
+        this.updateUrl = res.downloadUrl || DEFAULT_DOWNLOAD_PAGE;
+        this.updateOpen = true;
+      } else if (manual) {
+        if (res.error) {
+          this.setNotice(res.error, true);
+        } else {
+          this.setNotice('当前已是最新版本（1.1.2 dev-2）', false);
+        }
+      }
+    } catch (_) {
+      if (manual) {
+        this.setNotice('检查更新失败，请稍后重试', true);
+      }
+    } finally {
+      this.updateChecking = false;
+    }
+  }
+
+  private async jumpToUpdatePage(): Promise<void> {
+    const target = this.updateUrl || DEFAULT_DOWNLOAD_PAGE;
+    this.updateOpen = false;
+    if (!this.hostContext) return;
+    try {
+      await openUpdateDownloadPage(this.hostContext, target);
+    } catch (_) {
+      await this.copyContact(target, '更新下载页链接');
+    }
+  }
+
+  private async snoozeUpdateModal(): Promise<void> {
+    this.updateOpen = false;
+    try {
+      await snoozeUpdateThreeDays();
+      this.setNotice('已设置 3 天内不再自动提醒更新', false);
+    } catch (_) {}
   }
 
   private jumpDownloads(filterIndex: number): void {
@@ -1987,7 +2046,7 @@ struct Index {
           .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
 
         // 5. 关于
-        Column({ space: 8 }) {
+        Column({ space: 10 }) {
           Row() {
             Text('关于 FlowGet').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
             Blank()
@@ -1996,6 +2055,19 @@ struct Index {
           Text('支持直链、抖音、快手、微博、小红书、B 站、夸克、UC、百度网盘、GitHub Release、Dropbox、PeerTube 本地解析与下载管理。')
             .fontSize(12).fontColor(this.c().muted).lineHeight(18);
           Text('仅支持本人合法授权的公开或个人内容下载，遵守各平台服务端限制。').fontSize(12).fontColor(this.c().muted);
+          LiquidButton({
+            label: this.updateChecking ? '正在检查更新…' : '检查新版本',
+            bgColor: this.c().surfaceAlt,
+            fgColor: this.c().accent,
+            rimColor: this.c().cardBorder,
+            shadowColor: this.c().cardShadow,
+            primary: false,
+            disabled: this.updateChecking,
+            btnHeight: 38,
+            btnRadius: 10,
+            fontSize: 13,
+            onTap: () => { this.checkAppUpdate(true); }
+          });
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
           .border({ width: 1, color: this.c().cardBorder });
 
@@ -2210,6 +2282,85 @@ struct Index {
     }.width('100%').height('100%')
   }
 
+  @Builder updateModal() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column().width('100%').height('100%').backgroundColor('#80000000')
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .onClick(() => { this.updateOpen = false; });
+      Column({ space: 14 }) {
+        Row({ space: 8 }) {
+          Text('发现新版本').fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
+          Text(this.updateLatestName)
+            .fontSize(11).fontWeight(FontWeight.Medium)
+            .fontColor(this.c().accent)
+            .padding({ left: 9, right: 9, top: 3, bottom: 3 })
+            .backgroundColor(this.c().progress)
+            .borderRadius(999);
+        }.width('100%');
+        Text('当前版本 1.1.2 dev-2，新的官方邀请测试版本已发布，建议立即前往下载页更新。')
+          .fontSize(12).fontColor(this.c().muted).lineHeight(18);
+        Scroll() {
+          Text(this.updateNotes || '包含功能优化与已知问题修复，提升解析与下载稳定性。')
+            .fontSize(13).fontColor(this.c().ink).lineHeight(20).width('100%');
+        }.width('100%').constraintSize({ maxHeight: 170 }).padding(12)
+          .backgroundColor(this.c().surfaceAlt).borderRadius(T.radiusSm)
+          .border({ width: 1, color: this.c().cardBorder })
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
+        LiquidButton({
+          label: '立即更新',
+          bgColor: this.c().accent,
+          fgColor: '#FFFFFF',
+          rimColor: this.c().cardBorder,
+          shadowColor: this.c().accentShadow,
+          primary: true,
+          alwaysGlow: true,
+          btnHeight: 44,
+          btnRadius: T.radiusSm,
+          fontSize: 14,
+          btnWidth: '100%',
+          onTap: () => { this.jumpToUpdatePage(); }
+        });
+        Row({ space: 10 }) {
+          LiquidButton({
+            label: '三天内不提醒',
+            bgColor: this.c().surfaceAlt,
+            fgColor: this.c().muted,
+            rimColor: this.c().cardBorder,
+            shadowColor: this.c().cardShadow,
+            primary: false,
+            btnHeight: 40,
+            btnRadius: T.radiusSm,
+            fontSize: 13,
+            btnWidth: '100%',
+            onTap: () => { this.snoozeUpdateModal(); }
+          }).layoutWeight(1);
+          LiquidButton({
+            label: '关闭',
+            bgColor: this.c().surfaceAlt,
+            fgColor: this.c().ink,
+            rimColor: this.c().cardBorder,
+            shadowColor: this.c().cardShadow,
+            primary: false,
+            btnHeight: 40,
+            btnRadius: T.radiusSm,
+            fontSize: 13,
+            btnWidth: '100%',
+            onTap: () => { this.updateOpen = false; }
+          }).layoutWeight(1);
+        }.width('100%');
+      }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
+        .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
+        .border({ width: 1, color: this.c().cardBorder })
+        .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
+        .borderRadius(T.radius)
+        .visualEffect(
+          new hdsEffect.HdsEffectBuilder()
+            .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+            .buildEffect()
+        );
+    }.width('100%').height('100%')
+  }
+
   @Builder clipModal() {
     Stack({ alignContent: Alignment.Center }) {
       Column().width('100%').height('100%').backgroundColor('#66000000')
@@ -2410,6 +2561,7 @@ struct Index {
       if (this.loginOpen) { this.loginSheet(); }
       if (this.loginConfirmOpen) { this.cookieConfirmModal(); }
       if (this.contactOpen) { this.contactModal(); }
+      if (this.updateOpen) { this.updateModal(); }
     }.width('100%').height('100%').backgroundColor(this.c().background)
   }
 }

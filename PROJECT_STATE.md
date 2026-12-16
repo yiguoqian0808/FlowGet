@@ -90,3 +90,9 @@
     - 根因：`douyinProbe` 强制调用 `setCustomUserAgent(DOUYIN_UA_DESKTOP)` 固定 Windows Chrome 131 UA，与鸿蒙 ArkWeb 真实内核版本及 `Sec-CH-UA-Platform: OpenHarmony` 客户端提示冲突，导致抖音仅返回空壳 `#RENDER_DATA`（无 `app.videoDetail`）且 `detail` 接口返回空包（`hook=0`）；同时 `<video>` 在 `blob:` 流模式下跳过了 `<source>` 子节点遍历。
     - 修复：移除隐藏解析 Web 组件的自定义 Windows UA 覆盖以保持 ArkWeb 原生自洽指纹，补齐 `WebCookieManager` Cookie 开关、`mediaPlayGestureAccess(false)`、全尺寸透明布局与视频自动静音；`DouyinWeb.ets` 同时覆盖 PC 端（`#RENDER_DATA` / `SSR_RENDER_DATA` / `detail`）与移动 H5 端（`window._ROUTER_DATA` / `iteminfo` / `slidesinfo`）及 `<video>/<source>` 遍历；若桌面页停滞在空壳状态则自动切换 `m.douyin.com` 分享页，并在 `VideoResolver.ets` 补齐 `aweme/v1/play` 多清晰度探测与 `ttwid` + `iesdouyin` 分享页 HTTP 回退；「账号」页新增抖音可选官方登录入口（使用原生 UA），「联系作者」弹窗补充官方交流群。
   - 状态：上述 2026-12-13 修复已通过 Node V8 脚本语法与模拟提取校验，待用户在 DevEco Studio 重新编译与真机实测。
+  - 2026-12-16 审核合规、华为云空间同步、网盘登录修复与新版本检查：
+    - 审核合规与提速：`READ_PASTEBOARD` 改为仅用户主动点击或手动开启开关时申请；替换为 1024×1024 分层图标；补齐全部滚动容器 `EdgeEffect.Spring`；优化抖音/小红书/微博探测与多链接并发解析速度。
+    - 华为账号与原生云空间同步：`HuaweiAccount.ets` 升级为 `createAuthorizationWithHuaweiIDRequest`（`profile` 作用域）+ 应用内确认框 + 沙箱头像缓存与昵称/脱敏 ID 展示；`TaskStore.ets` 接入鸿蒙原生 `relationalStore` `DISTRIBUTED_CLOUD` 端云同步（后台容器 `FG`、数据类型 `history`），合并旧版同步文件确保旧用户历史零丢失。
+    - 网盘与登录修复：补齐夸克/UC `User-Agent`、修正服务端新 Cookie 覆盖优先级与 CDN 重定向；修复百度提取码 `randsk` 二次编码、`fsidlist` 整型数组、`share/init?surl=` 识别及 `dlink` 下载 `BAIDU_UA_NETDISK`；网页登录层开启 `multiWindowAccess(false)`、增加后退/刷新与 `saveCookieAsync`。
+    - 新版本检查：新增 GitHub Pages 清单 `docs/version.json` 与 `UpdateChecker.ets`，启动自动静默检查及设置页「检查新版本」按钮；发现新版本时弹出提醒窗口，支持「立即更新」（通过 `openLink` / `viewData` 跳转下载页）、「三天内不提醒」（本地持久化 72 小时静默期）与「关闭」。
+    - 状态：上述修改尚未在当前环境执行 `hvigor` 编译与真机实测，需用户在 DevEco Studio 拉取 `main` 后编译验证。

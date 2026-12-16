@@ -1,0 +1,6 @@
+{
+  "versionCode": 1001002,
+  "versionName": "1.1.2 dev-2",
+  "downloadUrl": "https://yiguoqian0808.github.io/FlowGet/",
+  "notes": "1. 接入华为账号授权确认与头像昵称展示；\n2. 接入华为云空间端云同步（跨设备保留历史记录）；\n3. 修复夸克/UC/百度网盘解析与网页登录环境问题；\n4. 新增版本更新检查提醒。"
+}
