@@ -123,6 +123,10 @@ struct Index {
   @State updateLatestName: string = '';
   @State updateNotes: string = '';
   @State updateUrl: string = DEFAULT_DOWNLOAD_PAGE;
+  // 弹窗排队系统：同一时刻只展示一个顶层弹窗，用户确认或关闭后自动弹出队列中的下一个。
+  private activeModal: string = '';
+  private modalQueue: string[] = [];
+  private modalDrainTimer: number = -1;
   private loginUserAgent: string = '';
   private loginVisitedUrls: string[] = [];
   private loginPollTimer: number = -1;
@@ -196,8 +200,66 @@ struct Index {
   aboutToDisappear(): void {
     setDouyinExtractor(undefined);
     this.stopLoginPoll();
+    if (this.modalDrainTimer >= 0) {
+      clearTimeout(this.modalDrainTimer);
+      this.modalDrainTimer = -1;
+    }
     if (this.timer >= 0) clearInterval(this.timer);
     this.timer = -1;
+  }
+
+  private setModalFlag(id: string, open: boolean): void {
+    if (id === 'clip') this.clipOpen = open;
+    else if (id === 'update') this.updateOpen = open;
+    else if (id === 'hwLogin') this.hwLoginConfirmOpen = open;
+    else if (id === 'contact') this.contactOpen = open;
+  }
+
+  private presentModal(id: string): void {
+    this.activeModal = id;
+    animateTo({ duration: T.motion, curve: Curve.EaseOut }, () => {
+      this.clipOpen = id === 'clip';
+      this.updateOpen = id === 'update';
+      this.hwLoginConfirmOpen = id === 'hwLogin';
+      this.contactOpen = id === 'contact';
+    });
+  }
+
+  private enqueueModal(id: string): void {
+    if (!id) return;
+    if (this.activeModal === id || this.modalQueue.includes(id)) return;
+    if (!this.activeModal && !this.loginOpen) {
+      this.presentModal(id);
+    } else {
+      this.modalQueue.push(id);
+    }
+  }
+
+  private drainModalQueue(): void {
+    if (this.activeModal || this.loginOpen || this.modalQueue.length === 0) return;
+    const next = this.modalQueue.shift() || '';
+    if (next) this.presentModal(next);
+  }
+
+  private closeModal(id: string): void {
+    if (this.activeModal !== id) {
+      const idx = this.modalQueue.indexOf(id);
+      if (idx >= 0) this.modalQueue.splice(idx, 1);
+      this.setModalFlag(id, false);
+      return;
+    }
+    this.activeModal = '';
+    this.setModalFlag(id, false);
+    if (this.modalDrainTimer >= 0) {
+      clearTimeout(this.modalDrainTimer);
+      this.modalDrainTimer = -1;
+    }
+    if (!this.loginOpen && this.modalQueue.length > 0) {
+      this.modalDrainTimer = setTimeout(() => {
+        this.modalDrainTimer = -1;
+        this.drainModalQueue();
+      }, 180);
+    }
   }
 
   private setNotice(text: string, isError: boolean = false): void {
@@ -219,20 +281,18 @@ struct Index {
   }
 
   private async checkClipboard(): Promise<void> {
-    if (!this.hostContext || this.clipOpen || this.busy) return;
+    if (!this.hostContext || this.clipOpen || this.modalQueue.includes('clip') || this.busy) return;
     const match: ClipboardMatch | undefined = await detectClipboardLinks(this.hostContext);
     if (!match) return;
     this.clipText = match.text;
     this.clipCount = match.count;
     this.clipTags = match.platforms;
-    animateTo({ duration: T.motion, curve: Curve.EaseOut }, () => {
-      this.clipOpen = true;
-    });
+    this.enqueueModal('clip');
   }
 
   private acceptClipboard(): void {
     const text = this.clipText;
-    this.clipOpen = false;
+    this.closeModal('clip');
     this.tab = 0;
     this.inputChanged(text);
     this.preview();
@@ -272,7 +332,7 @@ struct Index {
   }
 
   private dismissClipboard(): void {
-    this.clipOpen = false;
+    this.closeModal('clip');
   }
 
   private syncDouyinCookiesToWebView(): void {
@@ -583,12 +643,12 @@ struct Index {
 
   private requestHuaweiLogin(): void {
     if (!this.hostContext || this.busy) return;
-    this.hwLoginConfirmOpen = true;
+    this.enqueueModal('hwLogin');
   }
 
   private async loginHuawei(): Promise<void> {
     if (!this.hostContext || this.busy) return;
-    this.hwLoginConfirmOpen = false;
+    this.closeModal('hwLogin');
     this.busy = true;
     try {
       const profile = await signInHuawei(this.hostContext);
@@ -688,7 +748,7 @@ struct Index {
         this.updateLatestName = res.latestName;
         this.updateNotes = res.notes;
         this.updateUrl = res.downloadUrl || DEFAULT_DOWNLOAD_PAGE;
-        this.updateOpen = true;
+        this.enqueueModal('update');
       } else if (manual) {
         if (res.error) {
           this.setNotice(res.error, true);
@@ -707,7 +767,7 @@ struct Index {
 
   private async jumpToUpdatePage(): Promise<void> {
     const target = this.updateUrl || DEFAULT_DOWNLOAD_PAGE;
-    this.updateOpen = false;
+    this.closeModal('update');
     if (!this.hostContext) return;
     try {
       await openUpdateDownloadPage(this.hostContext, target);
@@ -717,7 +777,7 @@ struct Index {
   }
 
   private async snoozeUpdateModal(): Promise<void> {
-    this.updateOpen = false;
+    this.closeModal('update');
     try {
       await snoozeUpdateThreeDays();
       this.setNotice('已设置 3 天内不再自动提醒更新', false);
@@ -1504,6 +1564,13 @@ struct Index {
     this.loginKey = '';
     this.loginLabel = '';
     this.loginUrl = '';
+    if (this.modalQueue.length > 0) {
+      if (this.modalDrainTimer >= 0) clearTimeout(this.modalDrainTimer);
+      this.modalDrainTimer = setTimeout(() => {
+        this.modalDrainTimer = -1;
+        this.drainModalQueue();
+      }, 180);
+    }
   }
 
   private recordLoginUrl(url: string): void {
@@ -2084,7 +2151,7 @@ struct Index {
         .border({ width: 1, color: this.c().cardBorder })
         .hoverEffect(HoverEffect.Highlight)
         .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
-        .onClick(() => { this.contactOpen = true; });
+        .onClick(() => { this.enqueueModal('contact'); });
       }.alignItems(HorizontalAlign.Start).padding(this.wide ? T.padding : 16).width('100%')
     }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
@@ -2220,7 +2287,7 @@ struct Index {
     Stack({ alignContent: Alignment.Center }) {
       Column().width('100%').height('100%').backgroundColor('#77000000')
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-        .onClick(() => { this.contactOpen = false; });
+        .onClick(() => { this.closeModal('contact'); });
       Column({ space: 14 }) {
         Text('联系作者').fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
         Text('反馈问题、提交建议或参与测试交流：').fontSize(12).fontColor(this.c().muted);
@@ -2272,7 +2339,7 @@ struct Index {
           btnRadius: T.radiusSm,
           fontSize: 14,
           btnWidth: '100%',
-          onTap: () => { this.contactOpen = false; }
+          onTap: () => { this.closeModal('contact'); }
         });
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 400 })
         .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
@@ -2286,7 +2353,7 @@ struct Index {
     Stack({ alignContent: Alignment.Center }) {
       Column().width('100%').height('100%').backgroundColor('#80000000')
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-        .onClick(() => { this.updateOpen = false; });
+        .onClick(() => { this.closeModal('update'); });
       Column({ space: 14 }) {
         Row({ space: 8 }) {
           Text('发现新版本').fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
@@ -2345,7 +2412,7 @@ struct Index {
             btnRadius: T.radiusSm,
             fontSize: 13,
             btnWidth: '100%',
-            onTap: () => { this.updateOpen = false; }
+            onTap: () => { this.closeModal('update'); }
           }).layoutWeight(1);
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
@@ -2423,7 +2490,7 @@ struct Index {
   @Builder huaweiLoginConfirmModal() {
     Stack({ alignContent: Alignment.Center }) {
       Column().width('100%').height('100%').backgroundColor('#80000000')
-        .onClick(() => { this.hwLoginConfirmOpen = false; });
+        .onClick(() => { this.closeModal('hwLogin'); });
       Column({ space: 14 }) {
         Text('华为账号登录授权确认').fontSize(17).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
         Text('即将拉起华为账号官方授权页面，申请以下信息：')
@@ -2448,7 +2515,7 @@ struct Index {
             btnRadius: T.radiusSm,
             fontSize: 14,
             btnWidth: '100%',
-            onTap: () => { this.hwLoginConfirmOpen = false; }
+            onTap: () => { this.closeModal('hwLogin'); }
           }).layoutWeight(1);
           LiquidButton({
             label: '确认授权并登录',
