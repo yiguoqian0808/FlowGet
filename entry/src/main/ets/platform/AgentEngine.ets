@@ -1,8 +1,8 @@
 import { request } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import { quarkLease } from './QuarkResolver';
-import { baiduLease, BAIDU_UA_WEB } from './BaiduResolver';
-import { getAccountCookie } from './AccountStore';
+import { baiduLease, BAIDU_UA_NETDISK } from './BaiduResolver';
+import { getAccountCookie, UA_QUARK_PC, UA_UC_WEB } from './AccountStore';
 import { DOUYIN_REFERER, DOUYIN_UA_DESKTOP, DOUYIN_UA_MEDIA } from './DouyinWeb';
 import { WEIBO_REFERER } from './WeiboResolver';
 import { XHS_REFERER } from './XhsResolver';
@@ -42,15 +42,19 @@ export class AgentEngine {
     if ((task.provider === 'quark-guest' || task.provider === 'uc-guest')) {
       const lease = await quarkLease(task.fileId);
       config.url = lease.url;
-      config.redirect = false;
-      const headers: Record<string, string> = { 'Referer': task.provider === 'uc-guest' ? 'https://drive.uc.cn/' : 'https://pan.quark.cn/' };
+      config.redirect = true;
+      const isUc = task.provider === 'uc-guest';
+      const headers: Record<string, string> = {
+        'Referer': isUc ? 'https://drive.uc.cn/' : 'https://pan.quark.cn/',
+        'User-Agent': isUc ? UA_UC_WEB : UA_QUARK_PC
+      };
       if (lease.cookie) headers['Cookie'] = lease.cookie;
       config.headers = headers;
     }
     if (task.provider === 'baidu') {
       const lease = await baiduLease(task.fileId);
       config.url = lease.url;
-      const bHeaders: Record<string, string> = { 'Referer': 'https://pan.baidu.com/', 'User-Agent': BAIDU_UA_WEB };
+      const bHeaders: Record<string, string> = { 'Referer': 'https://pan.baidu.com/', 'User-Agent': BAIDU_UA_NETDISK };
       if (lease.cookie) bHeaders['Cookie'] = lease.cookie;
       config.headers = bHeaders;
     }

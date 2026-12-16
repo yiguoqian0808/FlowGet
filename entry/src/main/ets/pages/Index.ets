@@ -1476,15 +1476,16 @@ struct Index {
   }
 
   private async samplePlatformCookie(opt: AccountOption, includeVisited: boolean): Promise<string> {
+    try { await webview.WebCookieManager.saveCookieAsync(); } catch (_) {}
     // 百度网盘严格对齐 YunX BaiduConstants.extractCookies：先从 pan.baidu.com 确认 Pan 域 STOKEN，再合并 baidu.com 根域。
     if (opt.key === 'baidu') {
       const panParts: string[] = [];
-      for (const u of ['https://pan.baidu.com', 'https://pan.baidu.com/']) {
+      for (const u of ['https://pan.baidu.com', 'https://pan.baidu.com/', 'https://pan.baidu.com/disk/main']) {
         const list = await this.fetchCookiesForUrl(u);
         for (const c of list) panParts.push(c);
       }
       const panMerged = mergeCookieStrings(panParts);
-      if (!hasCookieKey(panMerged, 'STOKEN')) {
+      if (!hasCookieKey(panMerged, 'STOKEN') && !includeVisited) {
         return panMerged;
       }
       const rootParts = await this.fetchCookiesForUrl('https://baidu.com');
@@ -2018,18 +2019,24 @@ struct Index {
 
   @Builder loginSheet() {
     Column() {
-      Row({ space: 8 }) {
-        Button('取消').fontSize(13).height(36).borderRadius(10)
+      Row({ space: 6 }) {
+        Button('取消').fontSize(12).height(34).borderRadius(10)
           .backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
           .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
           .onClick(() => { this.closePlatformLogin(); });
-        Text(`登录 ${this.loginLabel}`).fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink)
+        Button('后退').fontSize(12).height(34).borderRadius(10)
+          .backgroundColor(this.c().surfaceAlt).fontColor(this.c().muted)
+          .onClick(() => { try { if (this.loginController.accessBackward()) this.loginController.backward(); } catch (_) {} });
+        Button('刷新').fontSize(12).height(34).borderRadius(10)
+          .backgroundColor(this.c().surfaceAlt).fontColor(this.c().muted)
+          .onClick(() => { try { this.loginController.refresh(); } catch (_) {} });
+        Text(`登录 ${this.loginLabel}`).fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.c().ink)
           .layoutWeight(1).textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        Button('保存').fontSize(13).height(36).borderRadius(10)
+        Button('保存').fontSize(12).height(34).borderRadius(10)
           .backgroundColor(this.c().accent).fontColor(Color.White)
           .lightBtn(true, this.c().cardBorder, this.c().accentShadow)
           .onClick(() => { this.capturePlatformCookie(); });
-      }.width('100%').padding({ left: 12, right: 12, top: 10 + this.safeTop(), bottom: 10 })
+      }.width('100%').padding({ left: 10, right: 10, top: 10 + this.safeTop(), bottom: 10 })
         .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, this.blurOptions())
         .border({ width: { bottom: 1 }, color: this.c().line });
 
@@ -2037,7 +2044,9 @@ struct Index {
         .padding({ left: 16, right: 16, top: 8, bottom: 8 }).backgroundColor(this.c().progress);
 
       Web({ src: this.loginUrl, controller: this.loginController })
-        .javaScriptAccess(true).domStorageAccess(true).databaseAccess(true).fileAccess(false).mixedMode(MixedMode.Compatible)
+        .javaScriptAccess(true).domStorageAccess(true).databaseAccess(true)
+        .imageAccess(true).onlineImageAccess(true).multiWindowAccess(false)
+        .fileAccess(false).mixedMode(MixedMode.Compatible)
         .zoomAccess(true)
         .onControllerAttached(() => {
           try {

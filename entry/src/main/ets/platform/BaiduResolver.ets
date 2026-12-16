@@ -20,7 +20,32 @@ import { DOUYIN_UA_DESKTOP } from './DouyinWeb';
 const BAIDU_APP_ID = '250528';
 const BAIDU_TEMP_DIR = '/FlowGet临时转存';
 export const BAIDU_UA_WEB = DOUYIN_UA_DESKTOP;
-const BAIDU_UA_NETDISK = 'netdisk;P2SP;3.0.10.22';
+export const BAIDU_UA_NETDISK = 'netdisk;P2SP;3.0.10.22';
+
+function formatFsIdArray(id: string): string {
+  const t = id.trim();
+  if (/^\d+$/.test(t)) return '[' + t + ']';
+  return JSON.stringify([t]);
+}
+
+function normalizeBaiduSekey(raw: string): string {
+  if (!raw) return '';
+  try {
+    return decodeURIComponent(raw);
+  } catch (_) {
+    return raw;
+  }
+}
+
+function extractBaiduSurl(url: string): string {
+  const m1 = /^https?:\/\/(?:pan|yun)\.baidu\.com\/s\/1([A-Za-z0-9_-]+)(?:[/?#]|$)/i.exec(url);
+  if (m1) return m1[1];
+  const m2 = /^https?:\/\/(?:pan|yun)\.baidu\.com\/s\/([A-Za-z0-9_-]+)(?:[/?#]|$)/i.exec(url);
+  if (m2) return m2[1];
+  const m3 = /^https?:\/\/(?:pan|yun)\.baidu\.com\/share\/init\?[^#]*\bsurl=([A-Za-z0-9_-]+)/i.exec(url);
+  if (m3) return m3[1];
+  return '';
+}
 
 class BdVerifyReply { errno: number = -1; randsk: string = ''; }
 class BdShareFileItem {
@@ -154,12 +179,13 @@ class BaiduSession implements CloudProvider {
     if (!Number.isSafeInteger(page) || page < 1 || page > 100) throw new Error('百度网盘分页异常');
     const isRoot = !folderId || folderId === '0' || folderId === '/';
     const dir = isRoot ? '/' : folderId;
-    const sekeyPart = this.sekey ? '&sekey=' + encodeURIComponent(this.sekey) : '';
+    const encodedSekey = this.sekey ? encodeURIComponent(this.sekey) : '';
+    const sekeyPart = encodedSekey ? '&sekey=' + encodedSekey : '';
     const url = 'https://pan.baidu.com/rest/2.0/xpan/share?method=list&shorturl=' +
       encodeURIComponent(this.surl) + '&page=' + page.toString() + '&num=100&root=' +
       (isRoot ? '1' : '0') + '&dir=' + encodeURIComponent(dir) + sekeyPart;
-    const authCookie = (this.sekey && !cookie.includes('BDCLND='))
-      ? (cookie ? cookie + '; BDCLND=' + this.sekey : 'BDCLND=' + this.sekey)
+    const authCookie = (encodedSekey && !cookie.includes('BDCLND='))
+      ? (cookie ? cookie + '; BDCLND=' + encodedSekey : 'BDCLND=' + encodedSekey)
       : cookie;
     const text = await requestJson(url, authCookie, 'https://pan.baidu.com/s/1' + this.surl, BAIDU_UA_WEB);
     const reply = JSON.parse(text) as BdShareListReply;
@@ -198,12 +224,13 @@ class BaiduSession implements CloudProvider {
     }
     const bdstoken = await getBdstoken(cookie);
     const dirPath = await ensureBaiduTempDir(cookie, bdstoken);
-    const authCookie = (this.sekey && !cookie.includes('BDCLND=')) ? cookie + '; BDCLND=' + this.sekey : cookie;
+    const encodedSekey = this.sekey ? encodeURIComponent(this.sekey) : '';
+    const authCookie = (encodedSekey && !cookie.includes('BDCLND=')) ? cookie + '; BDCLND=' + encodedSekey : cookie;
     const transferUrl = 'https://pan.baidu.com/share/transfer?shareid=' + encodeURIComponent(this.shareId) +
-      '&from=' + encodeURIComponent(this.uk) + '&channel=chunlei&sekey=' + encodeURIComponent(this.sekey) +
+      '&from=' + encodeURIComponent(this.uk) + '&channel=chunlei&sekey=' + encodedSekey +
       '&ondup=newcopy&web=1&app_id=' + BAIDU_APP_ID + '&bdstoken=' + encodeURIComponent(bdstoken) + '&clienttype=0';
-    const transferBody = 'fsidlist=' + encodeURIComponent(JSON.stringify([fileId])) + '&path=' + encodeURIComponent(dirPath);
-    const trReply = JSON.parse(await requestJson(transferUrl, authCookie, 'https://pan.baidu.com/s/', BAIDU_UA_WEB, transferBody)) as BdTransferReply;
+    const transferBody = 'fsidlist=' + encodeURIComponent(formatFsIdArray(fileId)) + '&path=' + encodeURIComponent(dirPath);
+    const trReply = JSON.parse(await requestJson(transferUrl, authCookie, 'https://pan.baidu.com/s/1' + this.surl, BAIDU_UA_WEB, transferBody)) as BdTransferReply;
     if (trReply.errno !== 0 || !trReply.extra || !Array.isArray(trReply.extra.list) || trReply.extra.list.length === 0) {
       throw new Error('百度网盘临时转存失败（errno ' + trReply.errno.toString() + '），请检查网盘剩余空间');
     }
@@ -213,7 +240,7 @@ class BaiduSession implements CloudProvider {
     if (!newFsId) throw new Error('百度网盘未返回转存文件标识');
     try {
       const metaUrl = 'https://pan.baidu.com/api/filemetas?dlink=1&fsids=' +
-        encodeURIComponent(JSON.stringify([newFsId])) + '&bdstoken=' + encodeURIComponent(bdstoken) +
+        encodeURIComponent(formatFsIdArray(newFsId)) + '&bdstoken=' + encodeURIComponent(bdstoken) +
         '&clienttype=0&app_id=' + BAIDU_APP_ID + '&web=1';
       const metaReply = JSON.parse(await requestJson(metaUrl, cookie, 'https://pan.baidu.com/', BAIDU_UA_WEB)) as BdMetaReply;
       if (metaReply.errno !== 0 || !Array.isArray(metaReply.info) || metaReply.info.length === 0 || !metaReply.info[0].dlink) {
@@ -234,9 +261,8 @@ class BaiduSession implements CloudProvider {
 }
 
 export async function resolveBaidu(input: LinkInput): Promise<TransferSpec[]> {
-  const match = /^https?:\/\/(?:pan|yun)\.baidu\.com\/s\/1([A-Za-z0-9_-]+)(?:[/?#]|$)/i.exec(input.url);
-  if (!match) throw new Error('请输入完整的百度网盘分享链接（pan.baidu.com/s/1...）');
-  const surl = match[1];
+  const surl = extractBaiduSurl(input.url);
+  if (!surl) throw new Error('请输入完整的百度网盘分享链接（pan.baidu.com/s/... 或 share/init?surl=...）');
   const cookie = getAccountCookie('baidu');
   if (!cookie || !cookie.includes('BDUSS=')) {
     throw new Error('百度网盘需要登录，请先在「账号」页点击百度网盘「官方网页登录」');
@@ -251,7 +277,7 @@ export async function resolveBaidu(input: LinkInput): Promise<TransferSpec[]> {
     if (reply.errno !== 0 || !reply.randsk) {
       throw new Error('百度网盘提取码校验失败（errno ' + reply.errno.toString() + '）');
     }
-    sekey = reply.randsk;
+    sekey = normalizeBaiduSekey(reply.randsk);
   }
   const session = new BaiduSession();
   session.surl = surl;

@@ -4,7 +4,7 @@ import { LinkInput } from '../core/ShareText';
 import { safeRelativePath, validateDirectUrl } from '../core/PathPolicy';
 import { CloudProvider, CloudItem, FilePage, LinkLease } from '../providers/Provider';
 import { scanCloud } from '../providers/CloudScan';
-import { getAccountCookie, mergeCookieStrings } from './AccountStore';
+import { getAccountCookie, mergeCookieStrings, UA_QUARK_PC, UA_UC_WEB } from './AccountStore';
 
 // Normal guest share flow. No client impersonation, account pool, speed-limit evasion or cloud mutation.
 const BASE: string = 'https://drive-pc.quark.cn/1/clouddrive/';
@@ -76,15 +76,22 @@ async function deleteQuarkFolder(fid: string, cookie: string): Promise<void> {
 }
 
 function assertSuccess(status: number, code: number, label: string): void {
-  if (code === 23018) throw new Error(label + '游客下载大小受限，请使用官方登录下载');
-  if (code === 31001) throw new Error(label + '要求登录，请使用官方网页');
-  if (status !== 200 || code !== 0) throw new Error(label + '分享服务拒绝请求，请检查分享及访问权限');
+  if (code === 23018) throw new Error(label + '游客下载大小受限，请先在「账号」页登录' + label);
+  if (code === 31001) throw new Error(label + '要求登录，请先在「账号」页登录' + label);
+  if (code === 41008 || code === 41004) throw new Error(label + '分享已失效或被取消');
+  if (code === 41011 || code === 41010) throw new Error(label + '提取码错误或缺失，请核对分享提取码');
+  if (status !== 200 || code !== 0) throw new Error(label + '分享服务拒绝请求（code ' + code.toString() + '），请检查分享权限或重新登录');
 }
 
-async function requestText(address: string, body: string = '', origin: string = 'https://pan.quark.cn', userCookie: string = ''): Promise<HttpText> {
+async function requestText(address: string, body: string = '', origin: string = 'https://pan.quark.cn', userCookie: string = '', uc: boolean = false): Promise<HttpText> {
   const client = http.createHttp();
   try {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Origin': origin, 'Referer': origin + '/' };
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'Origin': origin,
+      'Referer': origin + '/',
+      'User-Agent': uc ? UA_UC_WEB : UA_QUARK_PC
+    };
     if (userCookie) headers['Cookie'] = userCookie;
     const options: http.HttpRequestOptions = {
       method: body ? http.RequestMethod.POST : http.RequestMethod.GET,
@@ -95,10 +102,14 @@ async function requestText(address: string, body: string = '', origin: string = 
     };
     if (body) options.extraData = body;
     const response = await client.request(address, options);
-    if (response.responseCode !== 200 || typeof response.result !== 'string') throw new Error('夸克网络请求失败或访问受限');
-    const out = new HttpText(); out.text = response.result;
+    const rawText = typeof response.result === 'string' ? response.result : '';
+    // 非 200 时若服务端返回 JSON 错误码（如 31001/23018/41011），交由上层 assertSuccess 精确解析。
+    if (response.responseCode !== 200 && (!rawText || !rawText.trim().startsWith('{'))) {
+      throw new Error((uc ? 'UC 网盘' : '夸克') + '网络请求失败（HTTP ' + response.responseCode.toString() + '）');
+    }
+    const out = new HttpText(); out.text = rawText;
+    // 服务端新下发的 __pugs / __puus / __pus 必须排在旧 userCookie 之前，避免被旧值覆盖。
     const respCookies: string[] = [];
-    if (userCookie) respCookies.push(userCookie);
     const rawRespCookie = response.cookies || '';
     const pugs = /(?:^|[\s;,])(__pugs=[A-Za-z0-9%._~+\/=-]{1,4096})(?=[\s;,]|$)/.exec(rawRespCookie);
     if (pugs) respCookies.push(pugs[1]);
@@ -106,6 +117,7 @@ async function requestText(address: string, body: string = '', origin: string = 
     if (puus) respCookies.push(puus[1]);
     const pus = /(?:^|[\s;,])(__pus=[A-Za-z0-9%._~+\/=-]{1,4096})(?=[\s;,]|$)/.exec(rawRespCookie);
     if (pus) respCookies.push(pus[1]);
+    if (userCookie) respCookies.push(userCookie);
     out.cookie = mergeCookieStrings(respCookies);
     return out;
   } finally { client.destroy(); }
@@ -127,7 +139,7 @@ class GuestSession implements CloudProvider {
     const url = endpoint + '&pwd_id=' + encodeURIComponent(this.id) + '&stoken=' + encodeURIComponent(this.token) + '&pdir_fid=' + encodeURIComponent(folderId) +
       '&_page=' + page.toString() + '&_size=' + pageSize.toString() + '&_fetch_total=1' + extra;
     const userCookie = getAccountCookie(this.uc ? 'uc' : 'quark');
-    const response = await requestText(url, '', this.uc ? 'https://fast.uc.cn' : 'https://pan.quark.cn', userCookie);
+    const response = await requestText(url, '', this.uc ? 'https://drive.uc.cn' : 'https://pan.quark.cn', userCookie, this.uc);
     const reply = JSON.parse(response.text) as ListReply;
     assertSuccess(reply.status, reply.code, this.uc ? 'UC 网盘' : '夸克');
     if (!reply.data) throw new Error('目录响应格式异常');
@@ -216,7 +228,7 @@ class GuestSession implements CloudProvider {
     const endpoint = this.uc ? UC_BASE + 'file/download?entry=ft&fr=pc&pr=UCBrowser' : BASE + 'file/download?pr=ucpro&fr=pc';
     const userCookie = getAccountCookie(this.uc ? 'uc' : 'quark');
     try {
-      const response = await requestText(endpoint, payload, this.uc ? 'https://drive.uc.cn' : 'https://pan.quark.cn', userCookie);
+      const response = await requestText(endpoint, payload, this.uc ? 'https://drive.uc.cn' : 'https://pan.quark.cn', userCookie, this.uc);
       const reply = JSON.parse(response.text) as DownloadReply;
       assertSuccess(reply.status, reply.code, this.uc ? 'UC 网盘' : '夸克');
       if (!Array.isArray(reply.data) || reply.data.length !== 1 || !reply.data[0] || reply.data[0].fid !== fileId) throw new Error('夸克没有返回此文件的下载地址');
@@ -240,8 +252,10 @@ class GuestSession implements CloudProvider {
 }
 
 export async function resolveQuark(input: LinkInput, uc: boolean = false): Promise<TransferSpec[]> {
-  const match = uc ? /^https:\/\/drive\.uc\.cn\/s\/([A-Za-z0-9_-]+)(?:[/?#]|$)/i.exec(input.url) : /^https:\/\/pan\.quark\.cn\/s\/([A-Za-z0-9_-]+)(?:[/?#]|$)/i.exec(input.url);
-  if (!match) throw new Error('请输入夸克 HTTPS 分享地址');
+  const match = uc
+    ? /^https?:\/\/(?:drive|fast)\.uc\.cn\/s\/([A-Za-z0-9_-]+)(?:[/?#]|$)/i.exec(input.url)
+    : /^https?:\/\/pan\.quark\.cn\/s\/([A-Za-z0-9_-]+)(?:[/?#]|$)/i.exec(input.url);
+  if (!match) throw new Error(uc ? '请输入 UC 网盘分享地址' : '请输入夸克分享地址');
   const urlCode = /[?&]pwd=([A-Za-z0-9]{3,8})(?:[&#]|$)/i.exec(input.url);
   const code = urlCode ? urlCode[1] : input.code;
   let payload: string = '';
@@ -249,7 +263,7 @@ export async function resolveQuark(input: LinkInput, uc: boolean = false): Promi
   else { const body = new TokenBody(); body.pwd_id = match[1]; body.passcode = code; payload = JSON.stringify(body); }
   const endpoint = uc ? UC_BASE + 'share/sharepage/token?pr=UCBrowser&fr=pc' : BASE + 'share/sharepage/token?pr=ucpro&fr=pc';
   const userCookie = getAccountCookie(uc ? 'uc' : 'quark');
-  const response = await requestText(endpoint, payload, uc ? 'https://drive.uc.cn' : 'https://pan.quark.cn', userCookie);
+  const response = await requestText(endpoint, payload, uc ? 'https://drive.uc.cn' : 'https://pan.quark.cn', userCookie, uc);
   const reply = JSON.parse(response.text) as TokenReply;
   assertSuccess(reply.status, reply.code, uc ? 'UC 网盘' : '夸克');
   if (!reply.data || typeof reply.data.stoken !== 'string' || !reply.data.stoken) throw new Error('夸克分享未返回访问授权');

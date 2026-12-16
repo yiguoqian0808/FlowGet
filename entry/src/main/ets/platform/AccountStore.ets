@@ -53,9 +53,9 @@ export const ACCOUNT_OPTIONS: AccountOption[] = [
     'quark',
     '夸克网盘',
     '登录 pan.quark.cn 后自动捕获 __pus 与 __puus 会话',
-    'https://pan.quark.cn/?fr=pc&platform=pc',
-    UA_QUARK_PC,
-    ['https://pan.quark.cn', 'https://pan.quark.cn/', 'https://drive-pc.quark.cn/'],
+    'https://pan.quark.cn/',
+    UA_DESKTOP_CHROME,
+    ['https://pan.quark.cn', 'https://pan.quark.cn/', 'https://drive-pc.quark.cn/', 'https://quark.cn'],
     ['__pus', '__puus'],
     1,
     false
@@ -66,7 +66,7 @@ export const ACCOUNT_OPTIONS: AccountOption[] = [
     '登录 drive.uc.cn 后自动捕获会话',
     'https://drive.uc.cn/',
     UA_UC_WEB,
-    ['https://drive.uc.cn', 'https://drive.uc.cn/', 'https://pc-api.uc.cn/'],
+    ['https://drive.uc.cn', 'https://drive.uc.cn/', 'https://pc-api.uc.cn/', 'https://fast.uc.cn/'],
     ['__pus'],
     1,
     false
@@ -77,7 +77,7 @@ export const ACCOUNT_OPTIONS: AccountOption[] = [
     '登录 pan.baidu.com 后自动捕获 BDUSS 与 Pan 域 STOKEN（不混入 Passport 假 STOKEN）',
     'https://pan.baidu.com/',
     UA_BAIDU_WEB,
-    ['https://pan.baidu.com', 'https://pan.baidu.com/', 'https://baidu.com'],
+    ['https://pan.baidu.com', 'https://pan.baidu.com/', 'https://pan.baidu.com/disk/main', 'https://baidu.com'],
     ['BDUSS', 'STOKEN'],
     2,
     false
