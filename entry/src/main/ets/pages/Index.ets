@@ -20,7 +20,9 @@ import {
   readClipboardOnUserAction,
   detectClipboardLinks,
   ClipboardMatch,
-  resetLastPrompted
+  resetLastPrompted,
+  shouldPromptClipboardAfterResolve,
+  markClipboardPrompted
 } from '../platform/PasteboardWatcher';
 import {
   initUpdateChecker,
@@ -98,6 +100,7 @@ struct Index {
   @State hwCloudHint: string = '';
   @State hwLoginConfirmOpen: boolean = false;
   @State clipOpen: boolean = false;
+  @State clipPermOpen: boolean = false;
   @State clipText: string = '';
   @State clipCount: number = 0;
   @State clipTags: string[] = [];
@@ -210,6 +213,7 @@ struct Index {
 
   private setModalFlag(id: string, open: boolean): void {
     if (id === 'clip') this.clipOpen = open;
+    else if (id === 'clipPerm') this.clipPermOpen = open;
     else if (id === 'update') this.updateOpen = open;
     else if (id === 'hwLogin') this.hwLoginConfirmOpen = open;
     else if (id === 'contact') this.contactOpen = open;
@@ -219,6 +223,7 @@ struct Index {
     this.activeModal = id;
     animateTo({ duration: T.motion, curve: Curve.EaseOut }, () => {
       this.clipOpen = id === 'clip';
+      this.clipPermOpen = id === 'clipPerm';
       this.updateOpen = id === 'update';
       this.hwLoginConfirmOpen = id === 'hwLogin';
       this.contactOpen = id === 'contact';
@@ -333,6 +338,24 @@ struct Index {
 
   private dismissClipboard(): void {
     this.closeModal('clip');
+  }
+
+  private async acceptClipboardPermPrompt(): Promise<void> {
+    await markClipboardPrompted();
+    this.closeModal('clipPerm');
+    if (!this.hostContext) return;
+    const enabled = await setAutoClipboardEnabled(this.hostContext, true);
+    this.autoClipOn = isAutoClipboardEnabled();
+    if (enabled) {
+      this.setNotice('已开启剪贴板自动识别，下次复制分享链接切回即自动检测', false);
+    } else {
+      this.setNotice('未获得剪贴板权限，后续可随时在「设置」中开启', true);
+    }
+  }
+
+  private async dismissClipboardPermPrompt(): Promise<void> {
+    await markClipboardPrompted();
+    this.closeModal('clipPerm');
   }
 
   private syncDouyinCookiesToWebView(): void {
@@ -516,6 +539,9 @@ struct Index {
       animateTo({ duration: T.motion, curve: Curve.EaseOut }, () => {
         this.previewOpen = true;
       });
+      if (shouldPromptClipboardAfterResolve()) {
+        this.enqueueModal('clipPerm');
+      }
     } catch (e) {
       this.setNotice((e as Error).message || '无法解析输入', true);
     } finally {
@@ -2428,6 +2454,65 @@ struct Index {
     }.width('100%').height('100%')
   }
 
+  @Builder clipPermModal() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column().width('100%').height('100%').backgroundColor('#80000000')
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .onClick(() => { this.dismissClipboardPermPrompt(); });
+      Column({ space: 14 }) {
+        Text('开启剪贴板自动识别？').fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
+        Text('解析成功！开启剪贴板权限后，复制抖音、小红书、夸克、百度网盘等分享链接切回 FlowGet 时，将自动识别并引导一键下载。')
+          .fontSize(13).fontColor(this.c().muted).lineHeight(20);
+        Column({ space: 6 }) {
+          Text('• 仅在应用位于前台时检测分享链接，不上传剪贴板内容。')
+            .fontSize(12).fontColor(this.c().ink).lineHeight(18);
+          Text('• 可随时在「设置 → 剪贴板自动识别」中关闭。')
+            .fontSize(12).fontColor(this.c().ink).lineHeight(18);
+        }.alignItems(HorizontalAlign.Start).padding(12).width('100%')
+          .backgroundColor(this.c().surfaceAlt).borderRadius(T.radiusSm)
+          .border({ width: 1, color: this.c().cardBorder });
+        Row({ space: 12 }) {
+          LiquidButton({
+            label: '暂不开启',
+            bgColor: this.c().surfaceAlt,
+            fgColor: this.c().ink,
+            rimColor: this.c().cardBorder,
+            shadowColor: this.c().cardShadow,
+            primary: false,
+            btnHeight: 44,
+            btnRadius: T.radiusSm,
+            fontSize: 14,
+            btnWidth: '100%',
+            onTap: () => { this.dismissClipboardPermPrompt(); }
+          }).layoutWeight(1);
+          LiquidButton({
+            label: '同意并开启',
+            bgColor: this.c().accent,
+            fgColor: '#FFFFFF',
+            rimColor: this.c().cardBorder,
+            shadowColor: this.c().accentShadow,
+            primary: true,
+            alwaysGlow: true,
+            btnHeight: 44,
+            btnRadius: T.radiusSm,
+            fontSize: 14,
+            btnWidth: '100%',
+            onTap: () => { this.acceptClipboardPermPrompt(); }
+          }).layoutWeight(2);
+        }.width('100%');
+      }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
+        .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
+        .border({ width: 1, color: this.c().cardBorder })
+        .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
+        .borderRadius(T.radius)
+        .visualEffect(
+          new hdsEffect.HdsEffectBuilder()
+            .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+            .buildEffect()
+        );
+    }.width('100%').height('100%')
+  }
+
   @Builder clipModal() {
     Stack({ alignContent: Alignment.Center }) {
       Column().width('100%').height('100%').backgroundColor('#66000000')
@@ -2624,6 +2709,7 @@ struct Index {
         .onAreaChange((oldArea: Area, newArea: Area) => { this.wide = Number(newArea.width) >= 720; })
       if (this.dyActive) { this.douyinProbe(); }
       if (this.clipOpen) { this.clipModal(); }
+      if (this.clipPermOpen) { this.clipPermModal(); }
       if (this.hwLoginConfirmOpen) { this.huaweiLoginConfirmModal(); }
       if (this.loginOpen) { this.loginSheet(); }
       if (this.loginConfirmOpen) { this.cookieConfirmModal(); }

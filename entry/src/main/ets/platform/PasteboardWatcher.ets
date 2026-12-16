@@ -12,9 +12,11 @@ export class ClipboardMatch {
 
 const PREF_NAME = 'flowget_clipboard_prefs';
 const KEY_AUTO_ENABLED = 'auto_clipboard_enabled';
+const KEY_FIRST_RESOLVE_PROMPTED = 'first_resolve_clip_prompted';
 
 let prefStore: preferences.Preferences | undefined = undefined;
 let autoEnabled: boolean = false;
+let firstResolvePrompted: boolean = false;
 let lastPromptedText: string = '';
 
 /**
@@ -26,8 +28,11 @@ export async function initPasteboardWatcher(context: common.UIAbilityContext): P
     prefStore = await preferences.getPreferences(context, PREF_NAME);
     const saved = await prefStore.get(KEY_AUTO_ENABLED, false);
     autoEnabled = saved === true;
+    const prompted = await prefStore.get(KEY_FIRST_RESOLVE_PROMPTED, false);
+    firstResolvePrompted = prompted === true;
   } catch (_) {
     autoEnabled = false;
+    firstResolvePrompted = false;
   }
 }
 
@@ -46,6 +51,21 @@ export function hasPasteboardPermission(): boolean {
 
 export function isAutoClipboardEnabled(): boolean {
   return autoEnabled;
+}
+
+/** 首次解析完成后检查：若尚未引导过且未获剪贴板权限（或未开启自动识别），返回 true 弹出应用内引导确认框。 */
+export function shouldPromptClipboardAfterResolve(): boolean {
+  return !firstResolvePrompted && (!hasPasteboardPermission() || !autoEnabled);
+}
+
+export async function markClipboardPrompted(): Promise<void> {
+  firstResolvePrompted = true;
+  if (prefStore) {
+    try {
+      await prefStore.put(KEY_FIRST_RESOLVE_PROMPTED, true);
+      await prefStore.flush();
+    } catch (_) {}
+  }
 }
 
 /** 仅在用户主动点击「粘贴并识别」或主动开启「剪贴板自动识别」时调用。 */
