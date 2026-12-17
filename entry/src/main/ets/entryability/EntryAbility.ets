@@ -1,6 +1,5 @@
 import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
-import { initCloudEnvironment } from '../platform/CloudSync';
 
 export default class EntryAbility extends UIAbility {
   private mainWin: window.Window | undefined = undefined;
@@ -45,7 +44,6 @@ export default class EntryAbility extends UIAbility {
     try {
       this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
     } catch (_) {}
-    initCloudEnvironment(this.context);
     this.applyWant(want);
   }
 

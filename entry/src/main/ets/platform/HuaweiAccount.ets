@@ -5,7 +5,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
-import { initCloudEnvironment, isCloudConfigured, signInCloudAuth, signOutCloudAuth } from './CloudSync';
+import { initCloudSync } from './CloudSync';
 
 export class HuaweiAccountProfile {
   unionId: string = '';
@@ -96,7 +96,7 @@ async function saveProfile(p: HuaweiAccountProfile): Promise<void> {
 }
 
 export async function initHuaweiAccount(context: common.UIAbilityContext): Promise<HuaweiAccountProfile> {
-  initCloudEnvironment(context);
+  await initCloudSync(context);
   if (!pref) {
     pref = await preferences.getPreferences(context, 'flowget_huawei_account');
   }
@@ -155,9 +155,6 @@ async function loginBasicFallback(context: common.UIAbilityContext): Promise<Hua
     throw new Error('华为账号未返回身份标识，请检查 AGC 中 Account Kit 配置');
   }
   const sameAccount = unionId === current.unionId;
-  if (isCloudConfigured()) {
-    try { await signInCloudAuth(); } catch (_) {}
-  }
   const p = new HuaweiAccountProfile();
   p.unionId = unionId;
   p.openId = openId;
@@ -173,7 +170,6 @@ async function loginBasicFallback(context: common.UIAbilityContext): Promise<Hua
 }
 
 export async function signInHuawei(context: common.UIAbilityContext): Promise<HuaweiAccountProfile> {
-  initCloudEnvironment(context);
   const provider = new authentication.HuaweiIDProvider();
   const authRequest = provider.createAuthorizationWithHuaweiIDRequest();
   // 申请 profile 作用域以拉起华为账号官方授权确认页并获取昵称与头像。
@@ -205,9 +201,6 @@ export async function signInHuawei(context: common.UIAbilityContext): Promise<Hu
       localPath = oldAvatarPath;
     } else if (!localPath && !sameAccount && oldAvatarPath) {
       removeFileQuietly(oldAvatarPath);
-    }
-    if (isCloudConfigured()) {
-      try { await signInCloudAuth(); } catch (_) {}
     }
     const p = new HuaweiAccountProfile();
     p.unionId = unionId;
@@ -246,7 +239,6 @@ export async function markHuaweiSynced(): Promise<void> {
 
 export async function signOutHuawei(context?: common.UIAbilityContext): Promise<void> {
   const oldAvatarPath = current.avatarLocalPath;
-  await signOutCloudAuth();
   if (context) {
     try {
       const provider = new authentication.HuaweiIDProvider();

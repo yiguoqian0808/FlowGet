@@ -13,8 +13,8 @@ import { getHuaweiAccount, markHuaweiSynced } from '../platform/HuaweiAccount';
 import {
   isCloudConfigured,
   getCloudStatusHint,
-  syncHistoryWithCloudDB,
-  syncCookiesWithCloudDB
+  syncHistoryWithCloud,
+  syncCookiesWithCloud
 } from '../platform/CloudSync';
 import { util } from '@kit.ArkTS';
 
@@ -410,10 +410,10 @@ export class DownloadService {
     return getCloudStatusHint();
   }
 
-  /** 将当前平台 Cookie 经 AES-256-GCM 加密后同步至华为 AGC 云数据库（不占用户云空间）。 */
+  /** 将当前平台 Cookie 经 AES-256-GCM 加密后同步至 Cloudflare Worker + D1（不占用户云空间）。 */
   async syncAccountCookies(unionId: string, _triggerCloudSync: boolean = true): Promise<number> {
     if (!unionId) return 0;
-    return await syncCookiesWithCloudDB(unionId);
+    return await syncCookiesWithCloud(unionId);
   }
 
   /** 将下载历史与当前华为账号关联，并与旧版本地同步文件及华为 AGC 云数据库进行无损双向合并。 */
@@ -457,8 +457,8 @@ export class DownloadService {
       merged.forEach((v: HistoryEntry) => { localMerged.push(v); });
       localMerged.sort((a: HistoryEntry, b: HistoryEntry) => b.finishedAt - a.finishedAt);
 
-      // 3. 与华为 AGC 云数据库（Cloud DB）双向同步下载历史与加密 Cookie。
-      const cloudRes = await syncHistoryWithCloudDB(unionId, localMerged);
+      // 3. 与 Cloudflare Workers + D1 云端双向同步下载历史与加密 Cookie。
+      const cloudRes = await syncHistoryWithCloud(unionId, localMerged);
       for (const item of cloudRes.newFromCloud) {
         await this.store.saveHistory(item);
       }
