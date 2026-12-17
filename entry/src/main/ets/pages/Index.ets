@@ -820,7 +820,7 @@ struct Index {
         this.accountVersion++;
         this.refreshHuaweiState();
         if (report.cloudSynced) {
-          this.setNotice(`华为账号已登录（${displayName}），已与华为云空间同步 ${report.total} 条记录`, false);
+          this.setNotice(`华为账号已登录（${displayName}），已与 AGC 云数据库同步 ${report.total} 条记录`, false);
         } else {
           this.setNotice(`华为账号已登录（${displayName}），已保留 ${report.total} 条本地记录`, false);
         }
@@ -2028,7 +2028,7 @@ struct Index {
       const uid = getHuaweiAccount().unionId;
       if (uid && this.service) {
         this.service.syncAccountCookies(uid, true).catch(() => {});
-        this.setNotice(`${label} 登录会话已保存，并已加密同步至华为云空间`, false);
+        this.setNotice(`${label} 登录会话已保存，并已加密同步至 AGC 云数据库`, false);
       } else {
         this.setNotice(`${label} 登录会话已保存（登录华为账号后可跨设备加密同步）`, false);
       }
@@ -2055,7 +2055,7 @@ struct Index {
     Scroll() {
       Column({ space: T.gap }) {
         Text('账号').fontSize(30).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
-        Text('请通过官方网页登录获取会话（网盘链接解析需先登录对应网盘，抖音支持免登录）。已登录华为账号时，平台会话将经 AES-256-GCM 加密后通过华为云空间自动跨设备同步。')
+        Text('请通过官方网页登录获取会话（网盘链接解析需先登录对应网盘，抖音支持免登录）。已登录华为账号时，平台会话将经 AES-256-GCM 加密后通过 AGC 云数据库跨设备同步（不占用户云空间）。')
           .fontSize(13).fontColor(this.c().muted).lineHeight(19);
 
         ForEach(ACCOUNT_OPTIONS, (opt: AccountOption) => {
@@ -2152,7 +2152,7 @@ struct Index {
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
               }.alignItems(HorizontalAlign.Start).layoutWeight(1);
             }.width('100%').alignItems(VerticalAlign.Center);
-            Text(this.hwCloudReady ? '同步引擎：华为云空间端云同步（跨设备自动同步）' : `同步状态：${this.hwCloudHint}`)
+            Text(this.hwCloudReady ? '同步引擎：华为 AGC 云数据库（免云空间会员 · 跨设备同步）' : `同步状态：${this.hwCloudHint}`)
               .fontSize(11).fontColor(this.hwCloudReady ? this.c().success : this.c().muted).lineHeight(16);
             if (!this.hwNickName && !this.hwAvatarSrc) {
               LiquidButton({
@@ -2211,7 +2211,7 @@ struct Index {
               }).margin({ bottom: 8 });
             }.width('100%')
           } else {
-            Text('登录华为账号后，将展示你的头像、昵称与账号 ID，并通过华为云空间跨设备同步下载历史记录（同时保留本机离线备份）。')
+            Text('登录华为账号后，将展示你的头像、昵称与账号 ID，并通过 AGC 云数据库跨设备同步下载历史与加密账号会话（不占用户云空间）。')
               .fontSize(12).fontColor(this.c().muted).lineHeight(18);
             LiquidButton({
               label: '华为账号登录',

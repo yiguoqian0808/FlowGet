@@ -5,7 +5,6 @@
     "versionCode": 1001002,
     "versionName": "1.1.2",
     "icon": "$media:layered_image",
-    "label": "$string:app_name",
-    "cloudStructuredDataSyncEnabled": true
+    "label": "$string:app_name"
   }
 }
