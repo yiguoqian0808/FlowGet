@@ -685,9 +685,9 @@ struct Index {
         this.syncLocalLists();
         this.refreshHuaweiState();
         if (report.cloudSynced) {
-          this.setNotice(`华为账号已登录（${displayName}），云端已同步 ${report.total} 条记录（上传 ${report.uploaded} / 拉取 ${report.downloaded}）`, false);
+          this.setNotice(`华为账号已登录（${displayName}），已与华为云空间同步 ${report.total} 条记录`, false);
         } else {
-          this.setNotice(`华为账号已登录（${displayName}），本机已保留 ${report.total} 条记录；${report.hint}`, false);
+          this.setNotice(`华为账号已登录（${displayName}），已保留 ${report.total} 条本地记录`, false);
         }
       } else {
         this.setNotice(profile.profileAuthorized ? `华为账号已登录（${displayName}）` : '华为账号登录成功', false);
@@ -711,7 +711,7 @@ struct Index {
       if (report.cloudSynced) {
         this.setNotice(`华为云同步完成（共 ${report.total} 条，上传 ${report.uploaded} / 拉取 ${report.downloaded}）`, false);
       } else {
-        this.setNotice(`本机已整理 ${report.total} 条记录；${report.hint}`, true);
+        this.setNotice(`已保存 ${report.total} 条本地记录；${report.hint}`, false);
       }
     } catch (e) {
       this.setNotice((e as Error).message || '同步失败', true);

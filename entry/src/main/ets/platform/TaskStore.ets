@@ -13,7 +13,7 @@ export class CloudSyncOutcome {
 function progressCodeText(code: relationalStore.ProgressCode): string {
   if (code === relationalStore.ProgressCode.SUCCESS) return '华为云空间同步完成';
   if (code === relationalStore.ProgressCode.NETWORK_ERROR) return '网络异常，暂未能连接华为云空间';
-  if (code === relationalStore.ProgressCode.CLOUD_DISABLED) return '请在系统设置中开启华为云空间及 FlowGet 云同步开关';
+  if (code === relationalStore.ProgressCode.CLOUD_DISABLED) return '系统「设置 → 华为账号 → 云空间」中未开启同步，当前仅本机保存';
   if (code === relationalStore.ProgressCode.LOCKED_BY_OTHERS) return '云端同步正在其他设备进行，请稍后重试';
   if (code === relationalStore.ProgressCode.RECORD_LIMIT_EXCEEDED) return '超出云空间记录上限';
   if (code === relationalStore.ProgressCode.NO_SPACE_FOR_ASSET) return '华为云空间可用容量不足';
