@@ -14,7 +14,7 @@ import {
  * 部署 cloud-sync/worker.js 到 Cloudflare Workers 后，将你的 Worker HTTPS 地址填到此处：
  * 例如：'https://flowget-cloud-sync.yourname.workers.dev'
  */
-export const DEFAULT_CLOUD_SYNC_ENDPOINT = '';
+export const DEFAULT_CLOUD_SYNC_ENDPOINT = 'https://flowget-cloud-sync.flowget.workers.dev';
 const PREF_NAME = 'flowget_cloud_sync';
 const KEY_ENDPOINT = 'worker_endpoint';
 
