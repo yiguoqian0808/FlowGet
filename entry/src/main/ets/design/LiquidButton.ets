@@ -21,6 +21,7 @@ export struct LiquidButton {
   @Prop btnHeight: number = 44;
   @Prop btnRadius: number = 12;
   @Prop fontSize: number = 14;
+  @Prop padX: number = 12;
   @Prop btnWidth: Length = 'auto';
   onTap: () => void = () => {};
 
@@ -93,20 +94,23 @@ export struct LiquidButton {
   }
 
   build() {
-    Row({ space: 8 }) {
+    Row({ space: 6 }) {
       if (this.loading) {
-        LoadingProgress().width(17).height(17).color(this.fgColor);
+        LoadingProgress().width(16).height(16).color(this.fgColor);
       }
       Text(this.label)
         .fontSize(this.fontSize)
+        .minFontSize(10)
+        .maxFontSize(this.fontSize)
         .fontWeight(this.primary ? FontWeight.Medium : FontWeight.Normal)
         .fontColor(this.fgColor)
+        .textAlign(TextAlign.Center)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis });
     }
     .width(this.btnWidth)
     .height(this.btnHeight)
-    .padding({ left: 16, right: 16 })
+    .padding({ left: this.padX, right: this.padX })
     .justifyContent(FlexAlign.Center)
     .alignItems(VerticalAlign.Center)
     .borderRadius(this.btnRadius)

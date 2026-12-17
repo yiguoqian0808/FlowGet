@@ -1029,9 +1029,12 @@ struct Index {
           Column({ space: 4 }) {
             Text(label)
               .fontSize(13)
+              .minFontSize(10)
+              .maxFontSize(13)
               .fontWeight(this.tab === index ? FontWeight.Medium : FontWeight.Normal)
               .fontColor(this.tab === index ? this.c().accent : this.c().muted)
-              .maxLines(1);
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis });
             Row()
               .width(this.tab === index ? 18 : 0)
               .height(3)
@@ -1086,21 +1089,25 @@ struct Index {
   @Builder home() {
     Scroll() {
       Column({ space: T.gap }) {
-        Row({ space: 10 }) {
-          Text('FlowGet').fontSize(32).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
-          Text('1.1.2 dev-2').fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
-            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+        Row({ space: 8 }) {
+          Text('FlowGet').fontSize(32).minFontSize(22).maxFontSize(32).maxLines(1)
+            .fontWeight(FontWeight.Bold).fontColor(this.c().ink);
+          Text('1.1.2 dev-2').fontSize(12).minFontSize(10).maxFontSize(12).maxLines(1)
+            .fontWeight(FontWeight.Medium).fontColor(this.c().accent)
+            .padding({ left: 9, right: 9, top: 4, bottom: 4 })
             .backgroundColor(this.c().progress).borderRadius(999);
           Blank()
           if (this.totalSpeed > 0) {
             Text(`↓ ${this.formatSpeed(this.totalSpeed)}`)
-              .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
-              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+              .fontSize(12).minFontSize(10).maxFontSize(12).maxLines(1)
+              .fontWeight(FontWeight.Medium).fontColor(this.c().accent)
+              .padding({ left: 9, right: 9, top: 4, bottom: 4 })
               .backgroundColor(this.c().progress).borderRadius(999);
           } else {
             Text(this.systemDirReady ? '系统下载目录' : '应用沙箱')
-              .fontSize(12).fontColor(this.systemDirReady ? this.c().success : this.c().warning)
-              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+              .fontSize(12).minFontSize(10).maxFontSize(12).maxLines(1)
+              .fontColor(this.systemDirReady ? this.c().success : this.c().warning)
+              .padding({ left: 9, right: 9, top: 4, bottom: 4 })
               .backgroundColor(this.systemDirReady ? this.c().successBg : this.c().warningBg).borderRadius(999);
           }
         }.width('100%').alignItems(VerticalAlign.Center);
@@ -1127,21 +1134,24 @@ struct Index {
             .border({ width: 1, color: this.c().line })
             .onChange((value: string) => { this.inputChanged(value); });
 
-          Row({ space: 8 }) {
+          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
             Text(this.inputCount > 0 ? `已识别 ${this.inputCount} 个链接` : '等待粘贴链接')
-              .fontSize(12).fontWeight(FontWeight.Medium)
-              .fontColor(this.inputCount > 0 ? this.c().accent : this.c().muted);
+              .fontSize(12).fontWeight(FontWeight.Medium).maxLines(1)
+              .fontColor(this.inputCount > 0 ? this.c().accent : this.c().muted)
+              .margin({ right: 8, bottom: 4 });
             ForEach(this.inputTags, (tag: string) => {
-              Text(tag).fontSize(11).fontColor(this.c().accent)
+              Text(tag).fontSize(11).fontColor(this.c().accent).maxLines(1)
                 .padding({ left: 8, right: 8, top: 2, bottom: 2 })
-                .backgroundColor(this.c().progress).borderRadius(999);
+                .backgroundColor(this.c().progress).borderRadius(999)
+                .margin({ right: 6, bottom: 4 });
             }, (tag: string) => tag)
           }.width('100%');
 
           if (this.inputIsNetdisk) {
-            Row({ space: 10 }) {
-              Text('网盘提取码').fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
-              TextInput({ placeholder: '输入提取码（无密码可留空）', text: this.extractCode })
+            Row({ space: 8 }) {
+              Text('网盘提取码').fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.c().ink)
+                .maxLines(1).flexShrink(0);
+              TextInput({ placeholder: '提取码（无密码留空）', text: this.extractCode })
                 .layoutWeight(1).height(38).fontSize(13).fontColor(this.c().ink)
                 .placeholderColor(this.c().muted).backgroundColor(this.c().background)
                 .borderRadius(8).border({ width: 1, color: this.c().line }).maxLength(8)
@@ -1150,8 +1160,8 @@ struct Index {
                   this.extractCodeAuto = false;
                 });
               if (this.extractCode.trim().length > 0) {
-                Text(this.extractCodeAuto ? '已自动识别' : '已填写')
-                  .fontSize(11).fontColor(this.c().success)
+                Text(this.extractCodeAuto ? '自动识别' : '已填写')
+                  .fontSize(11).fontColor(this.c().success).maxLines(1).flexShrink(0)
                   .padding({ left: 8, right: 8, top: 3, bottom: 3 })
                   .backgroundColor(this.c().successBg).borderRadius(999);
               }
@@ -1947,7 +1957,7 @@ struct Index {
                 onTap: () => { this.requestHuaweiLogin(); }
               });
             }
-            Row({ space: 8 }) {
+            Flex({ wrap: FlexWrap.Wrap }) {
               LiquidButton({
                 label: '同步下载历史',
                 bgColor: this.c().accent,
@@ -1961,7 +1971,7 @@ struct Index {
                 btnRadius: 10,
                 fontSize: 13,
                 onTap: () => { this.syncNow(); }
-              });
+              }).margin({ right: 8, bottom: 8 });
               LiquidButton({
                 label: '查看历史',
                 bgColor: this.c().surfaceAlt,
@@ -1973,7 +1983,7 @@ struct Index {
                 btnRadius: 10,
                 fontSize: 13,
                 onTap: () => { this.tab = 2; this.fileSubTab = 1; this.page = 0; }
-              });
+              }).margin({ right: 8, bottom: 8 });
               LiquidButton({
                 label: '退出',
                 bgColor: this.c().errorBg,
@@ -1985,8 +1995,8 @@ struct Index {
                 btnRadius: 10,
                 fontSize: 13,
                 onTap: () => { this.logoutHuawei(); }
-              });
-            }
+              }).margin({ bottom: 8 });
+            }.width('100%')
           } else {
             Text('登录华为账号后，将展示你的头像、昵称与账号 ID，并通过华为云空间跨设备同步下载历史记录（同时保留本机离线备份）。')
               .fontSize(12).fontColor(this.c().muted).lineHeight(18);
@@ -2018,7 +2028,7 @@ struct Index {
           }.width('100%');
           Text('选择并发下载线程数（1～512）；高并发会受系统托管任务上限与服务端限速约束，超出部分自动排队补位。')
             .fontSize(12).fontColor(this.c().muted).lineHeight(18);
-          Row({ space: 8 }) {
+          Row({ space: 6 }) {
             ForEach([1, 2, 4, 8, 16], (n: number) => {
               LiquidButton({
                 label: n.toString(),
@@ -2031,12 +2041,13 @@ struct Index {
                 btnHeight: 38,
                 btnRadius: 10,
                 fontSize: 13,
+                padX: 4,
                 btnWidth: '100%',
                 onTap: () => { this.updateThreads(n); }
               }).layoutWeight(1);
             }, (n: number) => n.toString())
           }.width('100%');
-          Row({ space: 8 }) {
+          Row({ space: 6 }) {
             ForEach([32, 64, 128, 256, 512], (n: number) => {
               LiquidButton({
                 label: n.toString(),
@@ -2049,6 +2060,7 @@ struct Index {
                 btnHeight: 38,
                 btnRadius: 10,
                 fontSize: 13,
+                padX: 4,
                 btnWidth: '100%',
                 onTap: () => { this.updateThreads(n); }
               }).layoutWeight(1);
@@ -2092,7 +2104,7 @@ struct Index {
               .borderRadius(999);
           }.width('100%');
           Text(this.liveLabel).fontSize(12).fontColor(this.c().muted).lineHeight(18);
-          Row({ space: 8 }) {
+          Flex({ wrap: FlexWrap.Wrap }) {
             LiquidButton({
               label: this.liveOn ? '关闭通知' : '开启通知',
               bgColor: this.liveOn ? this.c().surfaceAlt : this.c().primaryBtn,
@@ -2104,7 +2116,7 @@ struct Index {
               btnRadius: 10,
               fontSize: 13,
               onTap: () => { this.toggleLiveProgress(); }
-            });
+            }).margin({ right: 8, bottom: 8 });
             LiquidButton({
               label: '测试通知',
               bgColor: this.c().accent,
@@ -2116,7 +2128,7 @@ struct Index {
               btnRadius: 10,
               fontSize: 13,
               onTap: () => { this.testNotify(); }
-            });
+            }).margin({ right: 8, bottom: 8 });
             LiquidButton({
               label: '通知设置',
               bgColor: this.c().surfaceAlt,
@@ -2128,8 +2140,8 @@ struct Index {
               btnRadius: 10,
               fontSize: 13,
               onTap: () => { this.openNotifySettings(); }
-            });
-          }
+            }).margin({ bottom: 8 });
+          }.width('100%')
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
           .border({ width: 1, color: this.c().cardBorder })
           .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
@@ -2210,19 +2222,19 @@ struct Index {
   @Builder loginSheet() {
     Column() {
       Row({ space: 6 }) {
-        Button('取消').fontSize(12).height(34).borderRadius(10)
+        Button('取消').fontSize(12).height(34).borderRadius(10).padding({ left: 10, right: 10 })
           .backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
           .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
           .onClick(() => { this.closePlatformLogin(); });
-        Button('后退').fontSize(12).height(34).borderRadius(10)
+        Button('后退').fontSize(12).height(34).borderRadius(10).padding({ left: 8, right: 8 })
           .backgroundColor(this.c().surfaceAlt).fontColor(this.c().muted)
           .onClick(() => { try { if (this.loginController.accessBackward()) this.loginController.backward(); } catch (_) {} });
-        Button('刷新').fontSize(12).height(34).borderRadius(10)
+        Button('刷新').fontSize(12).height(34).borderRadius(10).padding({ left: 8, right: 8 })
           .backgroundColor(this.c().surfaceAlt).fontColor(this.c().muted)
           .onClick(() => { try { this.loginController.refresh(); } catch (_) {} });
-        Text(`登录 ${this.loginLabel}`).fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.c().ink)
+        Text(`登录 ${this.loginLabel}`).fontSize(15).minFontSize(11).maxFontSize(15).fontWeight(FontWeight.Bold).fontColor(this.c().ink)
           .layoutWeight(1).textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        Button('保存').fontSize(12).height(34).borderRadius(10)
+        Button('保存').fontSize(12).height(34).borderRadius(10).padding({ left: 10, right: 10 })
           .backgroundColor(this.c().accent).fontColor(Color.White)
           .lightBtn(true, this.c().cardBorder, this.c().accentShadow)
           .onClick(() => { this.capturePlatformCookie(); });
