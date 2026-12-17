@@ -1,5 +1,6 @@
 import { webview } from '@kit.ArkWeb';
 import { pasteboard } from '@kit.BasicServicesKit';
+import { preferences } from '@kit.ArkData';
 import { hdsEffect } from '@kit.UIDesignKit';
 import { LinkKind, classifyLink, platformLabel } from '../providers/Provider';
 import { common } from '@kit.AbilityKit';
@@ -127,6 +128,7 @@ struct Index {
   @State loginCapturedSummary: string = '';
   @State loginCapturedComplete: boolean = false;
   @State contactOpen: boolean = false;
+  @State qqWelcomeOpen: boolean = false;
   @State updateOpen: boolean = false;
   @State updateChecking: boolean = false;
   @State updateLatestName: string = '';
@@ -220,6 +222,7 @@ struct Index {
   private setModalFlag(id: string, open: boolean): void {
     if (id === 'clip') this.clipOpen = open;
     else if (id === 'clipPerm') this.clipPermOpen = open;
+    else if (id === 'qqWelcome') this.qqWelcomeOpen = open;
     else if (id === 'update') this.updateOpen = open;
     else if (id === 'hwLogin') this.hwLoginConfirmOpen = open;
     else if (id === 'contact') this.contactOpen = open;
@@ -230,6 +233,7 @@ struct Index {
     animateTo({ duration: T.motion, curve: Curve.EaseOut }, () => {
       this.clipOpen = id === 'clip';
       this.clipPermOpen = id === 'clipPerm';
+      this.qqWelcomeOpen = id === 'qqWelcome';
       this.updateOpen = id === 'update';
       this.hwLoginConfirmOpen = id === 'hwLogin';
       this.contactOpen = id === 'contact';
@@ -471,6 +475,7 @@ struct Index {
       this.ready = true;
       await this.refresh();
       this.timer = setInterval(() => { this.refresh(); }, 1000);
+      await this.checkFirstLaunchQqModal(context);
       this.checkClipboard();
       this.checkAppUpdate(false);
     } catch (_) {
@@ -888,6 +893,36 @@ struct Index {
     } catch (_) {
       this.setNotice(`复制失败，请手动记录${label}：${value}`, true);
     }
+  }
+
+  private async checkFirstLaunchQqModal(context: common.UIAbilityContext): Promise<void> {
+    try {
+      const pref = await preferences.getPreferences(context, 'flowget_onboarding');
+      const shown = await pref.get('qq_group_welcome_shown', false);
+      if (shown !== true) {
+        this.enqueueModal('qqWelcome');
+      }
+    } catch (_) {}
+  }
+
+  private async markQqWelcomeShown(): Promise<void> {
+    if (!this.hostContext) return;
+    try {
+      const pref = await preferences.getPreferences(this.hostContext, 'flowget_onboarding');
+      await pref.put('qq_group_welcome_shown', true);
+      await pref.flush();
+    } catch (_) {}
+  }
+
+  private async copyQqWelcomeAndClose(): Promise<void> {
+    await this.markQqWelcomeShown();
+    this.closeModal('qqWelcome');
+    await this.copyContact('1140143559', '官方交流 QQ 群');
+  }
+
+  private async dismissQqWelcome(): Promise<void> {
+    await this.markQqWelcomeShown();
+    this.closeModal('qqWelcome');
   }
 
   private async logoutHuawei(): Promise<void> {
@@ -2525,6 +2560,69 @@ struct Index {
     }.width('100%').height('100%')
   }
 
+  @Builder qqWelcomeModal() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column().width('100%').height('100%').backgroundColor('#80000000')
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .onClick(() => { this.dismissQqWelcome(); });
+      Column({ space: 14 }) {
+        Row({ space: 8 }) {
+          Text('欢迎使用 FlowGet').fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
+          Text('官方交流群')
+            .fontSize(11).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
+            .padding({ left: 9, right: 9, top: 3, bottom: 3 })
+            .backgroundColor(this.c().progress).borderRadius(999);
+        }.width('100%');
+        Text('欢迎加入 FlowGet 官方内测交流 QQ 群！群内第一时间同步最新邀请测试版本、解答使用问题并收集功能建议。')
+          .fontSize(13).fontColor(this.c().muted).lineHeight(20);
+        Column({ space: 4 }) {
+          Text('官方交流 QQ 群号').fontSize(11).fontColor(this.c().muted);
+          Text('1140143559').fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.c().accent).letterSpacing(1);
+        }.alignItems(HorizontalAlign.Center).padding(14).width('100%')
+          .backgroundColor(this.c().surfaceAlt).borderRadius(T.radiusSm)
+          .border({ width: 1, color: this.c().cardBorder });
+        Row({ space: 12 }) {
+          LiquidButton({
+            label: '我知道了',
+            bgColor: this.c().surfaceAlt,
+            fgColor: this.c().ink,
+            rimColor: this.c().cardBorder,
+            shadowColor: this.c().cardShadow,
+            primary: false,
+            btnHeight: 44,
+            btnRadius: T.radiusSm,
+            fontSize: 14,
+            btnWidth: '100%',
+            onTap: () => { this.dismissQqWelcome(); }
+          }).layoutWeight(1);
+          LiquidButton({
+            label: '复制群号',
+            bgColor: this.c().accent,
+            fgColor: '#FFFFFF',
+            rimColor: this.c().cardBorder,
+            shadowColor: this.c().accentShadow,
+            primary: true,
+            alwaysGlow: true,
+            btnHeight: 44,
+            btnRadius: T.radiusSm,
+            fontSize: 14,
+            btnWidth: '100%',
+            onTap: () => { this.copyQqWelcomeAndClose(); }
+          }).layoutWeight(2);
+        }.width('100%');
+      }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
+        .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
+        .border({ width: 1, color: this.c().cardBorder })
+        .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
+        .borderRadius(T.radius)
+        .visualEffect(
+          new hdsEffect.HdsEffectBuilder()
+            .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+            .buildEffect()
+        );
+    }.width('100%').height('100%')
+  }
+
   @Builder contactModal() {
     Stack({ alignContent: Alignment.Center }) {
       Column().width('100%').height('100%').backgroundColor('#77000000')
@@ -2930,6 +3028,7 @@ struct Index {
       if (this.loginOpen) { this.loginSheet(); }
       if (this.loginConfirmOpen) { this.cookieConfirmModal(); }
       if (this.contactOpen) { this.contactModal(); }
+      if (this.qqWelcomeOpen) { this.qqWelcomeModal(); }
       if (this.updateOpen) { this.updateModal(); }
     }.width('100%').height('100%').backgroundColor(this.c().background)
   }
