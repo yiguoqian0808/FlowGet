@@ -75,6 +75,11 @@ struct Index {
   @State previewReady: number = 0;
   @State previewExisting: number = 0;
   @State previewConflicts: number = 0;
+  @State previewItems: TransferSpec[] = [];
+  @State previewFolders: string[] = [];
+  @State previewActiveFolder: string = '';
+  @State previewQuery: string = '';
+  @State selectedFileIds: string[] = [];
   @State inputCount: number = 0;
   @State inputTags: string[] = [];
   @State inputIsNetdisk: boolean = false;
@@ -566,6 +571,16 @@ struct Index {
       this.previewReady = p.candidates.length;
       this.previewExisting = p.complete + p.active;
       this.previewConflicts = p.conflicts.length;
+      this.previewItems = p.candidates.slice();
+      this.selectedFileIds = p.candidates.map((s: TransferSpec) => s.fileId);
+      const folders: string[] = [];
+      for (const s of p.candidates) {
+        const dir = this.specDir(s.path);
+        if (!folders.includes(dir)) folders.push(dir);
+      }
+      this.previewFolders = folders;
+      this.previewActiveFolder = '';
+      this.previewQuery = '';
       animateTo({ duration: T.motion, curve: Curve.EaseOut }, () => {
         this.previewOpen = true;
       });
@@ -579,13 +594,94 @@ struct Index {
     }
   }
 
+  private specDir(path: string): string {
+    const idx = path.lastIndexOf('/');
+    if (idx <= 0) return '根目录';
+    return path.substring(0, idx);
+  }
+
+  private specBaseName(path: string): string {
+    const idx = path.lastIndexOf('/');
+    if (idx < 0 || idx >= path.length - 1) return path;
+    return path.substring(idx + 1);
+  }
+
+  private filteredPreviewItems(): TransferSpec[] {
+    const q = this.previewQuery.trim().toLowerCase();
+    return this.previewItems.filter((s: TransferSpec) => {
+      if (this.previewActiveFolder && this.specDir(s.path) !== this.previewActiveFolder) return false;
+      if (q && !s.path.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }
+
+  private isPreviewSelected(fileId: string): boolean {
+    return this.selectedFileIds.includes(fileId);
+  }
+
+  private togglePreviewItem(fileId: string): void {
+    const idx = this.selectedFileIds.indexOf(fileId);
+    if (idx >= 0) {
+      const next = this.selectedFileIds.slice();
+      next.splice(idx, 1);
+      this.selectedFileIds = next;
+    } else {
+      const next = this.selectedFileIds.slice();
+      next.push(fileId);
+      this.selectedFileIds = next;
+    }
+  }
+
+  private selectVisiblePreview(selectAll: boolean): void {
+    const visible = this.filteredPreviewItems();
+    const visibleIds = new Set<string>(visible.map((s: TransferSpec) => s.fileId));
+    if (selectAll) {
+      const next = this.selectedFileIds.slice();
+      visibleIds.forEach((id: string) => {
+        if (!next.includes(id)) next.push(id);
+      });
+      this.selectedFileIds = next;
+    } else {
+      this.selectedFileIds = this.selectedFileIds.filter((id: string) => !visibleIds.has(id));
+    }
+  }
+
+  private invertVisiblePreview(): void {
+    const visible = this.filteredPreviewItems();
+    const next = this.selectedFileIds.slice();
+    for (const s of visible) {
+      const idx = next.indexOf(s.fileId);
+      if (idx >= 0) next.splice(idx, 1);
+      else next.push(s.fileId);
+    }
+    this.selectedFileIds = next;
+  }
+
+  private selectedPreviewBytes(): number {
+    let total = 0;
+    for (const s of this.previewItems) {
+      if (s.size > 0 && this.selectedFileIds.includes(s.fileId)) total += s.size;
+    }
+    return total;
+  }
+
   private async confirm(): Promise<void> {
     if (!this.service || this.busy || !this.previewOpen) return;
+    const chosen = this.previewItems.filter((s: TransferSpec) => this.selectedFileIds.includes(s.fileId));
+    if (chosen.length === 0) {
+      this.setNotice('请至少勾选 1 个需要下载的文件', true);
+      return;
+    }
     this.busy = true;
     try {
-      const p: RecoveryPlan = await this.service.enqueue(this.specs);
+      const p: RecoveryPlan = await this.service.enqueue(chosen);
       resetLastPrompted(this.input.trim());
       this.previewOpen = false;
+      this.previewItems = [];
+      this.previewFolders = [];
+      this.previewActiveFolder = '';
+      this.previewQuery = '';
+      this.selectedFileIds = [];
       this.input = '';
       this.inputCount = 0;
       this.inputTags = [];
@@ -1210,6 +1306,88 @@ struct Index {
                 }.layoutWeight(1).alignItems(HorizontalAlign.Center);
               }.width('100%').padding(12).backgroundColor(this.c().background).borderRadius(T.radiusSm);
 
+              if (this.previewItems.length > 0) {
+                Column({ space: 8 }) {
+                  Row({ space: 8 }) {
+                    Text(`已选 ${this.selectedFileIds.length} / ${this.previewItems.length}` + (this.selectedPreviewBytes() > 0 ? ` · ${this.formatBytes(this.selectedPreviewBytes())}` : ''))
+                      .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
+                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
+                    Text('全选').fontSize(12).fontColor(this.c().accent).padding({ left: 6, right: 6, top: 3, bottom: 3 })
+                      .onClick(() => { this.selectVisiblePreview(true); });
+                    Text('反选').fontSize(12).fontColor(this.c().muted).padding({ left: 6, right: 6, top: 3, bottom: 3 })
+                      .onClick(() => { this.invertVisiblePreview(); });
+                    Text('清空').fontSize(12).fontColor(this.c().muted).padding({ left: 6, right: 2, top: 3, bottom: 3 })
+                      .onClick(() => { this.selectVisiblePreview(false); });
+                  }.width('100%').alignItems(VerticalAlign.Center);
+
+                  if (this.previewFolders.length > 1) {
+                    Scroll() {
+                      Row({ space: 6 }) {
+                        Text(`全部目录 (${this.previewItems.length})`)
+                          .fontSize(11).maxLines(1)
+                          .fontColor(this.previewActiveFolder === '' ? '#FFFFFF' : this.c().muted)
+                          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                          .backgroundColor(this.previewActiveFolder === '' ? this.c().accent : this.c().background)
+                          .borderRadius(999).border({ width: 1, color: this.c().line })
+                          .onClick(() => { this.previewActiveFolder = ''; });
+                        ForEach(this.previewFolders, (folder: string) => {
+                          Text(folder)
+                            .fontSize(11).maxLines(1)
+                            .fontColor(this.previewActiveFolder === folder ? '#FFFFFF' : this.c().ink)
+                            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                            .backgroundColor(this.previewActiveFolder === folder ? this.c().accent : this.c().background)
+                            .borderRadius(999).border({ width: 1, color: this.c().line })
+                            .onClick(() => { this.previewActiveFolder = folder; });
+                        }, (folder: string) => folder)
+                      }
+                    }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
+                      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
+                  }
+
+                  if (this.previewItems.length > 8) {
+                    TextInput({ placeholder: '按文件名或目录筛选…', text: this.previewQuery })
+                      .width('100%').height(36).fontSize(12).fontColor(this.c().ink)
+                      .placeholderColor(this.c().muted).backgroundColor(this.c().background)
+                      .borderRadius(8).border({ width: 1, color: this.c().line })
+                      .onChange((v: string) => { this.previewQuery = v; });
+                  }
+
+                  Scroll() {
+                    Column({ space: 6 }) {
+                      ForEach(this.filteredPreviewItems().slice(0, 200), (item: TransferSpec) => {
+                        Row({ space: 10 }) {
+                          Stack({ alignContent: Alignment.Center }) {
+                            if (this.isPreviewSelected(item.fileId)) {
+                              Text('✓').fontSize(12).fontWeight(FontWeight.Bold).fontColor('#FFFFFF');
+                            }
+                          }.width(20).height(20).borderRadius(6)
+                            .backgroundColor(this.isPreviewSelected(item.fileId) ? this.c().accent : Color.Transparent)
+                            .border({ width: 1.5, color: this.isPreviewSelected(item.fileId) ? this.c().accent : this.c().muted });
+                          Column({ space: 2 }) {
+                            Text(this.specBaseName(item.path))
+                              .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.c().ink)
+                              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                            Text((this.previewFolders.length > 1 ? this.specDir(item.path) + ' · ' : '') + this.formatBytes(item.size))
+                              .fontSize(11).fontColor(this.c().muted)
+                              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                          }.alignItems(HorizontalAlign.Start).layoutWeight(1);
+                        }.width('100%').padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                          .backgroundColor(this.isPreviewSelected(item.fileId) ? this.c().progress : this.c().background)
+                          .borderRadius(8)
+                          .border({ width: 1, color: this.isPreviewSelected(item.fileId) ? this.c().accent : this.c().line })
+                          .onClick(() => { this.togglePreviewItem(item.fileId); });
+                      }, (item: TransferSpec) => item.fileId + ':' + (this.isPreviewSelected(item.fileId) ? '1' : '0'))
+                      if (this.filteredPreviewItems().length > 200) {
+                        Text(`当前筛选共 ${this.filteredPreviewItems().length} 个文件，仅展示前 200 项，可按目录或关键词缩小范围。`)
+                          .fontSize(11).fontColor(this.c().muted).padding({ top: 4, bottom: 4 });
+                      }
+                    }.width('100%')
+                  }.width('100%').constraintSize({ maxHeight: 260 })
+                    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
+                }.width('100%').padding(10).backgroundColor(this.c().surfaceAlt).borderRadius(T.radiusSm)
+                  .border({ width: 1, color: this.c().cardBorder });
+              }
+
               Row({ space: 12 }) {
                 LiquidButton({
                   label: '取消',
@@ -1225,13 +1403,13 @@ struct Index {
                   onTap: () => { this.previewOpen = false; }
                 }).layoutWeight(1);
                 LiquidButton({
-                  label: '确认下载',
+                  label: `确认下载 (${this.selectedFileIds.length})`,
                   bgColor: this.c().accent,
                   fgColor: '#FFFFFF',
                   rimColor: this.c().cardBorder,
                   shadowColor: this.c().accentShadow,
                   primary: true,
-                  disabled: this.busy || this.previewReady <= 0 || this.previewConflicts > 0,
+                  disabled: this.busy || this.selectedFileIds.length <= 0 || this.previewConflicts > 0,
                   btnHeight: 44,
                   btnRadius: T.radiusSm,
                   fontSize: 14,
