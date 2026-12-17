@@ -1,5 +1,7 @@
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
+import { cryptoFramework } from '@kit.CryptoArchitectureKit';
+import { buffer } from '@kit.ArkTS';
 
 export const UA_QUARK_PC =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 QuarkPC/6.0.8.649';
@@ -119,6 +121,20 @@ export const ACCOUNT_OPTIONS: AccountOption[] = [
 
 let store: preferences.Preferences | undefined = undefined;
 const cache: Map<string, string> = new Map<string, string>();
+let accountsUpdatedAt: number = 0;
+
+class EncryptedCookieEnvelope {
+  v: number = 1;
+  iv: string = '';
+  tag: string = '';
+  ct: string = '';
+  updatedAt: number = 0;
+}
+
+export class AccountSnapshot {
+  updatedAt: number = 0;
+  cookies: Record<string, string> = {};
+}
 
 export function findAccountOption(key: string): AccountOption | undefined {
   for (const opt of ACCOUNT_OPTIONS) {
@@ -205,6 +221,12 @@ export async function initAccounts(context: common.UIAbilityContext): Promise<vo
     const val = await store.get(opt.key, '');
     cache.set(opt.key, typeof val === 'string' ? val.trim() : '');
   }
+  const ts = await store.get('__accounts_updated_at__', 0);
+  accountsUpdatedAt = typeof ts === 'number' ? ts : 0;
+}
+
+export function getAccountsUpdatedAt(): number {
+  return accountsUpdatedAt;
 }
 
 export function getAccountCookie(key: string): string {
@@ -215,21 +237,121 @@ export function hasAccountCookie(key: string): boolean {
   return getAccountCookie(key).length > 0;
 }
 
+export function exportAccountSnapshot(): AccountSnapshot {
+  const snap = new AccountSnapshot();
+  snap.updatedAt = accountsUpdatedAt > 0 ? accountsUpdatedAt : Date.now();
+  const cookies: Record<string, string> = {};
+  for (const opt of ACCOUNT_OPTIONS) {
+    const val = cache.get(opt.key) || '';
+    if (val) cookies[opt.key] = val;
+  }
+  snap.cookies = cookies;
+  return snap;
+}
+
+export async function applyAccountSnapshot(snap: AccountSnapshot): Promise<number> {
+  let applied = 0;
+  for (const opt of ACCOUNT_OPTIONS) {
+    const remoteVal = snap.cookies ? snap.cookies[opt.key] : '';
+    if (typeof remoteVal === 'string' && remoteVal.trim()) {
+      const cleaned = mergeCookieStrings([remoteVal]);
+      if (cleaned && cleaned.length <= 32768) {
+        cache.set(opt.key, cleaned);
+        if (store) await store.put(opt.key, cleaned);
+        applied++;
+      }
+    }
+  }
+  if (snap.updatedAt > accountsUpdatedAt) {
+    accountsUpdatedAt = snap.updatedAt;
+    if (store) await store.put('__accounts_updated_at__', accountsUpdatedAt);
+  }
+  if (store) await store.flush();
+  return applied;
+}
+
+async function deriveCookieSyncKey(unionId: string): Promise<cryptoFramework.SymKey> {
+  const md = cryptoFramework.createMd('SHA256');
+  const seed = buffer.from(unionId + ':FlowGetCookieSync:v1', 'utf8');
+  await md.update({ data: new Uint8Array(seed.buffer, seed.byteOffset, seed.byteLength) });
+  const digest = await md.digest();
+  const gen = cryptoFramework.createSymKeyGenerator('AES256');
+  return await gen.convertKey(digest);
+}
+
+export async function encryptAccountSnapshot(unionId: string, snap: AccountSnapshot): Promise<string> {
+  const symKey = await deriveCookieSyncKey(unionId);
+  const rand = cryptoFramework.createRandom();
+  const ivBlob = rand.generateRandomSync(12);
+  const aadBuf = buffer.from('fg-cookie-v1', 'utf8');
+  const aadBlob: cryptoFramework.DataBlob = { data: new Uint8Array(aadBuf.buffer, aadBuf.byteOffset, aadBuf.byteLength) };
+  const dummyTag: cryptoFramework.DataBlob = { data: new Uint8Array(16) };
+  const params: cryptoFramework.GcmParamsSpec = {
+    iv: ivBlob,
+    aad: aadBlob,
+    authTag: dummyTag,
+    algName: 'GcmParamsSpec'
+  };
+  const cipher = cryptoFramework.createCipher('AES256|GCM');
+  await cipher.init(cryptoFramework.CryptoMode.ENCRYPT_MODE, symKey, params);
+  const plainBuf = buffer.from(JSON.stringify(snap), 'utf8');
+  const plainBlob: cryptoFramework.DataBlob = { data: new Uint8Array(plainBuf.buffer, plainBuf.byteOffset, plainBuf.byteLength) };
+  const ctBlob = await cipher.update(plainBlob);
+  const tagBlob = await cipher.doFinal(null);
+  const env = new EncryptedCookieEnvelope();
+  env.v = 1;
+  env.iv = buffer.from(ivBlob.data).toString('base64');
+  env.tag = buffer.from(tagBlob.data).toString('base64');
+  env.ct = buffer.from(ctBlob.data).toString('base64');
+  env.updatedAt = snap.updatedAt;
+  return JSON.stringify(env);
+}
+
+export async function decryptAccountSnapshot(unionId: string, rawEnvelope: string): Promise<AccountSnapshot | undefined> {
+  try {
+    const env = JSON.parse(rawEnvelope) as EncryptedCookieEnvelope;
+    if (!env || env.v !== 1 || !env.iv || !env.tag || !env.ct) return undefined;
+    const symKey = await deriveCookieSyncKey(unionId);
+    const ivBuf = buffer.from(env.iv, 'base64');
+    const tagBuf = buffer.from(env.tag, 'base64');
+    const ctBuf = buffer.from(env.ct, 'base64');
+    const aadBuf = buffer.from('fg-cookie-v1', 'utf8');
+    const params: cryptoFramework.GcmParamsSpec = {
+      iv: { data: new Uint8Array(ivBuf.buffer, ivBuf.byteOffset, ivBuf.byteLength) },
+      aad: { data: new Uint8Array(aadBuf.buffer, aadBuf.byteOffset, aadBuf.byteLength) },
+      authTag: { data: new Uint8Array(tagBuf.buffer, tagBuf.byteOffset, tagBuf.byteLength) },
+      algName: 'GcmParamsSpec'
+    };
+    const decoder = cryptoFramework.createCipher('AES256|GCM');
+    await decoder.init(cryptoFramework.CryptoMode.DECRYPT_MODE, symKey, params);
+    const plainBlob = await decoder.update({ data: new Uint8Array(ctBuf.buffer, ctBuf.byteOffset, ctBuf.byteLength) });
+    await decoder.doFinal(null);
+    const jsonText = buffer.from(plainBlob.data).toString('utf8');
+    return JSON.parse(jsonText) as AccountSnapshot;
+  } catch (_) {
+    return undefined;
+  }
+}
+
 export async function setAccountCookie(key: string, rawCookie: string): Promise<void> {
   const cleaned = mergeCookieStrings([rawCookie]);
   if (!cleaned) throw new Error('Cookie 内容为空或格式无效');
   if (cleaned.length > 32768) throw new Error('Cookie 内容过长');
   cache.set(key, cleaned);
+  accountsUpdatedAt = Date.now();
   if (store) {
     await store.put(key, cleaned);
+    await store.put('__accounts_updated_at__', accountsUpdatedAt);
     await store.flush();
   }
 }
 
 export async function clearAccountCookie(key: string): Promise<void> {
   cache.set(key, '');
+  accountsUpdatedAt = Date.now();
   if (store) {
     await store.delete(key);
+    await store.put('__accounts_updated_at__', accountsUpdatedAt);
     await store.flush();
   }
 }

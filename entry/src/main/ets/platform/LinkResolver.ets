@@ -5,6 +5,7 @@ import { resolveQuark } from './QuarkResolver';
 import { resolveBaidu } from './BaiduResolver';
 import { resolveBilibili } from './BilibiliResolver';
 import { resolveLocalVideo } from './VideoResolver';
+import { hasAccountCookie } from './AccountStore';
 import { MediaSite, mediaSite } from '../core/VideoPage';
 import { TransferSpec } from '../core/Models';
 import { LinkInput, parseInputs } from '../core/ShareText';
@@ -95,9 +96,14 @@ async function resolveSingleEntry(entry: LinkInput, index: number): Promise<Tran
     const kind = classifyLink(entry.url);
     if (kind === LinkKind.Direct) {
       return [directSpec(entry.url, entry.name, entry.size)];
-    } else if (kind === LinkKind.Quark || kind === LinkKind.UC) {
-      return await resolveQuark(entry, kind === LinkKind.UC);
+    } else if (kind === LinkKind.Quark) {
+      if (!hasAccountCookie('quark')) throw new Error('夸克网盘需先登录账号，请前往「账号」页点击「官方网页登录」');
+      return await resolveQuark(entry, false);
+    } else if (kind === LinkKind.UC) {
+      if (!hasAccountCookie('uc')) throw new Error('UC 网盘需先登录账号，请前往「账号」页点击「官方网页登录」');
+      return await resolveQuark(entry, true);
     } else if (kind === LinkKind.Baidu) {
+      if (!hasAccountCookie('baidu')) throw new Error('百度网盘需先登录账号，请前往「账号」页点击「官方网页登录」');
       return await resolveBaidu(entry);
     } else if (kind === LinkKind.GitHub) {
       return await resolveGitHub(entry);
@@ -122,8 +128,19 @@ async function resolveSingleEntry(entry: LinkInput, index: number): Promise<Tran
   }
 }
 
-export async function resolveInputBatch(text: string): Promise<TransferSpec[]> {
+export async function resolveInputBatch(text: string, manualCode: string = ''): Promise<TransferSpec[]> {
   const entries = parseInputs(text);
+  const trimmedCode = manualCode.trim();
+  if (trimmedCode) {
+    for (const entry of entries) {
+      if (!entry.code) {
+        const k = kindForError(entry.url);
+        if (k === LinkKind.Quark || k === LinkKind.UC || k === LinkKind.Baidu) {
+          entry.code = trimmedCode;
+        }
+      }
+    }
+  }
   const buckets: TransferSpec[][] = [];
   for (let i = 0; i < entries.length; i++) buckets.push([]);
 

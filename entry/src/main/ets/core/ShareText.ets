@@ -7,7 +7,12 @@ export class LinkInput {
 }
 
 function readCode(text: string): string {
-  const m = /(?:提取码|访问码|密码|pwd)\s*[:：=]?\s*([A-Za-z0-9]{3,8})(?![A-Za-z0-9])/i.exec(text);
+  const m = /(?:提取码|访问码|密码|分享码|验证码|校验码|口令|pwd)\s*(?:是|为|[:：=])?\s*([A-Za-z0-9]{3,8})(?![A-Za-z0-9])/i.exec(text);
+  return m ? m[1] : '';
+}
+
+function readUrlCode(url: string): string {
+  const m = /[?&](?:pwd|passcode|code)=([A-Za-z0-9]{3,8})(?:[&#]|$)/i.exec(url);
   return m ? m[1] : '';
 }
 
@@ -48,12 +53,12 @@ export function parseInputs(text: string): LinkInput[] {
     for (let i = 0; i < items.length; i++) {
       const suffix = line.substring(ends[i], i + 1 < items.length ? starts[i + 1] : line.length);
       const prefix = i === 0 ? line.substring(0, starts[i]) : '';
-      items[i].code = readCode(suffix) || readCode(prefix);
+      items[i].code = readUrlCode(items[i].url) || readCode(suffix) || readCode(prefix);
       result.push(items[i]);
       if (result.length > 10000) throw new Error('单批最多 10000 个链接');
     }
     // 独立的提取码行仅关联紧邻的单个链接；不把码广播给多个链接。
-    if (items.length === 0 && result.length > 0 && /^\s*(?:提取码|访问码|密码|pwd)\s*[:：=]/i.test(line)) {
+    if (items.length === 0 && result.length > 0 && /^\s*(?:提取码|访问码|密码|分享码|验证码|校验码|口令|pwd)\s*(?:是|为|[:：=])?/i.test(line)) {
       const last = result[result.length - 1];
       if (!last.code) last.code = readCode(line);
     }

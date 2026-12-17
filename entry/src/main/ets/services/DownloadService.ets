@@ -10,6 +10,13 @@ import { LocalStorage } from '../platform/LocalStorage';
 import { AgentEngine } from '../platform/AgentEngine';
 import { LiveProgress } from '../platform/LiveProgress';
 import { getHuaweiAccount, markHuaweiSynced } from '../platform/HuaweiAccount';
+import {
+  exportAccountSnapshot,
+  applyAccountSnapshot,
+  encryptAccountSnapshot,
+  decryptAccountSnapshot,
+  getAccountsUpdatedAt
+} from '../platform/AccountStore';
 import { util } from '@kit.ArkTS';
 
 const SYNC_FILE = 'flowget-history-sync.json';
@@ -404,6 +411,47 @@ export class DownloadService {
     return this.store.cloudSyncHint();
   }
 
+  private async pushLocalCookiesToStore(unionId: string): Promise<void> {
+    if (!unionId) return;
+    try {
+      const snap = exportAccountSnapshot();
+      const existing = await this.store.loadAccountSyncPayload(unionId);
+      const localTs = getAccountsUpdatedAt();
+      const hasAnyLocal = Object.keys(snap.cookies).length > 0;
+      if (!existing && !hasAnyLocal) return;
+      if (!existing || localTs > existing.updatedAt) {
+        snap.updatedAt = localTs > 0 ? localTs : Date.now();
+        const encrypted = await encryptAccountSnapshot(unionId, snap);
+        await this.store.saveAccountSyncPayload(unionId, snap.updatedAt, encrypted);
+      }
+    } catch (_) {
+      // 加密同步异常不阻断主流程
+    }
+  }
+
+  private async pullRemoteCookiesFromStore(unionId: string): Promise<number> {
+    if (!unionId) return 0;
+    try {
+      const row = await this.store.loadAccountSyncPayload(unionId);
+      if (!row || !row.payload) return 0;
+      const snap = await decryptAccountSnapshot(unionId, row.payload);
+      if (!snap || !snap.cookies) return 0;
+      return await applyAccountSnapshot(snap);
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /** 将当前平台 Cookie 加密写入云同步表并按需触发端云同步。 */
+  async syncAccountCookies(unionId: string, triggerCloudSync: boolean = true): Promise<number> {
+    if (!unionId) return 0;
+    await this.pushLocalCookiesToStore(unionId);
+    if (triggerCloudSync) {
+      await this.store.syncHistoryCloud();
+    }
+    return await this.pullRemoteCookiesFromStore(unionId);
+  }
+
   /** 将下载历史与当前华为账号关联，并与旧版本地同步文件及华为云空间（DISTRIBUTED_CLOUD）进行无损双向合并。 */
   async syncHistoryWithAccount(unionId: string): Promise<HistorySyncReport> {
     if (!unionId) throw new Error('请先登录华为账号');
@@ -442,8 +490,10 @@ export class DownloadService {
         } catch (_) { /* 同步文件损坏时以本地记录重建 */ }
       }
 
-      // 3. 触发华为云空间端云双向同步（SYNC_MODE_TIME_FIRST），并重新从 RDB 加载其他设备同步下来的记录。
+      // 3. 同步加密后的平台 Cookie 并触发华为云空间端云双向同步（SYNC_MODE_TIME_FIRST），再重载最新记录。
+      await this.pushLocalCookiesToStore(unionId);
       const cloudRes = await this.store.syncHistoryCloud();
+      await this.pullRemoteCookiesFromStore(unionId);
       const freshRows = await this.store.loadHistory();
       for (const item of freshRows) {
         if (!item || !item.id || !item.relativePath) continue;

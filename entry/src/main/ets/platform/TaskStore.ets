@@ -10,6 +10,13 @@ export class CloudSyncOutcome {
   hint: string = '';
 }
 
+export class AccountSyncRow {
+  updatedAt: number = 0;
+  payload: string = '';
+}
+
+const ACCOUNT_SYNC_PREFIX = '__fg_acct_sync__:';
+
 function progressCodeText(code: relationalStore.ProgressCode): string {
   if (code === relationalStore.ProgressCode.SUCCESS) return '华为云空间同步完成';
   if (code === relationalStore.ProgressCode.NETWORK_ERROR) return '网络异常，暂未能连接华为云空间';
@@ -164,7 +171,7 @@ export class TaskStore {
   }
 
   async loadHistory(): Promise<HistoryEntry[]> {
-    const rs = await this.store().querySql('SELECT payload FROM history ORDER BY finished DESC, id DESC');
+    const rs = await this.store().querySql("SELECT payload FROM history WHERE id NOT LIKE '__fg_acct_sync__:%' ORDER BY finished DESC, id DESC");
     const result: HistoryEntry[] = [];
     try {
       while (rs.goToNextRow()) {
@@ -185,6 +192,30 @@ export class TaskStore {
   }
 
   async clearHistory(): Promise<void> {
-    await this.store().executeSql('DELETE FROM history');
+    await this.store().executeSql("DELETE FROM history WHERE id NOT LIKE '__fg_acct_sync__:%'");
+  }
+
+  async saveAccountSyncPayload(unionId: string, updatedAt: number, encryptedPayload: string): Promise<void> {
+    if (!unionId || !encryptedPayload) return;
+    await this.store().executeSql(
+      'INSERT OR REPLACE INTO history(id,finished,payload) VALUES(?,?,?)',
+      [ACCOUNT_SYNC_PREFIX + unionId, updatedAt, encryptedPayload]
+    );
+  }
+
+  async loadAccountSyncPayload(unionId: string): Promise<AccountSyncRow | undefined> {
+    if (!unionId) return undefined;
+    const rs = await this.store().querySql('SELECT finished, payload FROM history WHERE id = ? LIMIT 1', [ACCOUNT_SYNC_PREFIX + unionId]);
+    try {
+      if (rs.goToNextRow()) {
+        const row = new AccountSyncRow();
+        row.updatedAt = rs.getLong(0);
+        row.payload = rs.getString(1);
+        return row;
+      }
+    } finally {
+      rs.close();
+    }
+    return undefined;
   }
 }
