@@ -68,13 +68,28 @@ export async function markClipboardPrompted(): Promise<void> {
   }
 }
 
-/** 仅在用户主动点击「粘贴并识别」或主动开启「剪贴板自动识别」时调用。 */
+/** 仅在用户主动点击「粘贴并识别」、首次解析引导同意或主动开启「剪贴板自动识别」时调用。 */
 export async function requestPasteboardPermission(context: common.UIAbilityContext): Promise<boolean> {
   if (hasPasteboardPermission()) return true;
   try {
     const atManager = abilityAccessCtrl.createAtManager();
     const res = await atManager.requestPermissionsFromUser(context, ['ohos.permission.READ_PASTEBOARD']);
-    return res.authResults.length > 0 && res.authResults[0] === 0;
+    if (res.authResults.length > 0 && res.authResults[0] === 0) {
+      return true;
+    }
+    // 系统未弹出普通授权窗（如此前曾拒绝或被系统抑制）时，自动拉起系统权限设置半模态弹窗。
+    const shown = res.dialogShownResults && res.dialogShownResults.length > 0 && res.dialogShownResults[0] === true;
+    if (!shown) {
+      try {
+        const settingRes = await atManager.requestPermissionOnSetting(context, ['ohos.permission.READ_PASTEBOARD']);
+        if (settingRes.length > 0 && settingRes[0] === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED) {
+          return true;
+        }
+      } catch (_) {
+        // 忽略半模态页拉起异常，回退检查当前真实权限状态
+      }
+    }
+    return hasPasteboardPermission();
   } catch (_) {
     return false;
   }
