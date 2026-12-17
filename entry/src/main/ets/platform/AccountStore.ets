@@ -270,10 +270,14 @@ export async function applyAccountSnapshot(snap: AccountSnapshot): Promise<numbe
   return applied;
 }
 
+function bufToUint8(b: buffer.Buffer): Uint8Array {
+  return new Uint8Array(b.buffer, b.byteOffset, b.length);
+}
+
 async function deriveCookieSyncKey(unionId: string): Promise<cryptoFramework.SymKey> {
   const md = cryptoFramework.createMd('SHA256');
   const seed = buffer.from(unionId + ':FlowGetCookieSync:v1', 'utf8');
-  await md.update({ data: new Uint8Array(seed.buffer, seed.byteOffset, seed.byteLength) });
+  await md.update({ data: bufToUint8(seed) });
   const digest = await md.digest();
   const gen = cryptoFramework.createSymKeyGenerator('AES256');
   return await gen.convertKey(digest);
@@ -284,7 +288,7 @@ export async function encryptAccountSnapshot(unionId: string, snap: AccountSnaps
   const rand = cryptoFramework.createRandom();
   const ivBlob = rand.generateRandomSync(12);
   const aadBuf = buffer.from('fg-cookie-v1', 'utf8');
-  const aadBlob: cryptoFramework.DataBlob = { data: new Uint8Array(aadBuf.buffer, aadBuf.byteOffset, aadBuf.byteLength) };
+  const aadBlob: cryptoFramework.DataBlob = { data: bufToUint8(aadBuf) };
   const dummyTag: cryptoFramework.DataBlob = { data: new Uint8Array(16) };
   const params: cryptoFramework.GcmParamsSpec = {
     iv: ivBlob,
@@ -295,7 +299,7 @@ export async function encryptAccountSnapshot(unionId: string, snap: AccountSnaps
   const cipher = cryptoFramework.createCipher('AES256|GCM');
   await cipher.init(cryptoFramework.CryptoMode.ENCRYPT_MODE, symKey, params);
   const plainBuf = buffer.from(JSON.stringify(snap), 'utf8');
-  const plainBlob: cryptoFramework.DataBlob = { data: new Uint8Array(plainBuf.buffer, plainBuf.byteOffset, plainBuf.byteLength) };
+  const plainBlob: cryptoFramework.DataBlob = { data: bufToUint8(plainBuf) };
   const ctBlob = await cipher.update(plainBlob);
   const tagBlob = await cipher.doFinal(null);
   const env = new EncryptedCookieEnvelope();
@@ -317,14 +321,14 @@ export async function decryptAccountSnapshot(unionId: string, rawEnvelope: strin
     const ctBuf = buffer.from(env.ct, 'base64');
     const aadBuf = buffer.from('fg-cookie-v1', 'utf8');
     const params: cryptoFramework.GcmParamsSpec = {
-      iv: { data: new Uint8Array(ivBuf.buffer, ivBuf.byteOffset, ivBuf.byteLength) },
-      aad: { data: new Uint8Array(aadBuf.buffer, aadBuf.byteOffset, aadBuf.byteLength) },
-      authTag: { data: new Uint8Array(tagBuf.buffer, tagBuf.byteOffset, tagBuf.byteLength) },
+      iv: { data: bufToUint8(ivBuf) },
+      aad: { data: bufToUint8(aadBuf) },
+      authTag: { data: bufToUint8(tagBuf) },
       algName: 'GcmParamsSpec'
     };
     const decoder = cryptoFramework.createCipher('AES256|GCM');
     await decoder.init(cryptoFramework.CryptoMode.DECRYPT_MODE, symKey, params);
-    const plainBlob = await decoder.update({ data: new Uint8Array(ctBuf.buffer, ctBuf.byteOffset, ctBuf.byteLength) });
+    const plainBlob = await decoder.update({ data: bufToUint8(ctBuf) });
     await decoder.doFinal(null);
     const jsonText = buffer.from(plainBlob.data).toString('utf8');
     return JSON.parse(jsonText) as AccountSnapshot;
