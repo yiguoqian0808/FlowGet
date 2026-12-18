@@ -3,7 +3,7 @@ import { preferences } from '@kit.ArkData';
 import { bundleManager, common, OpenLinkOptions, Want } from '@kit.AbilityKit';
 
 export const VERSION_MANIFEST_URLS: string[] = [
-  'https://flowget.xn--6or.gay/version.json',
+  'https://flowget-l12uodai.edgeone.dev/version.json',
   'https://yiguoqian0808.github.io/FlowGet/version.json',
   'https://fastly.jsdelivr.net/gh/yiguoqian0808/FlowGet@main/docs/version.json',
   'https://cdn.jsdelivr.net/gh/yiguoqian0808/FlowGet@main/docs/version.json'
