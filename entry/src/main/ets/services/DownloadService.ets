@@ -1,3 +1,4 @@
+import { SpeedWindow } from '../core/TransferSpeed';
 import { releaseQuark } from '../platform/QuarkResolver';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
@@ -29,15 +30,6 @@ export class HistorySyncReport {
   hint: string = '';
 }
 
-class SpeedSample {
-  bytes: number = 0;
-  at: number = 0;
-  constructor(bytes: number, at: number) {
-    this.bytes = bytes;
-    this.at = at;
-  }
-}
-
 class SyncPayload {
   accountId: string = '';
   updatedAt: number = 0;
@@ -52,7 +44,7 @@ export class DownloadService {
   private live: LiveProgress;
   private settingsPref: preferences.Preferences | undefined = undefined;
   private maxConcurrency: number = 3;
-  private speedSamples: Map<string, SpeedSample[]> = new Map<string, SpeedSample[]>();
+  private speedSamples: Map<string, SpeedWindow> = new Map<string, SpeedWindow>();
   private tasks: DownloadTask[] = [];
   private historyRows: HistoryEntry[] = [];
   private locked: boolean = false;
@@ -246,20 +238,10 @@ export class DownloadService {
           if (p.status === TaskState.Running) {
             let win = this.speedSamples.get(t.id);
             if (!win) {
-              win = [];
+              win = new SpeedWindow();
               this.speedSamples.set(t.id, win);
             }
-            win.push(new SpeedSample(t.received, now));
-            // 保留最近 5 秒采样窗口，避免多分片按整片落盘时速度显示出现锯齿抖动。
-            while (win.length > 2 && now - win[0].at > 5000) {
-              win.shift();
-            }
-            const oldest = win[0];
-            if (oldest && now - oldest.at >= 400) {
-              const dt = (now - oldest.at) / 1000;
-              const delta = Math.max(0, t.received - oldest.bytes);
-              t.speedBps = Math.floor(delta / dt);
-            }
+            t.speedBps = win.update(p.speedBytes ?? p.received, now);
           } else {
             t.speedBps = 0;
             this.speedSamples.delete(t.id);
@@ -373,6 +355,8 @@ export class DownloadService {
         } else {
           await this.engine.pause(t.engineId);
         }
+        t.speedBps = 0;
+        this.speedSamples.delete(t.id);
         t.status = TaskState.Paused;
       } else {
         throw new Error('当前任务不能执行暂停或继续');
@@ -407,6 +391,8 @@ export class DownloadService {
       }
       await this.files.clearTemp(t.id);
       t.status = TaskState.Pending;
+      t.speedBps = 0;
+      this.speedSamples.delete(t.id);
       t.received = 0;
       t.total = t.expectedBytes;
       t.error = '';

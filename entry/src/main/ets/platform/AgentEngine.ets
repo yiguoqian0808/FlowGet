@@ -7,7 +7,7 @@ import { WEIBO_REFERER } from './WeiboResolver';
 import { XHS_REFERER } from './XhsResolver';
 import { MediaSite, mediaHostAllowed } from '../core/VideoPage';
 import { DownloadTask, TaskState } from '../core/Models';
-export class AgentSnapshot { status: TaskState = TaskState.Unknown; received: number = 0; total: number = -1; error: string = ''; }
+export class AgentSnapshot { speedBytes?: number; status: TaskState = TaskState.Unknown; received: number = 0; total: number = -1; error: string = ''; }
 export class AgentEngine {
   private context: common.UIAbilityContext;
 

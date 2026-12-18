@@ -13,6 +13,24 @@ async function main(){
   cp.execFileSync(process.platform==='win32'?'tsc.cmd':'tsc',['--strict','--target','ES2020','--module','commonjs','--outDir',path.join(tmp,'out'),...files],{stdio:'inherit',shell:process.platform==='win32'});
   const M=require(path.join(tmp,'out/core/Models')), P=require(path.join(tmp,'out/core/PathPolicy')), S=require(path.join(tmp,'out/core/Scheduler')), R=require(path.join(tmp,'out/core/Recovery')), V=require(path.join(tmp,'out/providers/Provider')), C=require(path.join(tmp,'out/providers/CloudScan'));
   let count=0; const test=async(name,fn)=>{await fn();console.log('PASS '+name);count++};
+  const {ChunkProgress,SpeedWindow}=require(path.join(tmp,'out/core/TransferSpeed'));
+  await test('parallel 4 MiB ranges at 500 KiB/s stay steady until a real stall',()=>{
+    const chunks=[new ChunkProgress(),new ChunkProgress()], win=new SpeedWindow();
+    const length=4*1024*1024, rate=500*1024;
+    let bytes=0;
+    assert.equal(win.update(0,0),0);
+    for(let second=1;second<=16;second++){
+      for(const chunk of chunks) bytes+=chunk.advance(second*rate/2,length);
+      assert.equal(win.update(bytes,second*1000),rate);
+    }
+    for(let second=17;second<=21;second++) win.update(bytes,second*1000);
+    assert.equal(win.update(bytes,22000),0);
+  });
+  await test('retry, duplicate callbacks and missing tail never double count',()=>{
+    const chunk=new ChunkProgress();
+    assert.deepEqual([40,40,10,101,70,100,100].map(n=>chunk.advance(n,100)),[40,0,0,0,30,30,0]);
+    assert.equal(new ChunkProgress().advance(100,100),100);
+  });
   const missing={inspect:async()=>({exists:false,regular:false,size:-1})};
   const spec=(name,n=3)=>V.directSpec('https://example.test/'+encodeURIComponent(name),name,n);
   const task=(id,state,batch='one',relativePath='资料/a.jpg')=>Object.assign(new M.DownloadTask(),{id,status:state,batchId:batch,relativePath});

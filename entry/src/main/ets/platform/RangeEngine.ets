@@ -1,3 +1,4 @@
+import { ChunkProgress } from '../core/TransferSpeed';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { DownloadTask, TaskState } from '../core/Models';
@@ -31,6 +32,7 @@ interface ResolvedTransfer {
 }
 
 class ChunkRange {
+  progress: ChunkProgress = new ChunkProgress();
   index: number;
   start: number;
   end: number;
@@ -52,6 +54,7 @@ class RangeJob {
   nextCursor: number = 0;
   doneSet: Set<number> = new Set<number>();
   received: number = 0;
+  speedBytes: number = 0;
   status: TaskState = TaskState.Preparing;
   error: string = '';
   paused: boolean = false;
@@ -247,6 +250,7 @@ export class RangeEngine {
         await sleepMs(Math.min(3000, attempt * 600));
         if (job.paused || job.canceled || job.status !== TaskState.Running) return false;
       }
+      let listening = true;
       try {
         const req = new rcp.Request(job.url, 'GET');
         const reqHeaders: Record<string, string> = {};
@@ -254,7 +258,20 @@ export class RangeEngine {
         for (const k of keys) reqHeaders[k] = job.headers[k];
         reqHeaders['Range'] = 'bytes=' + chunk.start.toString() + '-' + chunk.end.toString();
         req.headers = reqHeaders;
+        req.configuration = {
+          tracing: {
+            httpEventsHandler: {
+              onDownloadProgress: (total: number, transferred: number): void => {
+                if (listening && total === expectedLen && !job.paused && !job.canceled &&
+                  job.status === TaskState.Running) {
+                  job.speedBytes += chunk.progress.advance(transferred, expectedLen);
+                }
+              }
+            }
+          }
+        };
         const resp = await session.fetch(req);
+        listening = false;
         if (resp.statusCode !== 206 || !resp.body) {
           lastErr = 'HTTP ' + resp.statusCode.toString();
           continue;
@@ -265,11 +282,14 @@ export class RangeEngine {
           continue;
         }
         await fs.write(file.fd, body, { offset: chunk.start, length: expectedLen });
+        job.speedBytes += chunk.progress.advance(expectedLen, expectedLen);
         job.doneSet.add(chunk.index);
         job.received += expectedLen;
         return true;
       } catch (e) {
         lastErr = (e as Error).message || '网络波动';
+      } finally {
+        listening = false;
       }
     }
     if (!job.paused && !job.canceled && job.status === TaskState.Running && !job.error) {
@@ -324,6 +344,7 @@ export class RangeEngine {
     }
     out.status = job.status;
     out.received = job.received;
+    out.speedBytes = job.speedBytes;
     out.total = job.total;
     out.error = job.error;
     return out;
