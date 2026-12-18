@@ -10,10 +10,16 @@ import { WEIBO_REFERER } from './WeiboResolver';
 import { XHS_REFERER } from './XhsResolver';
 import { MediaSite, mediaHostAllowed } from '../core/VideoPage';
 
-const CHUNK_SIZE = 2 * 1024 * 1024; // 2 MiB 固定分片，兼顾并发速度与低内存占用（防 SwapFull）
-const MIN_MULTI_SIZE = 2 * 1024 * 1024; // 小于 2 MiB 直接走系统托管单连接
-const MAX_WORKERS_PER_FILE = 16;
+const MIN_MULTI_SIZE = 512 * 1024; // 小于 512 KiB 直接走单连接
+const MAX_ACTIVE_WORKERS_HARD_CAP = 64; // 防止超高档位内存/socket 耗尽触发 SwapFull
 const MAX_CHUNK_RETRIES = 3;
+
+function chooseChunkSize(total: number, desiredThreads: number): number {
+  if (desiredThreads > 64) return 512 * 1024;
+  if (desiredThreads > 16) return 1024 * 1024;
+  const byThreads = Math.ceil(total / Math.max(2, desiredThreads));
+  return Math.max(512 * 1024, Math.min(2 * 1024 * 1024, byThreads));
+}
 
 interface ResolvedTransfer {
   url: string;
@@ -56,9 +62,10 @@ class RangeJob {
     this.tempPath = tempPath;
     this.total = total;
     this.workers = workers;
+    const chunkSize = chooseChunkSize(total, workers);
     let idx = 0;
-    for (let pos = 0; pos < total; pos += CHUNK_SIZE) {
-      const end = Math.min(total - 1, pos + CHUNK_SIZE - 1);
+    for (let pos = 0; pos < total; pos += chunkSize) {
+      const end = Math.min(total - 1, pos + chunkSize - 1);
       this.chunks.push(new ChunkRange(idx, pos, end));
       idx++;
     }
@@ -152,7 +159,7 @@ export class RangeEngine {
     if (total < MIN_MULTI_SIZE) {
       return '';
     }
-    const workers = Math.max(2, Math.min(MAX_WORKERS_PER_FILE, desiredThreads));
+    const workers = Math.max(2, Math.min(MAX_ACTIVE_WORKERS_HARD_CAP, desiredThreads));
     const engineId = 'rcp:' + task.id;
     const job = new RangeJob(engineId, resolved.url, resolved.headers, tempPath, total, workers);
     // 预先创建空文件用于多偏移量并发写入

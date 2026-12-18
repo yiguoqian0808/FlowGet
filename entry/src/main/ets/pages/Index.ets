@@ -149,6 +149,7 @@ struct Index {
   private service: DownloadService | undefined = undefined;
   private hostContext: common.UIAbilityContext | undefined = undefined;
   private timer: number = -1;
+  private refreshing: boolean = false;
   private autoSyncBusy: boolean = false;
   private autoSyncTimer: number = -1;
   private autoSyncInterval: number = -1;
@@ -511,8 +512,8 @@ struct Index {
   }
 
   private async refresh(): Promise<void> {
-    if (!this.service || this.busy) return;
-    this.busy = true;
+    if (!this.service || this.refreshing || this.busy) return;
+    this.refreshing = true;
     try {
       const prevHistCount = this.historyList.length;
       await this.service.tick();
@@ -524,7 +525,7 @@ struct Index {
       const detail = (e as Error).message;
       this.setNotice(detail ? `任务状态同步失败：${detail}` : '任务状态同步失败，稍后自动重试', true);
     } finally {
-      this.busy = false;
+      this.refreshing = false;
     }
   }
 
@@ -934,7 +935,7 @@ struct Index {
     if (!this.service) return;
     await this.service.setMaxConcurrency(count);
     this.maxThreads = this.service.getMaxConcurrency();
-    this.setNotice(`已将同时下载线程数设为 ${this.maxThreads}`, false);
+    this.setNotice(count <= 1 ? '已设为单连接下载（不启用分片）' : `已将分片并发引擎设为 ${this.maxThreads} 线程`, false);
   }
 
   private async toggleLiveProgress(): Promise<void> {
@@ -2322,11 +2323,11 @@ struct Index {
         // 2. 下载线程数设置
         Column({ space: 12 }) {
           Row() {
-            Text('下载线程数').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
+            Text('分片并发线程数').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
             Blank()
             Text(`当前 ${this.maxThreads} 线程`).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.c().accent);
           }.width('100%');
-          Text('选择并发下载线程数（1～512）；高并发会受系统托管任务上限与服务端限速约束，超出部分自动排队补位。')
+          Text('直接控制单文件 HTTP Range 多分片并发线程数（1 为单连接；2～512 按选定分片并发拉取，不支持 Range 时自动降级）。')
             .fontSize(12).fontColor(this.c().muted).lineHeight(18);
           Row({ space: 6 }) {
             ForEach([1, 2, 4, 8, 16], (n: number) => {
