@@ -27,6 +27,7 @@ import {
   markClipboardPrompted
 } from '../platform/PasteboardWatcher';
 import {
+  getCurrentAppVersion,
   initUpdateChecker,
   checkForAppUpdate,
   snoozeUpdateThreeDays,
@@ -135,6 +136,7 @@ struct Index {
   @State contactOpen: boolean = false;
   @State qqWelcomeOpen: boolean = false;
   @State updateOpen: boolean = false;
+  private readonly displayVersion: string = getCurrentAppVersion().versionName + ' beta';
   @State updateChecking: boolean = false;
   @State updateLatestName: string = '';
   @State updateNotes: string = '';
@@ -1080,7 +1082,7 @@ struct Index {
         if (res.error) {
           this.setNotice(res.error, true);
         } else {
-          this.setNotice('当前已是最新版本（1.1.2 dev-2）', false);
+          this.setNotice('当前已是最新版本（' + this.displayVersion + '）', false);
         }
       }
     } catch (_) {
@@ -1261,7 +1263,7 @@ struct Index {
       Column({ space: 8 }) {
         Column({ space: 4 }) {
           Text('FlowGet').fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
-          Text('1.1.2 dev-2').fontSize(11).fontColor(this.c().accent)
+          Text(this.displayVersion).fontSize(11).fontColor(this.c().accent)
             .padding({ left: 8, right: 8, top: 2, bottom: 2 })
             .backgroundColor(this.c().progress).borderRadius(999);
         }.alignItems(HorizontalAlign.Start).width('100%').padding({ left: 12, top: 12, bottom: 16 })
@@ -1388,7 +1390,7 @@ struct Index {
         Row({ space: 8 }) {
           Text('FlowGet').fontSize(32).minFontSize(22).maxFontSize(32).maxLines(1)
             .fontWeight(FontWeight.Bold).fontColor(this.c().ink);
-          Text('1.1.2 dev-2').fontSize(12).minFontSize(10).maxFontSize(12).maxLines(1)
+          Text(this.displayVersion).fontSize(12).minFontSize(10).maxFontSize(12).maxLines(1)
             .fontWeight(FontWeight.Medium).fontColor(this.c().accent)
             .padding({ left: 9, right: 9, top: 4, bottom: 4 })
             .backgroundColor(this.c().progress).borderRadius(999);
@@ -2563,7 +2565,7 @@ struct Index {
           Row() {
             Text('关于 FlowGet').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
             Blank()
-            Text('1.1.2 dev-2').fontSize(12).fontColor(this.c().accent);
+            Text(this.displayVersion).fontSize(12).fontColor(this.c().accent);
           }.width('100%');
           Text('支持直链、抖音、快手、微博、小红书、B 站、夸克、UC、GitHub Release、Dropbox、PeerTube 本地解析与下载管理。')
             .fontSize(12).fontColor(this.c().muted).lineHeight(18);
@@ -2874,7 +2876,7 @@ struct Index {
             .backgroundColor(this.c().progress)
             .borderRadius(999);
         }.width('100%');
-        Text('当前版本 1.1.2 dev-2，新的官方邀请测试版本已发布，建议立即前往下载页更新。')
+        Text('当前版本 ' + this.displayVersion + '，新的官方邀请测试版本已发布，建议立即前往下载页更新。')
           .fontSize(12).fontColor(this.c().muted).lineHeight(18);
         Scroll() {
           Text(this.updateNotes || '包含功能优化与已知问题修复，提升解析与下载稳定性。')

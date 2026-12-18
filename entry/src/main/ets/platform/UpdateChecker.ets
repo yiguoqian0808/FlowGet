@@ -13,8 +13,8 @@ export const DEFAULT_DOWNLOAD_PAGE = 'https://appgallery.huawei.com/link/invite-
 const UPDATE_PREF = 'flowget_update';
 const SNOOZE_KEY = 'snooze_until';
 const SNOOZE_MS = 3 * 24 * 60 * 60 * 1000;
-const FALLBACK_VERSION_CODE = 1001002;
-const FALLBACK_VERSION_NAME = '1.1.2';
+const FALLBACK_VERSION_CODE = 1005000;
+const FALLBACK_VERSION_NAME = '1.5.0';
 
 export class AppVersionInfo {
   versionCode: number = FALLBACK_VERSION_CODE;

@@ -4,7 +4,7 @@
 仓库： https://github.com/yiguoqian0808/FlowGet
 当前工作分支：main（此前提出 develop/feature/fix 分支方案，尚未实际启用）
 归档前 HEAD：e3e14d353a875312c94fd8ac9857c1999e713ef3
-当前版本：1.1.2 dev-2 / versionCode 1001002
+当前版本：1.5.0 beta / versionCode 1005000
 恢复时重新读取实际 HEAD，不将本摘要中的提交号当作永久最新值。
 
 ## 目标和用户要求
@@ -117,3 +117,7 @@
 - docs/FlowGet-1024.png 按 layered_image 配置原尺寸合成，已回读确认 PNG 1024 × 1024 并检查缩略图。仅文档和导出资源变更，未重新构建应用。
 
 - 更新日志另存为 CHANGELOG.txt，已检查 13 条内容及 Markdown 标记清除情况。原 Markdown 文件保留。
+
+### 2026-12-18 版本调整
+- 工程版本 1.5.0，versionCode 1005000，应用内五处统一读取安装包版本并追加 beta。在线更新清单仍为测试配置，待新版可下载后再更新。
+- Hvigor debug assembleHap 成功（有警告），回读签名 HAP 的 module.json 确认版本名及版本代码。未进行真机 UI 验证。

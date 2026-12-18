@@ -1,7 +1,7 @@
 # FlowGet 完整技术与交付文档
 
 - **项目名称**：FlowGet（鸿蒙原生高性能下载管理器）
-- **当前版本**：`1.1.2 dev-2`（`versionCode: 1001002`，`bundleName: com.flowget.download`）
+- **当前版本**：`1.5.0 beta`（`versionCode: 1005000`，`bundleName: com.flowget.download`）
 - **目标平台**：HarmonyOS 6.0（API 20）手机、平板、PC / 2in1 统一工程
 - **技术栈**：ArkTS + ArkUI（Stage 模型）、`@kit.RemoteCommunicationKit`（RCP）、`@kit.BasicServicesKit`（`request.agent`）、`@kit.NetworkKit`、`@kit.CoreFileKit`、`@kit.ArkData`、`@kit.AccountKit`、`@kit.CryptoArchitectureKit`、`@kit.LiveViewKit`、`@kit.NotificationKit`、`@kit.ArkWeb`
 - **云端配套**：Cloudflare Workers + D1 SQLite（数据存储）+ 腾讯云 EdgeOne Pages 海外可用区（国内直连代理与静态分发）

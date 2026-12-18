@@ -1,6 +1,6 @@
 # FlowGet · HarmonyOS 原生链接解析与高速下载管理器
 
-当前发布版本：**`1.1.2 dev-2`**（`versionName: 1.1.2` / `versionCode: 1001002`）。采用 HarmonyOS 原生 ArkTS + ArkUI（HarmonyOS 6.0 / API 20），手机、平板、PC/2in1 统一工程，零广告公益项目。独立品牌，非云析（YunX）官方客户端，不包含跨设备任务协同。
+当前工程版本：**`1.5.0 beta`**（`versionName: 1.5.0` / `versionCode: 1005000`）。采用 HarmonyOS 原生 ArkTS + ArkUI（HarmonyOS 6.0 / API 20），手机、平板、PC/2in1 统一工程，零广告公益项目。独立品牌，非云析（YunX）官方客户端，不包含跨设备任务协同。
 
 ## 华为官方内测与交流
 
