@@ -41,3 +41,9 @@ export class SpeedWindow {
     return this.speed;
   }
 }
+
+// UI only. Never use provisional bytes to decide completion or resume offsets.
+export function displayBytes(saved: number, incoming: number, total: number): number {
+  if (!Number.isSafeInteger(incoming) || incoming <= saved) return saved;
+  return total > 0 ? Math.min(total, incoming) : incoming;
+}

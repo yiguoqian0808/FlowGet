@@ -144,6 +144,17 @@ export class DownloadService {
     return sum;
   }
 
+  stopWatching(): void {
+    this.engine.stopWatching();
+  }
+
+  receivedBytes(engineId: string): number {
+    if (this.rangeEngine.isRangeId(engineId)) {
+      return this.rangeEngine.inspect(engineId).speedBytes ?? 0;
+    }
+    return this.engine.receivedBytes(engineId);
+  }
+
   list(): DownloadTask[] {
     return this.tasks.map((t: DownloadTask) => {
       const copy = JSON.parse(JSON.stringify(t)) as DownloadTask;

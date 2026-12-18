@@ -13,7 +13,19 @@ async function main(){
   cp.execFileSync(process.platform==='win32'?'tsc.cmd':'tsc',['--strict','--target','ES2020','--module','commonjs','--outDir',path.join(tmp,'out'),...files],{stdio:'inherit',shell:process.platform==='win32'});
   const M=require(path.join(tmp,'out/core/Models')), P=require(path.join(tmp,'out/core/PathPolicy')), S=require(path.join(tmp,'out/core/Scheduler')), R=require(path.join(tmp,'out/core/Recovery')), V=require(path.join(tmp,'out/providers/Provider')), C=require(path.join(tmp,'out/providers/CloudScan'));
   let count=0; const test=async(name,fn)=>{await fn();console.log('PASS '+name);count++};
-  const {ChunkProgress,SpeedWindow}=require(path.join(tmp,'out/core/TransferSpeed'));
+  const {ChunkProgress,SpeedWindow,displayBytes}=require(path.join(tmp,'out/core/TransferSpeed'));
+  await test('four progress updates before a chunk is saved, bounded by file size',()=>{
+    const chunk=new ChunkProgress(), saved=0;
+    let incoming=0;
+    for(let i=1;i<=4;i++){
+      incoming+=chunk.advance(i*125*1024,4*1024*1024);
+      assert.equal(displayBytes(saved,incoming,8*1024*1024),i*125*1024);
+    }
+    assert.equal(displayBytes(20,10,100),20);
+    assert.equal(displayBytes(20,120,100),100);
+    assert.equal(displayBytes(20,50,-1),50);
+    assert.equal(displayBytes(20,NaN,100),20);
+  });
   await test('parallel 4 MiB ranges at 500 KiB/s stay steady until a real stall',()=>{
     const chunks=[new ChunkProgress(),new ChunkProgress()], win=new SpeedWindow();
     const length=4*1024*1024, rate=500*1024;

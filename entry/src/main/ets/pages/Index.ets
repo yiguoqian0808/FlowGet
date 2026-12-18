@@ -1,3 +1,4 @@
+import { displayBytes } from '../core/TransferSpeed';
 import { webview } from '@kit.ArkWeb';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { preferences } from '@kit.ArkData';
@@ -63,6 +64,10 @@ struct Index {
   @StorageLink('pendingTab') @Watch('onPendingTab') pendingTab: number = -1;
   @State tab: number = 0;
   @State wide: boolean = false;
+  @State liveBytes: Map<string, number> = new Map<string, number>();
+  private runningRows: DownloadTask[] = [];
+  private progressTimer: number = -1;
+  private pageVisible: boolean = false;
   @State rows: DownloadTask[] = [];
   @State historyList: HistoryEntry[] = [];
   @State stats: Snapshot = new Snapshot();
@@ -173,7 +178,14 @@ struct Index {
     this.init();
   }
 
+  onPageHide(): void {
+    this.pageVisible = false;
+    this.updateProgressTimer();
+  }
+
   onPageShow(): void {
+    this.pageVisible = true;
+    this.updateProgressTimer();
     this.consumePendingTab();
     if (this.ready) {
       this.checkClipboard();
@@ -215,6 +227,8 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.onPageHide();
+    this.service?.stopWatching();
     setDouyinExtractor(undefined);
     this.stopLoginPoll();
     if (this.modalDrainTimer >= 0) {
@@ -499,9 +513,40 @@ struct Index {
     }
   }
 
+  private updateProgressTimer(): void {
+    if (!this.pageVisible || this.runningRows.length === 0) {
+      if (this.progressTimer >= 0) clearInterval(this.progressTimer);
+      this.progressTimer = -1;
+      if (this.liveBytes.size > 0) this.liveBytes.clear();
+      return;
+    }
+    this.refreshProgress();
+    if (this.progressTimer < 0) {
+      this.progressTimer = setInterval(() => { this.refreshProgress(); }, 250);
+    }
+  }
+
+  private refreshProgress(): void {
+    if (!this.service) return;
+    const next = new Map<string, number>();
+    let changed = this.runningRows.length !== this.liveBytes.size;
+    for (const task of this.runningRows) {
+      const bytes = displayBytes(task.received, this.service.receivedBytes(task.engineId), task.total);
+      next.set(task.id, bytes);
+      if (this.liveBytes.get(task.id) !== bytes) changed = true;
+    }
+    if (changed) this.liveBytes = next;
+  }
+
+  private shownBytes(t: DownloadTask): number {
+    return t.status === TaskState.Running ? (this.liveBytes.get(t.id) ?? t.received) : t.received;
+  }
+
   private syncLocalLists(): void {
     if (!this.service) return;
     this.rows = this.service.list();
+    this.runningRows = this.rows.filter((t: DownloadTask) => t.status === TaskState.Running);
+    this.updateProgressTimer();
     this.historyList = this.service.history();
     this.stats = summarize(this.rows);
     this.batches = groupBatches(this.rows);
@@ -1076,8 +1121,8 @@ struct Index {
   private fileProgressValue(t: DownloadTask): number {
     if (t.status === TaskState.Completed) return 100;
     if (t.total > 0) return this.percent(t);
-    if (t.received > 0 && (t.status === TaskState.Running || t.status === TaskState.Paused)) {
-      return Math.min(95, 12 + Math.floor(Math.log10(t.received + 10) * 11));
+    if (this.shownBytes(t) > 0 && (t.status === TaskState.Running || t.status === TaskState.Paused)) {
+      return Math.min(95, 12 + Math.floor(Math.log10(this.shownBytes(t) + 10) * 11));
     }
     return 0;
   }
@@ -1085,15 +1130,22 @@ struct Index {
   private fileProgressText(t: DownloadTask): string {
     const speedPart = t.status === TaskState.Running && t.speedBps > 0 ? ` · ${this.formatSpeed(t.speedBps)}` : '';
     if (t.status === TaskState.Completed) {
-      return `100% · ${this.formatBytes(t.total >= 0 ? t.total : t.received)}`;
+      return `100% · ${this.formatBytes(t.total >= 0 ? t.total : this.shownBytes(t))}`;
     }
     if (t.total > 0) {
-      return `${this.percent(t)}% · ${this.formatBytes(t.received)} / ${this.formatBytes(t.total)}${speedPart}`;
+      return `${this.percent(t)}% · ${this.formatReceived(t)} / ${this.formatBytes(t.total)}${speedPart}`;
     }
-    if (t.received > 0) {
-      return `已下载 ${this.formatBytes(t.received)}${speedPart}`;
+    if (this.shownBytes(t) > 0) {
+      return `已下载 ${this.formatReceived(t)}${speedPart}`;
     }
     return (t.status === TaskState.Running ? '连接传输中…' : '等待获取大小') + speedPart;
+  }
+
+  private formatReceived(t: DownloadTask): string {
+    const bytes = this.shownBytes(t);
+    if (t.status !== TaskState.Running || bytes < 1048576) return this.formatBytes(bytes);
+    if (bytes < 1073741824) return (bytes / 1048576).toFixed(2) + ' MB';
+    return (bytes / 1073741824).toFixed(4) + ' GB';
   }
 
   private formatBytes(bytes: number): string {
@@ -1157,7 +1209,7 @@ struct Index {
   }
 
   private percent(t: DownloadTask): number {
-    return t.status === TaskState.Completed ? 100 : (t.total > 0 ? Math.max(0, Math.min(99, Math.floor(t.received * 100 / t.total))) : 0);
+    return t.status === TaskState.Completed ? 100 : (t.total > 0 ? Math.max(0, Math.min(99, Math.floor(this.shownBytes(t) * 100 / t.total))) : 0);
   }
 
   private visible(): DownloadTask[] {
