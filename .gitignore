@@ -17,3 +17,9 @@ local.properties
 
 .sign/
 agconnect-services.json
+
+# Tencent Cloud EdgeOne
+.env
+.edgeone/*
+.tef_dist/*
+  
