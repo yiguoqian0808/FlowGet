@@ -820,6 +820,21 @@ struct Index {
     }
   }
 
+  private async removeDownloadTask(id: string): Promise<void> {
+    if (!this.service || this.busy) return;
+    this.busy = true;
+    try {
+      await this.service.removeTask(id);
+      if (this.peekId === id) this.peekId = '';
+      this.syncLocalLists();
+      this.setNotice('已从下载列表移除该任务', false);
+    } catch (e) {
+      this.setNotice((e as Error).message || '移除任务失败', true);
+    } finally {
+      this.busy = false;
+    }
+  }
+
   private async deleteFile(id: string): Promise<void> {
     if (!this.service || this.busy) return;
     this.busy = true;
@@ -1619,6 +1634,20 @@ struct Index {
     }.layoutWeight(1).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
+  @Builder taskSwipeDelete(t: DownloadTask) {
+    Row() {
+      Button('删除')
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Color.White)
+        .backgroundColor(this.c().error)
+        .width(76)
+        .height('100%')
+        .borderRadius(T.radiusMd)
+        .onClick(() => { this.removeDownloadTask(t.id); });
+    }.padding({ left: 8 }).height('100%').alignItems(VerticalAlign.Center);
+  }
+
   @Builder taskRow(t: DownloadTask) {
     Column({ space: 0 }) {
       Column({ space: 10 }) {
@@ -1901,6 +1930,7 @@ struct Index {
         List({ space: 10 }) {
           ForEach(this.visible().slice(this.page * 50, (this.page + 1) * 50), (task: DownloadTask) => {
             ListItem() { this.taskRow(task); }
+              .swipeAction({ end: this.taskSwipeDelete(task) })
           }, (task: DownloadTask) => task.id + ':' + task.status + ':' + task.received.toString() + ':' + task.total.toString() + ':' + task.speedBps.toString() + ':' + task.error + ':' + (this.peekId === task.id ? '1' : '0'))
         }.layoutWeight(1).width('100%').edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
         this.pagination(this.visible().length);

@@ -409,6 +409,34 @@ export class DownloadService {
     } finally { this.locked = false; }
   }
 
+  /** 从下载列表移除任意状态的任务（自动中止活动引擎、清理临时分片与网盘临时转存；不误删已完成落盘的文件）。 */
+  async removeTask(id: string): Promise<void> {
+    this.acquire();
+    try {
+      const idx = this.tasks.findIndex((x: DownloadTask) => x.id === id);
+      if (idx < 0) return;
+      const t = this.tasks[idx];
+      if (t.engineId) {
+        try {
+          if (this.rangeEngine.isRangeId(t.engineId)) {
+            await this.rangeEngine.remove(t.engineId);
+          } else {
+            await this.engine.remove(t.engineId);
+          }
+        } catch (_) {}
+      }
+      if (t.status !== TaskState.Completed) {
+        try { await this.files.clearTemp(t.id); } catch (_) {}
+        if (t.provider === 'quark-guest' || t.provider === 'uc-guest') releaseQuark(t.fileId);
+        if (t.provider === 'baidu') releaseBaidu(t.fileId);
+      }
+      this.speedSamples.delete(t.id);
+      await this.store.deleteTask(t.id);
+      this.tasks.splice(idx, 1);
+      await this.live.sync(this.tasks, this.totalSpeedBps());
+    } finally { this.locked = false; }
+  }
+
   /** 删除已下载文件（同时移除磁盘文件与任务记录，在下载历史中标记为已删除）。 */
   async deleteCompleted(id: string): Promise<void> {
     this.acquire();
