@@ -1,4 +1,5 @@
 import { http } from '@kit.NetworkKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { HistoryEntry } from '../core/Models';
@@ -119,6 +120,17 @@ const CLOUD_DOH_FALLBACKS: string[] = [
   'https://1.12.12.12/dns-query'
 ];
 
+function extractNetErr(err: Object): string {
+  if (err instanceof Error && err.message) return err.message;
+  const be = err as BusinessError;
+  const code = typeof be.code === 'number' ? be.code.toString() : '';
+  const msg = typeof be.message === 'string' ? be.message : '';
+  if (code && msg) return code + ': ' + msg;
+  if (msg) return msg;
+  if (code) return 'err ' + code;
+  return String(err);
+}
+
 async function postSyncOnce(payloadJson: string, dohUrl: string): Promise<SyncResponseBody> {
   const client = http.createHttp();
   try {
@@ -155,7 +167,7 @@ async function postSync(body: SyncRequestBody): Promise<SyncResponseBody> {
   try {
     return await postSyncOnce(payloadJson, '');
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = extractNetErr(err as Object);
     const isDnsErr = /resolve|dns|2300006/i.test(msg);
     if (!isDnsErr) {
       throw new Error(msg);
@@ -165,7 +177,7 @@ async function postSync(body: SyncRequestBody): Promise<SyncResponseBody> {
       try {
         return await postSyncOnce(payloadJson, doh);
       } catch (e2) {
-        lastMsg = e2 instanceof Error ? e2.message : String(e2);
+        lastMsg = extractNetErr(e2 as Object);
       }
     }
     throw new Error(lastMsg);
@@ -285,7 +297,7 @@ export async function syncHistoryWithCloud(unionId: string, localEntries: Histor
     return out;
   } catch (e) {
     out.cloudSynced = false;
-    out.hint = '云同步请求失败（' + ((e as Error).message || '网络异常') + '），已保留本机数据';
+    out.hint = '云同步请求失败（' + (extractNetErr(e as Object) || '网络异常') + '），已保留本机数据';
     return out;
   }
 }

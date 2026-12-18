@@ -1,4 +1,5 @@
 import { http } from '@kit.NetworkKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { preferences } from '@kit.ArkData';
 import { bundleManager, common, OpenLinkOptions, Want } from '@kit.AbilityKit';
 
@@ -80,7 +81,7 @@ export async function snoozeUpdateThreeDays(): Promise<void> {
   await updatePref.flush();
 }
 
-async function fetchManifestText(baseUrl: string): Promise<string> {
+async function fetchManifestOnce(baseUrl: string, dohUrl: string): Promise<string> {
   const client = http.createHttp();
   try {
     const url = baseUrl + '?t=' + Date.now().toString();
@@ -94,6 +95,9 @@ async function fetchManifestText(baseUrl: string): Promise<string> {
       maxLimit: 262144,
       usingCache: false
     };
+    if (dohUrl) {
+      options.dnsOverHttps = dohUrl;
+    }
     const response = await client.request(url, options);
     if (response.responseCode !== 200 || typeof response.result !== 'string') {
       throw new Error('HTTP ' + response.responseCode.toString());
@@ -101,6 +105,19 @@ async function fetchManifestText(baseUrl: string): Promise<string> {
     return response.result;
   } finally {
     client.destroy();
+  }
+}
+
+async function fetchManifestText(baseUrl: string): Promise<string> {
+  try {
+    return await fetchManifestOnce(baseUrl, '');
+  } catch (err) {
+    const be = err as BusinessError;
+    const msg = (typeof be.code === 'number' ? be.code.toString() + ' ' : '') + (typeof be.message === 'string' ? be.message : '');
+    if (/resolve|dns|2300006/i.test(msg)) {
+      return await fetchManifestOnce(baseUrl, 'https://223.5.5.5/dns-query');
+    }
+    throw new Error(msg || 'request failed');
   }
 }
 
