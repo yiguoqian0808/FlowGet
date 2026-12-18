@@ -588,7 +588,7 @@ struct Index {
         if (!labels.includes(label)) labels.push(label);
         try {
           const k = classifyLink(item.url);
-          if (k === LinkKind.Quark || k === LinkKind.UC || k === LinkKind.Baidu) {
+          if (k === LinkKind.Quark || k === LinkKind.UC) {
             hasNetdisk = true;
           }
         } catch (_) {}
@@ -1369,7 +1369,7 @@ struct Index {
             }
           }.width('100%');
 
-          Text('支持抖音、快手、微博、小红书、B 站、夸克、UC、百度网盘及直链分享文案，自动分离链接去埋点；文件直接保存到系统下载目录。')
+          Text('支持抖音、快手、微博、小红书、B 站、夸克、UC 及直链分享文案，自动分离链接去埋点；文件直接保存到系统下载目录。')
             .fontSize(13).fontColor(this.c().muted).lineHeight(19);
 
           TextArea({ placeholder: '粘贴分享文案或下载链接…', text: this.input })
@@ -2513,7 +2513,7 @@ struct Index {
             Blank()
             Text('1.1.2 dev-2').fontSize(12).fontColor(this.c().accent);
           }.width('100%');
-          Text('支持直链、抖音、快手、微博、小红书、B 站、夸克、UC、百度网盘、GitHub Release、Dropbox、PeerTube 本地解析与下载管理。')
+          Text('支持直链、抖音、快手、微博、小红书、B 站、夸克、UC、GitHub Release、Dropbox、PeerTube 本地解析与下载管理。')
             .fontSize(12).fontColor(this.c().muted).lineHeight(18);
           Text('仅支持本人合法授权的公开或个人内容下载，遵守各平台服务端限制。').fontSize(12).fontColor(this.c().muted);
           LiquidButton({
@@ -2893,7 +2893,7 @@ struct Index {
         .onClick(() => { this.dismissClipboardPermPrompt(); });
       Column({ space: 14 }) {
         Text('开启剪贴板自动识别？').fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
-        Text('解析成功！开启剪贴板权限后，复制抖音、小红书、夸克、百度网盘等分享链接切回 FlowGet 时，将自动识别并引导一键下载。')
+        Text('解析成功！开启剪贴板权限后，复制抖音、小红书、夸克、UC 等分享链接切回 FlowGet 时，将自动识别并引导一键下载。')
           .fontSize(13).fontColor(this.c().muted).lineHeight(20);
         Column({ space: 6 }) {
           Text('• 仅在应用位于前台时检测分享链接，不上传剪贴板内容。')

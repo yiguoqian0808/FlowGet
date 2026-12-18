@@ -74,17 +74,6 @@ export const ACCOUNT_OPTIONS: AccountOption[] = [
     false
   ),
   new AccountOption(
-    'baidu',
-    '百度网盘',
-    '登录 pan.baidu.com 后自动捕获 BDUSS 与 Pan 域 STOKEN（不混入 Passport 假 STOKEN）',
-    'https://pan.baidu.com/',
-    UA_BAIDU_WEB,
-    ['https://pan.baidu.com', 'https://pan.baidu.com/', 'https://pan.baidu.com/disk/main', 'https://baidu.com'],
-    ['BDUSS', 'STOKEN'],
-    2,
-    false
-  ),
-  new AccountOption(
     'douyin',
     '抖音',
     '默认免登录解析；若遇平台登录墙或验证限制，可在此登录 douyin.com',
@@ -217,6 +206,12 @@ export function isCookieComplete(opt: AccountOption, cookie: string): boolean {
 export async function initAccounts(context: common.UIAbilityContext): Promise<void> {
   if (store) return;
   store = await preferences.getPreferences(context, 'flowget_accounts');
+  // 清理已下线平台（如历史同步过的百度网盘）本地残留 Cookie，避免脏数据影响。
+  try {
+    await store.delete('baidu');
+    await store.flush();
+  } catch (_) {}
+  cache.delete('baidu');
   for (const opt of ACCOUNT_OPTIONS) {
     const val = await store.get(opt.key, '');
     cache.set(opt.key, typeof val === 'string' ? val.trim() : '');

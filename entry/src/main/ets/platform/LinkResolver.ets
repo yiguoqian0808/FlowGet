@@ -2,7 +2,6 @@ import { http } from '@kit.NetworkKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { resolveGitHub } from './GitHubResolver';
 import { resolveQuark } from './QuarkResolver';
-import { resolveBaidu } from './BaiduResolver';
 import { resolveBilibili } from './BilibiliResolver';
 import { resolveLocalVideo } from './VideoResolver';
 import { hasAccountCookie } from './AccountStore';
@@ -103,8 +102,7 @@ async function resolveSingleEntry(entry: LinkInput, index: number): Promise<Tran
       if (!hasAccountCookie('uc')) throw new Error('UC 网盘需先登录账号，请前往「账号」页点击「官方网页登录」');
       return await resolveQuark(entry, true);
     } else if (kind === LinkKind.Baidu) {
-      if (!hasAccountCookie('baidu')) throw new Error('百度网盘需先登录账号，请前往「账号」页点击「官方网页登录」');
-      return await resolveBaidu(entry);
+      throw new Error('当前版本暂不支持百度网盘下载');
     } else if (kind === LinkKind.GitHub) {
       return await resolveGitHub(entry);
     } else if (kind === LinkKind.Dropbox) {
@@ -135,7 +133,7 @@ export async function resolveInputBatch(text: string, manualCode: string = ''): 
     for (const entry of entries) {
       if (!entry.code) {
         const k = kindForError(entry.url);
-        if (k === LinkKind.Quark || k === LinkKind.UC || k === LinkKind.Baidu) {
+        if (k === LinkKind.Quark || k === LinkKind.UC) {
           entry.code = trimmedCode;
         }
       }

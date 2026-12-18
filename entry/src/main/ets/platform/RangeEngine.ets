@@ -3,7 +3,6 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { DownloadTask, TaskState } from '../core/Models';
 import { AgentSnapshot } from './AgentEngine';
 import { quarkLease } from './QuarkResolver';
-import { baiduLease, BAIDU_UA_NETDISK } from './BaiduResolver';
 import { getAccountCookie, UA_QUARK_PC, UA_UC_WEB } from './AccountStore';
 import { DOUYIN_REFERER, DOUYIN_UA_DESKTOP, DOUYIN_UA_MEDIA } from './DouyinWeb';
 import { WEIBO_REFERER } from './WeiboResolver';
@@ -114,10 +113,7 @@ async function resolveTaskHeaders(task: DownloadTask): Promise<ResolvedTransfer>
     headers['User-Agent'] = isUc ? UA_UC_WEB : UA_QUARK_PC;
     if (lease.cookie) headers['Cookie'] = lease.cookie;
   } else if (task.provider === 'baidu') {
-    const lease = await baiduLease(task.fileId);
-    url = lease.url;
-    headers['User-Agent'] = BAIDU_UA_NETDISK;
-    if (lease.cookie) headers['Cookie'] = lease.cookie;
+    throw new Error('当前版本暂不支持百度网盘下载，请左滑删除该任务');
   }
   return { url, headers };
 }

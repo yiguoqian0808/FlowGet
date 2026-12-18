@@ -1,5 +1,4 @@
 import { releaseQuark } from '../platform/QuarkResolver';
-import { releaseBaidu } from '../platform/BaiduResolver';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { DownloadTask, HistoryEntry, TaskState, TransferSpec, isLive } from '../core/Models';
@@ -263,7 +262,6 @@ export class DownloadService {
               t.received = n;
               t.total = n;
               if (t.provider === 'quark-guest' || t.provider === 'uc-guest') releaseQuark(t.fileId);
-              if (t.provider === 'baidu') releaseBaidu(t.fileId);
               t.sourceUrl = '';
               t.fileId = '';
               await this.save(t);
@@ -428,7 +426,6 @@ export class DownloadService {
       if (t.status !== TaskState.Completed) {
         try { await this.files.clearTemp(t.id); } catch (_) {}
         if (t.provider === 'quark-guest' || t.provider === 'uc-guest') releaseQuark(t.fileId);
-        if (t.provider === 'baidu') releaseBaidu(t.fileId);
       }
       this.speedSamples.delete(t.id);
       await this.store.deleteTask(t.id);
