@@ -149,6 +149,10 @@ struct Index {
   private service: DownloadService | undefined = undefined;
   private hostContext: common.UIAbilityContext | undefined = undefined;
   private timer: number = -1;
+  private autoSyncBusy: boolean = false;
+  private autoSyncTimer: number = -1;
+  private autoSyncInterval: number = -1;
+  private lastAutoSyncAt: number = 0;
   private specs: TransferSpec[] = [];
   // 隐藏抖音解析组件（对应 YunX HeadlessWebView：透明、不可点击，不向用户展示浏览器）。
   @State dyActive: boolean = false;
@@ -172,6 +176,7 @@ struct Index {
     this.consumePendingTab();
     if (this.ready) {
       this.checkClipboard();
+      this.scheduleAutoSync(300, false);
       if (this.service) {
         this.service.refreshNotificationState().then(() => {
           if (this.service) this.liveLabel = this.service.liveProgressStatus();
@@ -214,6 +219,14 @@ struct Index {
     if (this.modalDrainTimer >= 0) {
       clearTimeout(this.modalDrainTimer);
       this.modalDrainTimer = -1;
+    }
+    if (this.autoSyncTimer >= 0) {
+      clearTimeout(this.autoSyncTimer);
+      this.autoSyncTimer = -1;
+    }
+    if (this.autoSyncInterval >= 0) {
+      clearInterval(this.autoSyncInterval);
+      this.autoSyncInterval = -1;
     }
     if (this.timer >= 0) clearInterval(this.timer);
     this.timer = -1;
@@ -292,7 +305,7 @@ struct Index {
     this.hwCloudReady = this.service ? this.service.isCloudSyncReady() : false;
     this.hwCloudHint = this.service ? this.service.cloudSyncHint() : '等待初始化华为云空间同步';
     const synced = acc.lastSyncedAt;
-    this.hwSyncedLabel = synced > 0 ? '上次同步 ' + this.formatTime(synced) : '尚未同步';
+    this.hwSyncedLabel = synced > 0 ? '自动实时同步 · 上次 ' + this.formatTime(synced) : '自动实时同步已就绪';
   }
 
   private async checkClipboard(): Promise<void> {
@@ -475,6 +488,8 @@ struct Index {
       this.ready = true;
       await this.refresh();
       this.timer = setInterval(() => { this.refresh(); }, 1000);
+      this.autoSyncInterval = setInterval(() => { this.scheduleAutoSync(0, false); }, 45000);
+      this.scheduleAutoSync(500, true);
       await this.checkFirstLaunchQqModal(context);
       this.checkClipboard();
       this.checkAppUpdate(false);
@@ -499,13 +514,54 @@ struct Index {
     if (!this.service || this.busy) return;
     this.busy = true;
     try {
+      const prevHistCount = this.historyList.length;
       await this.service.tick();
       this.syncLocalLists();
+      if (this.historyList.length !== prevHistCount) {
+        this.scheduleAutoSync(1200, true);
+      }
     } catch (e) {
       const detail = (e as Error).message;
       this.setNotice(detail ? `任务状态同步失败：${detail}` : '任务状态同步失败，稍后自动重试', true);
     } finally {
       this.busy = false;
+    }
+  }
+
+  private scheduleAutoSync(delayMs: number = 1500, force: boolean = false): void {
+    if (!this.ready || !this.service || !isHuaweiSignedIn()) return;
+    if (!force && Date.now() - this.lastAutoSyncAt < 8000) return;
+    if (this.autoSyncTimer >= 0) {
+      clearTimeout(this.autoSyncTimer);
+      this.autoSyncTimer = -1;
+    }
+    this.autoSyncTimer = setTimeout(() => {
+      this.autoSyncTimer = -1;
+      this.runAutoSync();
+    }, Math.max(0, delayMs));
+  }
+
+  private async runAutoSync(): Promise<void> {
+    if (!this.service || this.autoSyncBusy) return;
+    const uid = getHuaweiAccount().unionId;
+    if (!uid) return;
+    if (this.busy) {
+      this.scheduleAutoSync(2000, true);
+      return;
+    }
+    this.autoSyncBusy = true;
+    try {
+      const report = await this.service.syncHistoryWithAccount(uid);
+      this.syncLocalLists();
+      this.accountVersion++;
+      this.refreshHuaweiState();
+      if (report.cloudSynced) {
+        this.lastAutoSyncAt = Date.now();
+      }
+    } catch (_) {
+      /* 静默自动同步失败不打断用户，等待下次触发或周期重试 */
+    } finally {
+      this.autoSyncBusy = false;
     }
   }
 
@@ -754,6 +810,7 @@ struct Index {
       this.confirmDeleteId = '';
       this.syncLocalLists();
       this.setNotice('已删除本地文件（已保留到下载历史）', false);
+      this.scheduleAutoSync(800, true);
     } catch (e) {
       this.setNotice((e as Error).message || '删除文件失败', true);
     } finally {
@@ -2028,6 +2085,7 @@ struct Index {
       const uid = getHuaweiAccount().unionId;
       if (uid && this.service) {
         this.service.syncAccountCookies(uid, true).catch(() => {});
+        this.scheduleAutoSync(1000, true);
         this.setNotice(`${label} 登录会话已保存，并已加密同步至云端`, false);
       } else {
         this.setNotice(`${label} 登录会话已保存（登录华为账号后可跨设备加密同步）`, false);
@@ -2044,6 +2102,7 @@ struct Index {
       const uid = getHuaweiAccount().unionId;
       if (uid && this.service) {
         this.service.syncAccountCookies(uid, true).catch(() => {});
+        this.scheduleAutoSync(1000, true);
       }
       this.setNotice('已退出该平台账号', false);
     } catch (_) {
@@ -2172,7 +2231,7 @@ struct Index {
             }
             Flex({ wrap: FlexWrap.Wrap }) {
               LiquidButton({
-                label: '同步下载历史',
+                label: '立即同步',
                 bgColor: this.c().accent,
                 fgColor: '#FFFFFF',
                 rimColor: this.c().cardBorder,
