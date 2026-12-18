@@ -114,20 +114,28 @@ export async function setCloudSyncEndpoint(rawUrl: string): Promise<boolean> {
   return isCloudConfigured();
 }
 
-async function postSync(body: SyncRequestBody): Promise<SyncResponseBody> {
+const CLOUD_DOH_FALLBACKS: string[] = [
+  'https://223.5.5.5/dns-query',
+  'https://1.12.12.12/dns-query'
+];
+
+async function postSyncOnce(payloadJson: string, dohUrl: string): Promise<SyncResponseBody> {
   const client = http.createHttp();
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     const options: http.HttpRequestOptions = {
       method: http.RequestMethod.POST,
       header: headers,
-      extraData: JSON.stringify(body),
+      extraData: payloadJson,
       expectDataType: http.HttpDataType.STRING,
       connectTimeout: 8000,
       readTimeout: 15000,
       maxLimit: 8388608,
       usingCache: false
     };
+    if (dohUrl) {
+      options.dnsOverHttps = dohUrl;
+    }
     const resp = await client.request(activeEndpoint + '/v1/sync', options);
     if (resp.responseCode < 200 || resp.responseCode >= 300 || typeof resp.result !== 'string') {
       throw new Error('HTTP ' + resp.responseCode.toString());
@@ -139,6 +147,28 @@ async function postSync(body: SyncRequestBody): Promise<SyncResponseBody> {
     return parsed;
   } finally {
     client.destroy();
+  }
+}
+
+async function postSync(body: SyncRequestBody): Promise<SyncResponseBody> {
+  const payloadJson = JSON.stringify(body);
+  try {
+    return await postSyncOnce(payloadJson, '');
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const isDnsErr = /resolve|dns|2300006/i.test(msg);
+    if (!isDnsErr) {
+      throw new Error(msg);
+    }
+    let lastMsg = msg;
+    for (const doh of CLOUD_DOH_FALLBACKS) {
+      try {
+        return await postSyncOnce(payloadJson, doh);
+      } catch (e2) {
+        lastMsg = e2 instanceof Error ? e2.message : String(e2);
+      }
+    }
+    throw new Error(lastMsg);
   }
 }
 
