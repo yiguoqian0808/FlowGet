@@ -271,7 +271,23 @@ export async function applyAccountSnapshot(snap: AccountSnapshot): Promise<numbe
 }
 
 function bufToUint8(b: buffer.Buffer): Uint8Array {
-  return new Uint8Array(b.buffer, b.byteOffset, b.length);
+  const out = new Uint8Array(b.length);
+  for (let i = 0; i < b.length; i++) {
+    out[i] = b[i];
+  }
+  return out;
+}
+
+function uint8ToBase64(data: Uint8Array): string {
+  const copy = new Uint8Array(data.length);
+  copy.set(data);
+  return buffer.from(copy.buffer).toString('base64');
+}
+
+function uint8ToUtf8(data: Uint8Array): string {
+  const copy = new Uint8Array(data.length);
+  copy.set(data);
+  return buffer.from(copy.buffer).toString('utf8');
 }
 
 async function deriveCookieSyncKey(unionId: string): Promise<cryptoFramework.SymKey> {
@@ -304,9 +320,9 @@ export async function encryptAccountSnapshot(unionId: string, snap: AccountSnaps
   const tagBlob = await cipher.doFinal(null);
   const env = new EncryptedCookieEnvelope();
   env.v = 1;
-  env.iv = buffer.from(ivBlob.data).toString('base64');
-  env.tag = buffer.from(tagBlob.data).toString('base64');
-  env.ct = buffer.from(ctBlob.data).toString('base64');
+  env.iv = uint8ToBase64(ivBlob.data);
+  env.tag = uint8ToBase64(tagBlob.data);
+  env.ct = uint8ToBase64(ctBlob.data);
   env.updatedAt = snap.updatedAt;
   return JSON.stringify(env);
 }
@@ -330,7 +346,7 @@ export async function decryptAccountSnapshot(unionId: string, rawEnvelope: strin
     await decoder.init(cryptoFramework.CryptoMode.DECRYPT_MODE, symKey, params);
     const plainBlob = await decoder.update({ data: bufToUint8(ctBuf) });
     await decoder.doFinal(null);
-    const jsonText = buffer.from(plainBlob.data).toString('utf8');
+    const jsonText = uint8ToUtf8(plainBlob.data);
     return JSON.parse(jsonText) as AccountSnapshot;
   } catch (_) {
     return undefined;
