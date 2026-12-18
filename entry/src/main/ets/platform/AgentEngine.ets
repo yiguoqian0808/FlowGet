@@ -54,7 +54,8 @@ export class AgentEngine {
     if (task.provider === 'baidu') {
       const lease = await baiduLease(task.fileId);
       config.url = lease.url;
-      const bHeaders: Record<string, string> = { 'Referer': 'https://pan.baidu.com/', 'User-Agent': BAIDU_UA_NETDISK };
+      config.redirect = true;
+      const bHeaders: Record<string, string> = { 'User-Agent': BAIDU_UA_NETDISK };
       if (lease.cookie) bHeaders['Cookie'] = lease.cookie;
       config.headers = bHeaders;
     }

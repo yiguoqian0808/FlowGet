@@ -21,7 +21,7 @@ import { DOUYIN_UA_DESKTOP } from './DouyinWeb';
 const BAIDU_APP_ID = '250528';
 const BAIDU_TEMP_DIR = '/FlowGet临时转存';
 export const BAIDU_UA_WEB = DOUYIN_UA_DESKTOP;
-export const BAIDU_UA_NETDISK = 'netdisk;P2SP;3.0.10.22';
+export const BAIDU_UA_NETDISK = 'netdisk;12.24.6;piano;android-android;16;JSbridge4.4.0;jointBridge;1.1.0';
 
 function formatFsIdArray(id: string): string {
   const t = id.trim();
@@ -185,6 +185,52 @@ async function fetchPublicShareBdclnd(surl: string, cookie: string): Promise<str
   }
 }
 
+class BdShareDownloadItem { dlink: string = ''; }
+class BdShareDownloadReply { errno: number = -1; list: BdShareDownloadItem[] = []; }
+
+async function tryBaiduDirectShareDlink(
+  surl: string,
+  shareId: string,
+  uk: string,
+  fsId: string,
+  sekey: string,
+  bdstoken: string,
+  cookie: string
+): Promise<string> {
+  if (!surl || !shareId || !uk || !fsId) return '';
+  try {
+    const encodedSekey = sekey ? encodeURIComponent(sekey) : '';
+    const authCookie = withBaiduBdclnd(cookie, encodedSekey);
+    const pageHtml = await requestJson('https://pan.baidu.com/s/1' + surl, authCookie, 'https://pan.baidu.com/', BAIDU_UA_WEB);
+    const signMatch = /"sign"\s*:\s*"([a-f0-9]{40})"/i.exec(pageHtml);
+    const tsMatch = /"timestamp"\s*:\s*(\d{9,12})/.exec(pageHtml);
+    if (!signMatch || !tsMatch) return '';
+    const sign = signMatch[1];
+    const ts = tsMatch[1];
+    const url = 'https://pan.baidu.com/api/sharedownload?sign=' + encodeURIComponent(sign) +
+      '&timestamp=' + encodeURIComponent(ts) + '&channel=chunlei&web=1&app_id=' + BAIDU_APP_ID +
+      '&bdstoken=' + encodeURIComponent(bdstoken) + '&clienttype=0';
+    let body = 'encrypt=0&product=share&uk=' + encodeURIComponent(uk) +
+      '&primaryid=' + encodeURIComponent(shareId) +
+      '&fid_list=' + encodeURIComponent(formatFsIdArray(fsId));
+    if (sekey) {
+      body += '&extra=' + encodeURIComponent('{"sekey":' + JSON.stringify(sekey) + '}');
+    }
+    const raw = await requestJson(url, authCookie, 'https://pan.baidu.com/s/1' + surl, BAIDU_UA_WEB, body);
+    const reply = JSON.parse(raw) as BdShareDownloadReply;
+    if (reply.errno !== 0 || !Array.isArray(reply.list) || reply.list.length === 0 || !reply.list[0].dlink) {
+      return '';
+    }
+    const dlink = validateDirectUrl(reply.list[0].dlink);
+    if (!/^https?:\/\/(?:[a-z0-9-]+\.)+(?:baidu\.com|baidupcs\.com)(?:[/:?]|$)/i.test(dlink)) {
+      return '';
+    }
+    return dlink;
+  } catch (_) {
+    return '';
+  }
+}
+
 async function resolvePcsFinalUrl(dlink: string, cookie: string): Promise<string> {
   let current = dlink;
   for (let hop = 0; hop < 4; hop++) {
@@ -194,17 +240,20 @@ async function resolvePcsFinalUrl(dlink: string, cookie: string): Promise<string
       }
     });
     try {
-      const req = new rcp.Request(current, 'HEAD');
+      const req = new rcp.Request(current, 'GET');
       req.headers = {
         'User-Agent': BAIDU_UA_NETDISK,
-        'Referer': 'https://pan.baidu.com/',
+        'Range': 'bytes=0-0',
         'Cookie': cookie
       };
       const resp = await session.fetch(req);
       const code = resp.statusCode;
       if (code === 301 || code === 302 || code === 303 || code === 307 || code === 308) {
         const rawLoc = resp.headers ? (resp.headers['location'] || resp.headers['Location']) : undefined;
-        const loc = Array.isArray(rawLoc) ? (rawLoc[0] || '') : (rawLoc || '');
+        let loc = Array.isArray(rawLoc) ? (rawLoc[0] || '') : (rawLoc || '');
+        if (loc.startsWith('http://')) {
+          loc = 'https://' + loc.substring('http://'.length);
+        }
         if (loc && /^https:\/\/(?:[a-z0-9-]+\.)+(?:baidu\.com|baidupcs\.com)(?:[/:?]|$)/i.test(loc)) {
           current = loc;
           continue;
@@ -320,6 +369,15 @@ class BaiduSession implements CloudProvider {
       throw new Error('百度网盘下载需要登录，请先在「账号」页登录百度网盘');
     }
     const bdstoken = await getBdstoken(cookie);
+    // 优先尝试免转存直接取链（无验证码且服务端允许时直接下载，不占网盘空间）；失败则无感回退临时转存。
+    const directDlink = await tryBaiduDirectShareDlink(this.surl, this.shareId, this.uk, fileId, this.sekey, bdstoken, cookie);
+    if (directDlink) {
+      const finalDirect = await resolvePcsFinalUrl(directDlink, cookie);
+      const directLease = new BaiduLease();
+      directLease.url = finalDirect;
+      directLease.cookie = cookie;
+      return directLease;
+    }
     if (ref && ref.tempPaths.length > 0) {
       const stale = ref.tempPaths.slice();
       ref.tempPaths = [];
