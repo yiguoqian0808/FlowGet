@@ -12,7 +12,12 @@ import { MediaSite, mediaHostAllowed } from '../core/VideoPage';
 
 const MIN_MULTI_SIZE = 512 * 1024; // 小于 512 KiB 直接走单连接
 const MAX_ACTIVE_WORKERS_HARD_CAP = 64; // 防止超高档位内存/socket 耗尽触发 SwapFull
-const MAX_CHUNK_RETRIES = 3;
+const MAX_BAIDU_WORKERS = 4; // 百度服务端按账号限总带宽，过高并发会摊薄单连接速度导致超时
+const MAX_CHUNK_RETRIES = 5;
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise<void>((resolve: () => void) => { setTimeout(() => { resolve(); }, ms); });
+}
 
 function chooseChunkSize(total: number, desiredThreads: number): number {
   if (desiredThreads > 64) return 512 * 1024;
@@ -159,7 +164,8 @@ export class RangeEngine {
     if (total < MIN_MULTI_SIZE) {
       return '';
     }
-    const workers = Math.max(2, Math.min(MAX_ACTIVE_WORKERS_HARD_CAP, desiredThreads));
+    const cap = task.provider === 'baidu' ? MAX_BAIDU_WORKERS : MAX_ACTIVE_WORKERS_HARD_CAP;
+    const workers = Math.max(2, Math.min(cap, desiredThreads));
     const engineId = 'rcp:' + task.id;
     const job = new RangeJob(engineId, resolved.url, resolved.headers, tempPath, total, workers);
     // 预先创建空文件用于多偏移量并发写入
@@ -233,9 +239,13 @@ export class RangeEngine {
     let lastErr = '';
     for (let attempt = 0; attempt < MAX_CHUNK_RETRIES; attempt++) {
       if (job.paused || job.canceled || job.status !== TaskState.Running) return false;
+      if (attempt > 0) {
+        await sleepMs(Math.min(3000, attempt * 600));
+        if (job.paused || job.canceled || job.status !== TaskState.Running) return false;
+      }
       const session = rcp.createSession({
         requestConfiguration: {
-          transfer: { autoRedirect: true, timeout: { connectMs: 12000, transferMs: 45000 } }
+          transfer: { autoRedirect: true, timeout: { connectMs: 15000, transferMs: 300000 } }
         }
       });
       job.activeSessions.add(session);
@@ -267,7 +277,7 @@ export class RangeEngine {
         try { session.close(); } catch (_) {}
       }
     }
-    if (!job.paused && !job.canceled) {
+    if (!job.paused && !job.canceled && job.status === TaskState.Running && !job.error) {
       job.error = '分片下载失败（' + (lastErr || '连接中断') + '）';
     }
     return false;
