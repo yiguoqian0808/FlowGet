@@ -8,6 +8,7 @@ import { planRecovery, RecoveryPlan } from '../core/Recovery';
 import { TaskStore } from '../platform/TaskStore';
 import { LocalStorage } from '../platform/LocalStorage';
 import { AgentEngine } from '../platform/AgentEngine';
+import { RangeEngine } from '../platform/RangeEngine';
 import { LiveProgress } from '../platform/LiveProgress';
 import { getHuaweiAccount, markHuaweiSynced } from '../platform/HuaweiAccount';
 import {
@@ -48,6 +49,7 @@ export class DownloadService {
   private store = new TaskStore();
   private files: LocalStorage;
   private engine: AgentEngine;
+  private rangeEngine: RangeEngine = new RangeEngine();
   private live: LiveProgress;
   private settingsPref: preferences.Preferences | undefined = undefined;
   private maxConcurrency: number = 3;
@@ -231,7 +233,9 @@ export class DownloadService {
         if (!t.engineId) continue;
         if (t.status === TaskState.Completed || t.status === TaskState.Failed) continue;
         try {
-          const p = await this.engine.inspect(t.engineId);
+          const p = this.rangeEngine.isRangeId(t.engineId)
+            ? this.rangeEngine.inspect(t.engineId)
+            : await this.engine.inspect(t.engineId);
           const before = t.status;
           const oldReceived = t.received;
           const oldTotal = t.total;
@@ -272,7 +276,11 @@ export class DownloadService {
               continue;
             }
             try {
-              await this.engine.remove(t.engineId);
+              if (this.rangeEngine.isRangeId(t.engineId)) {
+                await this.rangeEngine.remove(t.engineId);
+              } else {
+                await this.engine.remove(t.engineId);
+              }
               t.engineId = '';
               await this.save(t);
               await this.files.clearTemp(t.id);
@@ -294,11 +302,21 @@ export class DownloadService {
         await this.save(t);
         try {
           const path = await this.files.prepare(t.id);
-          t.engineId = await this.engine.create(t, path);
-          await this.save(t);
-          await this.engine.start(t.engineId);
-          t.status = TaskState.Running;
-          await this.save(t);
+          let rangeId = '';
+          if (this.maxConcurrency > 1) {
+            rangeId = await this.rangeEngine.tryCreateAndStart(t, path, this.maxConcurrency);
+          }
+          if (rangeId) {
+            t.engineId = rangeId;
+            t.status = TaskState.Running;
+            await this.save(t);
+          } else {
+            t.engineId = await this.engine.create(t, path);
+            await this.save(t);
+            await this.engine.start(t.engineId);
+            t.status = TaskState.Running;
+            await this.save(t);
+          }
         } catch (e) {
           const msg = (e as Error).message || '';
           const errCode = (e as Record<string, Object>)['code'];
@@ -334,13 +352,21 @@ export class DownloadService {
           if (nextTasks(this.tasks, this.maxConcurrency).length === 0 && this.tasks.filter((x: DownloadTask) => isLive(x.status) || x.status === TaskState.Unknown).length >= this.maxConcurrency) {
             throw new Error('下载并发已满');
           }
-          await this.engine.resume(t.engineId);
+          if (this.rangeEngine.isRangeId(t.engineId)) {
+            await this.rangeEngine.resume(t.engineId);
+          } else {
+            await this.engine.resume(t.engineId);
+          }
           t.status = TaskState.Running;
         } else {
           t.status = TaskState.Pending;
         }
       } else if ((t.status === TaskState.Running || t.status === TaskState.Waiting) && t.engineId) {
-        await this.engine.pause(t.engineId);
+        if (this.rangeEngine.isRangeId(t.engineId)) {
+          await this.rangeEngine.pause(t.engineId);
+        } else {
+          await this.engine.pause(t.engineId);
+        }
         t.status = TaskState.Paused;
       } else {
         throw new Error('当前任务不能执行暂停或继续');
@@ -364,7 +390,15 @@ export class DownloadService {
       spec.size = t.expectedBytes;
       const p = await planRecovery([spec], other, this.files);
       if (p.candidates.length !== 1 || p.conflicts.length > 0) throw new Error('目标已存在或由其他任务占用');
-      if (t.engineId) { await this.engine.remove(t.engineId); t.engineId = ''; await this.save(t); }
+      if (t.engineId) {
+        if (this.rangeEngine.isRangeId(t.engineId)) {
+          await this.rangeEngine.remove(t.engineId);
+        } else {
+          await this.engine.remove(t.engineId);
+        }
+        t.engineId = '';
+        await this.save(t);
+      }
       await this.files.clearTemp(t.id);
       t.status = TaskState.Pending;
       t.received = 0;

@@ -1,0 +1,319 @@
+import { rcp } from '@kit.RemoteCommunicationKit';
+import { fileIo as fs } from '@kit.CoreFileKit';
+import { DownloadTask, TaskState } from '../core/Models';
+import { AgentSnapshot } from './AgentEngine';
+import { quarkLease } from './QuarkResolver';
+import { baiduLease, BAIDU_UA_NETDISK } from './BaiduResolver';
+import { getAccountCookie, UA_QUARK_PC, UA_UC_WEB } from './AccountStore';
+import { DOUYIN_REFERER, DOUYIN_UA_DESKTOP, DOUYIN_UA_MEDIA } from './DouyinWeb';
+import { WEIBO_REFERER } from './WeiboResolver';
+import { XHS_REFERER } from './XhsResolver';
+import { MediaSite, mediaHostAllowed } from '../core/VideoPage';
+
+const CHUNK_SIZE = 2 * 1024 * 1024; // 2 MiB 固定分片，兼顾并发速度与低内存占用（防 SwapFull）
+const MIN_MULTI_SIZE = 2 * 1024 * 1024; // 小于 2 MiB 直接走系统托管单连接
+const MAX_WORKERS_PER_FILE = 16;
+const MAX_CHUNK_RETRIES = 3;
+
+interface ResolvedTransfer {
+  url: string;
+  headers: Record<string, string>;
+}
+
+class ChunkRange {
+  index: number;
+  start: number;
+  end: number;
+  constructor(index: number, start: number, end: number) {
+    this.index = index;
+    this.start = start;
+    this.end = end;
+  }
+}
+
+class RangeJob {
+  id: string;
+  url: string;
+  headers: Record<string, string>;
+  tempPath: string;
+  total: number;
+  workers: number;
+  chunks: ChunkRange[] = [];
+  nextCursor: number = 0;
+  doneSet: Set<number> = new Set<number>();
+  received: number = 0;
+  status: TaskState = TaskState.Preparing;
+  error: string = '';
+  paused: boolean = false;
+  canceled: boolean = false;
+  activeSessions: Set<rcp.Session> = new Set<rcp.Session>();
+  runningWorkers: number = 0;
+
+  constructor(id: string, url: string, headers: Record<string, string>, tempPath: string, total: number, workers: number) {
+    this.id = id;
+    this.url = url;
+    this.headers = headers;
+    this.tempPath = tempPath;
+    this.total = total;
+    this.workers = workers;
+    let idx = 0;
+    for (let pos = 0; pos < total; pos += CHUNK_SIZE) {
+      const end = Math.min(total - 1, pos + CHUNK_SIZE - 1);
+      this.chunks.push(new ChunkRange(idx, pos, end));
+      idx++;
+    }
+  }
+}
+
+function parseTotalFromContentRange(headerVal: string | string[] | undefined): number {
+  const raw = Array.isArray(headerVal) ? (headerVal[0] || '') : (headerVal || '');
+  const m = /bytes\s+\d+-\d+\/(\d+)/i.exec(raw);
+  if (!m) return -1;
+  const n = Number(m[1]);
+  return Number.isSafeInteger(n) && n > 0 ? n : -1;
+}
+
+async function resolveTaskHeaders(task: DownloadTask): Promise<ResolvedTransfer> {
+  let url = task.sourceUrl;
+  const headers: Record<string, string> = {};
+  if (task.provider === 'bilibili' && /^https:\/\/(?:[a-z0-9-]+\.)+bilivideo\.com(?:[/:?]|$)/i.test(task.sourceUrl)) {
+    headers['Referer'] = 'https://www.bilibili.com/';
+    const bc = getAccountCookie('bilibili');
+    if (bc) headers['Cookie'] = bc;
+  } else if (task.provider === 'douyin' && mediaHostAllowed(task.sourceUrl, MediaSite.Douyin)) {
+    headers['Referer'] = DOUYIN_REFERER;
+    headers['User-Agent'] = DOUYIN_UA_MEDIA;
+  } else if (task.provider === 'kuaishou' && mediaHostAllowed(task.sourceUrl, MediaSite.Kuaishou)) {
+    headers['Referer'] = 'https://v.kuaishou.com/';
+    headers['User-Agent'] = DOUYIN_UA_MEDIA;
+  } else if (task.provider === 'weibo' && mediaHostAllowed(task.sourceUrl, MediaSite.Weibo)) {
+    headers['Referer'] = WEIBO_REFERER;
+    headers['User-Agent'] = DOUYIN_UA_DESKTOP;
+  } else if (task.provider === 'xhs' && mediaHostAllowed(task.sourceUrl, MediaSite.Xhs)) {
+    headers['Referer'] = XHS_REFERER;
+    headers['User-Agent'] = DOUYIN_UA_DESKTOP;
+    const xc = getAccountCookie('xhs');
+    if (xc) headers['Cookie'] = xc;
+  } else if (task.provider === 'quark-guest' || task.provider === 'uc-guest') {
+    const lease = await quarkLease(task.fileId);
+    url = lease.url;
+    const isUc = task.provider === 'uc-guest';
+    headers['Referer'] = isUc ? 'https://drive.uc.cn/' : 'https://pan.quark.cn/';
+    headers['User-Agent'] = isUc ? UA_UC_WEB : UA_QUARK_PC;
+    if (lease.cookie) headers['Cookie'] = lease.cookie;
+  } else if (task.provider === 'baidu') {
+    const lease = await baiduLease(task.fileId);
+    url = lease.url;
+    headers['User-Agent'] = BAIDU_UA_NETDISK;
+    if (lease.cookie) headers['Cookie'] = lease.cookie;
+  }
+  return { url, headers };
+}
+
+async function probeRangeSupport(url: string, headers: Record<string, string>): Promise<number> {
+  const session = rcp.createSession({
+    requestConfiguration: {
+      transfer: { autoRedirect: true, timeout: { connectMs: 10000, transferMs: 12000 } }
+    }
+  });
+  try {
+    const req = new rcp.Request(url, 'GET');
+    const reqHeaders: Record<string, string> = {};
+    const keys = Object.keys(headers);
+    for (const k of keys) reqHeaders[k] = headers[k];
+    reqHeaders['Range'] = 'bytes=0-0';
+    req.headers = reqHeaders;
+    const resp = await session.fetch(req);
+    if (resp.statusCode !== 206) return -1;
+    const cr = resp.headers ? (resp.headers['content-range'] || resp.headers['Content-Range']) : undefined;
+    return parseTotalFromContentRange(cr);
+  } catch (_) {
+    return -1;
+  } finally {
+    session.close();
+  }
+}
+
+export class RangeEngine {
+  private jobs: Map<string, RangeJob> = new Map<string, RangeJob>();
+
+  isRangeId(engineId: string): boolean {
+    return engineId.startsWith('rcp:');
+  }
+
+  /**
+   * 尝试以标准 HTTP Range 多分片并发引擎启动任务。
+   * 返回 'rcp:<id>' 表示已接管并开始分片并发；返回 '' 表示服务端不支持 Range 或文件过小，应回退系统托管引擎。
+   */
+  async tryCreateAndStart(task: DownloadTask, tempPath: string, desiredThreads: number): Promise<string> {
+    if (desiredThreads <= 1) return '';
+    const resolved = await resolveTaskHeaders(task);
+    const total = await probeRangeSupport(resolved.url, resolved.headers);
+    if (total < MIN_MULTI_SIZE) {
+      return '';
+    }
+    const workers = Math.max(2, Math.min(MAX_WORKERS_PER_FILE, desiredThreads));
+    const engineId = 'rcp:' + task.id;
+    const job = new RangeJob(engineId, resolved.url, resolved.headers, tempPath, total, workers);
+    // 预先创建空文件用于多偏移量并发写入
+    const initFile = await fs.open(tempPath, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+    await fs.close(initFile);
+    job.status = TaskState.Running;
+    this.jobs.set(engineId, job);
+    this.launchWorkers(job);
+    return engineId;
+  }
+
+  private launchWorkers(job: RangeJob): void {
+    const targetWorkers = Math.min(job.workers, job.chunks.length);
+    for (let i = 0; i < targetWorkers; i++) {
+      this.runWorker(job);
+    }
+  }
+
+  private pickNextChunk(job: RangeJob): ChunkRange | undefined {
+    while (job.nextCursor < job.chunks.length) {
+      const c = job.chunks[job.nextCursor];
+      job.nextCursor++;
+      if (!job.doneSet.has(c.index)) return c;
+    }
+    return undefined;
+  }
+
+  private async runWorker(job: RangeJob): Promise<void> {
+    job.runningWorkers++;
+    let file: fs.File | undefined = undefined;
+    try {
+      file = await fs.open(job.tempPath, fs.OpenMode.READ_WRITE);
+      while (!job.paused && !job.canceled && job.status === TaskState.Running) {
+        const chunk = this.pickNextChunk(job);
+        if (!chunk) break;
+        const ok = await this.fetchAndWriteChunk(job, file, chunk);
+        if (!ok) {
+          if (!job.paused && !job.canceled && job.status === TaskState.Running) {
+            job.status = TaskState.Failed;
+            if (!job.error) job.error = '分片下载失败，请重试';
+            this.abortSessions(job);
+          }
+          break;
+        }
+      }
+    } catch (e) {
+      if (!job.paused && !job.canceled && job.status === TaskState.Running) {
+        job.status = TaskState.Failed;
+        job.error = (e as Error).message || '分片写入失败';
+        this.abortSessions(job);
+      }
+    } finally {
+      if (file) {
+        try { await fs.close(file); } catch (_) {}
+      }
+      job.runningWorkers--;
+      if (job.runningWorkers === 0 && !job.paused && !job.canceled && job.status === TaskState.Running) {
+        if (job.doneSet.size === job.chunks.length) {
+          job.received = job.total;
+          job.status = TaskState.Completed;
+        } else {
+          job.status = TaskState.Failed;
+          if (!job.error) job.error = '分片未全部完成，请重试';
+        }
+      }
+    }
+  }
+
+  private async fetchAndWriteChunk(job: RangeJob, file: fs.File, chunk: ChunkRange): Promise<boolean> {
+    const expectedLen = chunk.end - chunk.start + 1;
+    let lastErr = '';
+    for (let attempt = 0; attempt < MAX_CHUNK_RETRIES; attempt++) {
+      if (job.paused || job.canceled || job.status !== TaskState.Running) return false;
+      const session = rcp.createSession({
+        requestConfiguration: {
+          transfer: { autoRedirect: true, timeout: { connectMs: 12000, transferMs: 45000 } }
+        }
+      });
+      job.activeSessions.add(session);
+      try {
+        const req = new rcp.Request(job.url, 'GET');
+        const reqHeaders: Record<string, string> = {};
+        const keys = Object.keys(job.headers);
+        for (const k of keys) reqHeaders[k] = job.headers[k];
+        reqHeaders['Range'] = 'bytes=' + chunk.start.toString() + '-' + chunk.end.toString();
+        req.headers = reqHeaders;
+        const resp = await session.fetch(req);
+        if (resp.statusCode !== 206 || !resp.body) {
+          lastErr = 'HTTP ' + resp.statusCode.toString();
+          continue;
+        }
+        const body = resp.body;
+        if (body.byteLength !== expectedLen) {
+          lastErr = '分片长度不匹配';
+          continue;
+        }
+        await fs.write(file.fd, body, { offset: chunk.start, length: expectedLen });
+        job.doneSet.add(chunk.index);
+        job.received += expectedLen;
+        return true;
+      } catch (e) {
+        lastErr = (e as Error).message || '网络波动';
+      } finally {
+        job.activeSessions.delete(session);
+        try { session.close(); } catch (_) {}
+      }
+    }
+    if (!job.paused && !job.canceled) {
+      job.error = '分片下载失败（' + (lastErr || '连接中断') + '）';
+    }
+    return false;
+  }
+
+  private abortSessions(job: RangeJob): void {
+    job.activeSessions.forEach((s: rcp.Session) => {
+      try { s.cancel(); } catch (_) {}
+      try { s.close(); } catch (_) {}
+    });
+    job.activeSessions.clear();
+  }
+
+  async pause(engineId: string): Promise<void> {
+    const job = this.jobs.get(engineId);
+    if (!job) return;
+    job.paused = true;
+    job.status = TaskState.Paused;
+    this.abortSessions(job);
+  }
+
+  async resume(engineId: string): Promise<void> {
+    const job = this.jobs.get(engineId);
+    if (!job) throw new Error('分片任务会话已结束，请重试');
+    job.paused = false;
+    job.error = '';
+    job.nextCursor = 0;
+    job.status = TaskState.Running;
+    if (job.runningWorkers === 0) {
+      this.launchWorkers(job);
+    }
+  }
+
+  async remove(engineId: string): Promise<void> {
+    const job = this.jobs.get(engineId);
+    if (!job) return;
+    job.canceled = true;
+    this.abortSessions(job);
+    this.jobs.delete(engineId);
+  }
+
+  inspect(engineId: string): AgentSnapshot {
+    const out = new AgentSnapshot();
+    const job = this.jobs.get(engineId);
+    if (!job) {
+      out.status = TaskState.Failed;
+      out.error = '应用重启后分片会话已重置，请点击重试';
+      return out;
+    }
+    out.status = job.status;
+    out.received = job.received;
+    out.total = job.total;
+    out.error = job.error;
+    return out;
+  }
+}
