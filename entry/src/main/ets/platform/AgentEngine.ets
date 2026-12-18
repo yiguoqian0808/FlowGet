@@ -73,7 +73,10 @@ export class AgentEngine {
       case request.agent.State.WAITING: out.status = TaskState.Waiting; break;
       case request.agent.State.PAUSED: out.status = TaskState.Paused; break;
       case request.agent.State.COMPLETED: out.status = TaskState.Completed; break;
-      case request.agent.State.FAILED: case request.agent.State.STOPPED: case request.agent.State.REMOVED: out.status = TaskState.Failed; out.error = '系统下载未完成，请检查链接、网络和账号权限'; break;
+      case request.agent.State.FAILED: case request.agent.State.STOPPED: case request.agent.State.REMOVED:
+        out.status = TaskState.Failed;
+        out.error = info.reason ? ('系统下载未完成（' + info.reason + '）') : '系统下载未完成，请检查链接、网络和账号权限';
+        break;
       default: out.status = TaskState.Unknown;
     }
     return out;

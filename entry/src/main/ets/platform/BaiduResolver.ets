@@ -114,6 +114,8 @@ export class BaiduLease extends LinkLease { cookie: string = ''; }
 class BaiduFileRef {
   session: BaiduSession;
   fsId: string;
+  tempPaths: string[] = [];
+  bdstoken: string = '';
   constructor(session: BaiduSession, fsId: string) {
     this.session = session;
     this.fsId = fsId;
@@ -250,7 +252,7 @@ class BaiduSession implements CloudProvider {
     return out;
   }
 
-  async resolveDownload(sessionId: string, fileId: string): Promise<BaiduLease> {
+  async resolveDownload(sessionId: string, fileId: string, ref?: BaiduFileRef): Promise<BaiduLease> {
     if (sessionId !== this.surl || !this.shareId || !this.uk) {
       throw new Error('百度网盘分享会话已失效，请重新解析');
     }
@@ -259,6 +261,13 @@ class BaiduSession implements CloudProvider {
       throw new Error('百度网盘下载需要登录，请先在「账号」页登录百度网盘');
     }
     const bdstoken = await getBdstoken(cookie);
+    if (ref && ref.tempPaths.length > 0) {
+      const stale = ref.tempPaths.slice();
+      ref.tempPaths = [];
+      for (const p of stale) {
+        await deleteBaiduPath(p, cookie, bdstoken);
+      }
+    }
     const dirPath = await ensureBaiduTempDir(cookie, bdstoken);
     const encodedSekey = this.sekey ? encodeURIComponent(this.sekey) : '';
     const authCookie = withBaiduBdclnd(cookie, encodedSekey);
@@ -286,12 +295,18 @@ class BaiduSession implements CloudProvider {
       if (!/^https?:\/\/(?:[a-z0-9-]+\.)+(?:baidu\.com|baidupcs\.com)(?:[/:?]|$)/i.test(dlink)) {
         throw new Error('百度网盘下载地址域名异常，已拒绝');
       }
+      if (ref && newPath) {
+        ref.tempPaths.push(newPath);
+        ref.bdstoken = bdstoken;
+      }
       const lease = new BaiduLease();
       lease.url = dlink;
       lease.cookie = cookie;
       return lease;
-    } finally {
+    } catch (err) {
       if (newPath) await deleteBaiduPath(newPath, cookie, bdstoken);
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(msg);
     }
   }
 }
@@ -339,9 +354,21 @@ export async function resolveBaidu(input: LinkInput): Promise<TransferSpec[]> {
 export async function baiduLease(identity: string): Promise<BaiduLease> {
   const ref = pendingBaidu.get(identity);
   if (!ref) throw new Error('百度网盘临时会话已结束，请重新解析原分享');
-  return ref.session.resolveDownload(ref.session.surl, ref.fsId);
+  return ref.session.resolveDownload(ref.session.surl, ref.fsId, ref);
 }
 
 export function releaseBaidu(identity: string): void {
+  const ref = pendingBaidu.get(identity);
   pendingBaidu.delete(identity);
+  if (ref && ref.tempPaths.length > 0) {
+    const paths = ref.tempPaths.slice();
+    ref.tempPaths = [];
+    const cookie = getAccountCookie('baidu');
+    const bdstoken = ref.bdstoken;
+    if (cookie && bdstoken) {
+      for (const p of paths) {
+        deleteBaiduPath(p, cookie, bdstoken);
+      }
+    }
+  }
 }
