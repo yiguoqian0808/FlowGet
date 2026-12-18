@@ -195,9 +195,9 @@ class GuestSession implements CloudProvider {
 
       const dlBody = new DirectFidsBody();
       dlBody.fids = [savedFid];
-      const dlResp = await requestText(BASE + 'file/download?pr=ucpro&fr=pc&sys=win32&ve=3.23.2', JSON.stringify(dlBody), 'https://pan.quark.cn', userCookie);
+      const dlResp = await requestText(BASE + 'file/download?pr=ucpro&fr=pc&uc_param_str=', JSON.stringify(dlBody), 'https://pan.quark.cn', userCookie);
       const dlReply = JSON.parse(dlResp.text) as DownloadReply;
-      assertSuccess(dlReply.status, dlReply.code, '夸克');
+      assertSuccess(dlReply.status, dlReply.code, '夸克个人盘');
       if (!Array.isArray(dlReply.data) || dlReply.data.length === 0 || !dlReply.data[0]?.download_url) {
         throw new Error('夸克转存后未返回下载地址');
       }
@@ -210,7 +210,8 @@ class GuestSession implements CloudProvider {
       return lease;
     } catch (e) {
       await deleteQuarkFolder(subDirFid, userCookie);
-      throw new Error((e as Error).message || '夸克临时转存取链失败');
+      const detail = (e as Error).message || '未知错误';
+      throw new Error('夸克临时转存取链失败：' + detail);
     }
   }
 
