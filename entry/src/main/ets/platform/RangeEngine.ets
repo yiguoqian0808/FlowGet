@@ -19,10 +19,10 @@ function sleepMs(ms: number): Promise<void> {
 }
 
 function chooseChunkSize(total: number, desiredThreads: number): number {
-  if (desiredThreads > 64) return 512 * 1024;
-  if (desiredThreads > 16) return 1024 * 1024;
+  if (desiredThreads > 64) return 1024 * 1024;
+  if (desiredThreads > 16) return 2 * 1024 * 1024;
   const byThreads = Math.ceil(total / Math.max(2, desiredThreads));
-  return Math.max(512 * 1024, Math.min(2 * 1024 * 1024, byThreads));
+  return Math.max(1024 * 1024, Math.min(4 * 1024 * 1024, byThreads));
 }
 
 interface ResolvedTransfer {
@@ -192,12 +192,18 @@ export class RangeEngine {
   private async runWorker(job: RangeJob): Promise<void> {
     job.runningWorkers++;
     let file: fs.File | undefined = undefined;
+    const session = rcp.createSession({
+      requestConfiguration: {
+        transfer: { autoRedirect: true, timeout: { connectMs: 15000, transferMs: 300000 } }
+      }
+    });
+    job.activeSessions.add(session);
     try {
       file = await fs.open(job.tempPath, fs.OpenMode.READ_WRITE);
       while (!job.paused && !job.canceled && job.status === TaskState.Running) {
         const chunk = this.pickNextChunk(job);
         if (!chunk) break;
-        const ok = await this.fetchAndWriteChunk(job, file, chunk);
+        const ok = await this.fetchAndWriteChunk(job, session, file, chunk);
         if (!ok) {
           if (!job.paused && !job.canceled && job.status === TaskState.Running) {
             job.status = TaskState.Failed;
@@ -214,6 +220,8 @@ export class RangeEngine {
         this.abortSessions(job);
       }
     } finally {
+      job.activeSessions.delete(session);
+      try { session.close(); } catch (_) {}
       if (file) {
         try { await fs.close(file); } catch (_) {}
       }
@@ -230,7 +238,7 @@ export class RangeEngine {
     }
   }
 
-  private async fetchAndWriteChunk(job: RangeJob, file: fs.File, chunk: ChunkRange): Promise<boolean> {
+  private async fetchAndWriteChunk(job: RangeJob, session: rcp.Session, file: fs.File, chunk: ChunkRange): Promise<boolean> {
     const expectedLen = chunk.end - chunk.start + 1;
     let lastErr = '';
     for (let attempt = 0; attempt < MAX_CHUNK_RETRIES; attempt++) {
@@ -239,12 +247,6 @@ export class RangeEngine {
         await sleepMs(Math.min(3000, attempt * 600));
         if (job.paused || job.canceled || job.status !== TaskState.Running) return false;
       }
-      const session = rcp.createSession({
-        requestConfiguration: {
-          transfer: { autoRedirect: true, timeout: { connectMs: 15000, transferMs: 300000 } }
-        }
-      });
-      job.activeSessions.add(session);
       try {
         const req = new rcp.Request(job.url, 'GET');
         const reqHeaders: Record<string, string> = {};
@@ -268,9 +270,6 @@ export class RangeEngine {
         return true;
       } catch (e) {
         lastErr = (e as Error).message || '网络波动';
-      } finally {
-        job.activeSessions.delete(session);
-        try { session.close(); } catch (_) {}
       }
     }
     if (!job.paused && !job.canceled && job.status === TaskState.Running && !job.error) {
