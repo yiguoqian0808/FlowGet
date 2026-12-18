@@ -5,21 +5,53 @@ oh_modules/
 build/
 entry/build/
 local.properties
+*.hap
+*.app
+
+# HarmonyOS signing, certificates & AGC config
+.sign/
 *.p12
 *.cer
 *.p7b
-*.hap
-*.app
+*.csr
+*.jks
+*.keystore
+*.key
+*.pem
+*.crt
+*.pfx
+*.der
+agconnect-services.json
+**/agconnect-services.json
+
+# Secrets, tokens & environment variables
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+*.secret
+*.secrets
+secrets.json
+credentials.json
+*.credentials
+*.token
+.token
+auth.json
+
+# Local databases, logs & captures
 *.db
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite3
 *.log
+*.har
+*.fgbak
 
-.sign/
-agconnect-services.json
-
-# Tencent Cloud EdgeOne
-.env
-.edgeone/*
-.tef_dist/*
-  
+# Cloudflare Wrangler & Tencent Cloud EdgeOne local state
+.wrangler/
+**/.wrangler/
+.edgeone/
+**/.edgeone/
+.tef_dist/

@@ -96,3 +96,9 @@
     - 网盘与登录修复：补齐夸克/UC `User-Agent`、修正服务端新 Cookie 覆盖优先级与 CDN 重定向；修复百度提取码 `randsk` 二次编码、`fsidlist` 整型数组、`share/init?surl=` 识别及 `dlink` 下载 `BAIDU_UA_NETDISK`；网页登录层开启 `multiWindowAccess(false)`、增加后退/刷新与 `saveCookieAsync`。
     - 新版本检查：新增 GitHub Pages 清单 `docs/version.json` 与 `UpdateChecker.ets`，启动自动静默检查及设置页「检查新版本」按钮；发现新版本时弹出提醒窗口，支持「立即更新」（通过 `openLink` / `viewData` 跳转下载页）、「三天内不提醒」（本地持久化 72 小时静默期）与「关闭」。
     - 状态：上述修改尚未在当前环境执行 `hvigor` 编译与真机实测，需用户在 DevEco Studio 拉取 `main` 后编译验证。
+  - 2026-12-17 ~ 2026-12-18 云同步架构定型、交互与网盘体验完善、仓库安全清理：
+    - 跨设备云同步定型：因华为 AGC Serverless 已于 2026-10-28 停止新应用接入、且不依赖华为云空间会员，改用 **Cloudflare Workers + D1**（`cloud-sync/worker.js`、`cloud-sync/schema.sql`，纯原生 `@kit.NetworkKit` + `@kit.AccountKit`，零第三方 ohpm 依赖）+ **腾讯云 EdgeOne Pages 海外可用区代理**（`edge-functions/v1/sync.js`、`edge-functions/health.js`，生产域名 `https://flowget-l12uodai.edgeone.dev`，免 ICP 备案且国内可直连）；实测 `/health`、`/version.json` 与 `POST /v1/sync` 全链路返回 200 OK。
+    - 账号与加密同步：`AccountStore.ets` 新增基于华为 `unionId` 派生密钥的 AES-256-GCM Cookie 端到端加密云同步，移除手动填写 Cookie 入口，网盘解析强制要求已登录平台 Cookie（抖音豁免）；`ShareText.ets` 与首页补充网盘提取码识别与手动输入框。
+    - 弹窗队列与 UI 完善：`Index.ets` 引入 FIFO 弹窗队列避免叠层冲突；新增首次解析完成后剪贴板授权引导弹窗（含 `requestPermissionOnSetting` 兜底）、首次启动官方 QQ 群（`1140143559`）欢迎弹窗、多文件及网盘文件夹勾选/子目录筛选/搜索选择器，并修复窄屏及大字号文字折行截断。
+    - 仓库安全清理：审计全部跟踪文件与 Git 历史未发现私钥、签名文件、Cookie、Token 或 `agconnect-services.json` 泄露；完善 `.gitignore` 覆盖证书、密钥、`.env*`、`.dev.vars`、`.wrangler/`、`.edgeone/` 等本地敏感状态，移除临时域名验证文件。
+    - 待办提醒：`docs/version.json` 当前临时设为 `1001003`（`1.1.3 (测试弹窗)`）用于真机验证更新弹窗，正式发版前需改回正式版本号并重新部署 EdgeOne；2026-12-16 后的客户端改动仍需在 DevEco Studio 执行 `hvigor` 全量编译与真机回归测试。
