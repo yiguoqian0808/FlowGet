@@ -11,7 +11,7 @@ const BASE: string = 'https://drive-pc.quark.cn/1/clouddrive/';
 const UC_BASE: string = 'https://pc-api.uc.cn/1/clouddrive/';
 class TokenData { stoken: string = ''; }
 class TokenReply { status: number = 0; code: number = -1; data: TokenData = new TokenData(); }
-class ShareEntry { fid: string = ''; file_name: string = ''; size: number = -1; dir: boolean = false; pdir_fid: string = ''; share_fid_token: string = ''; }
+class ShareEntry { fid: string = ''; file_name: string = ''; size: number | string = -1; dir: boolean = false; pdir_fid: string = ''; share_fid_token: string = ''; }
 class ListData { list: ShareEntry[] = []; detail_info: ListDetail | undefined = undefined; }
 class ListDetail { list: ShareEntry[] = []; }
 class ListReply { status: number = 0; code: number = -1; data: ListData = new ListData(); }
@@ -150,7 +150,8 @@ class GuestSession implements CloudProvider {
       if (!f || typeof f.fid !== 'string' || !f.fid || typeof f.file_name !== 'string' || typeof f.dir !== 'boolean') throw new Error('夸克文件字段无效');
       const item = new CloudItem();
       item.id = f.fid; item.name = f.file_name; item.directory = f.dir;
-      item.size = Number.isSafeInteger(f.size) && f.size >= 0 ? f.size : -1;
+      const parsedSize = Number(f.size);
+      item.size = Number.isSafeInteger(parsedSize) && parsedSize >= 0 ? parsedSize : -1;
       if (!item.directory) {
         if (typeof f.share_fid_token !== 'string' || !f.share_fid_token) throw new Error('夸克文件缺少授权凭证');
         this.entries.set(f.fid, f);
@@ -236,8 +237,10 @@ class GuestSession implements CloudProvider {
       const url = validateDirectUrl(reply.data[0].download_url);
       // A guest session cookie must never be sent to an unrelated host or via HTTP.
       if (this.uc ? !/^https:\/\/(?:[a-z0-9-]+\.)+uc\.cn(?:\/|\?|$)/i.test(url) : !/^https:\/\/(?:[a-z0-9-]+\.)+quark\.cn(?:\/|\?|$)/i.test(url)) throw new Error('未确认夸克下载域名');
-      if (Number.isSafeInteger(file.size) && file.size >= 0 && Number.isSafeInteger(reply.data[0].size) &&
-        reply.data[0].size >= 0 && reply.data[0].size !== file.size) throw new Error('夸克文件大小已变化');
+      const origSize = Number(file.size);
+      const dlSize = Number(reply.data[0].size);
+      if (Number.isSafeInteger(origSize) && origSize >= 0 && Number.isSafeInteger(dlSize) &&
+        dlSize >= 0 && dlSize !== origSize) throw new Error('夸克文件大小已变化');
       const lease = new QuarkLease(); lease.url = url; lease.cookie = response.cookie;
       return lease;
     } catch (e) {
@@ -268,7 +271,7 @@ export async function resolveQuark(input: LinkInput, uc: boolean = false): Promi
   assertSuccess(reply.status, reply.code, uc ? 'UC 网盘' : '夸克');
   if (!reply.data || typeof reply.data.stoken !== 'string' || !reply.data.stoken) throw new Error('夸克分享未返回访问授权');
   const session = new GuestSession(); session.id = match[1]; session.uc = uc; session.token = reply.data.stoken;
-  const scanned = await scanCloud(session, session.id, '0', input.name || ((uc ? 'UC-' : '夸克-') + session.id), () => false);
+  const scanned = await scanCloud(session, session.id, '0', input.name || '', () => false);
   if (!scanned.length) throw new Error('分享中没有文件');
   if (pending.size + scanned.length > 20000) throw new Error('本次会话的待解析文件过多，请重新打开应用');
   const result: TransferSpec[] = [];

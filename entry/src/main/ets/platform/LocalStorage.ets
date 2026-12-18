@@ -109,10 +109,38 @@ export class LocalStorage implements LocalInspector {
     if (!await fs.access(dir)) await fs.mkdir(dir, true);
   }
 
+  /** 从授权根目录逐级创建多级相对子目录，避免系统下载目录（fileShare）下递归 mkdir 从 / 探测触发权限拒绝。 */
+  private async ensureTargetParent(relPath: string): Promise<void> {
+    const clean = safeRelativePath(relPath);
+    const slash = clean.lastIndexOf('/');
+    const baseRoot = this.root();
+    if (!await fs.access(baseRoot)) {
+      await fs.mkdir(baseRoot, true);
+    }
+    if (slash <= 0) return;
+    const parts = clean.substring(0, slash).split('/');
+    let cur = baseRoot;
+    for (const seg of parts) {
+      if (!seg) continue;
+      cur = cur + '/' + seg;
+      if (!await fs.access(cur)) {
+        try {
+          await fs.mkdir(cur);
+        } catch (_) {
+          if (!await fs.access(cur)) {
+            await fs.mkdir(cur, true);
+          }
+        }
+      }
+    }
+  }
+
   async prepare(id: string): Promise<string> {
     const p = this.temp(id);
     await this.ensure(this.context.filesDir + '/FlowGetParts');
-    if (await fs.access(p)) throw new Error('存在未处理的临时文件');
+    if (await fs.access(p)) {
+      try { await fs.unlink(p); } catch (_) {}
+    }
     return p;
   }
 
@@ -129,10 +157,11 @@ export class LocalStorage implements LocalInspector {
 
   async finish(id: string, path: string, expected: number): Promise<number> {
     const source = this.temp(id);
-    const dest = this.target(path);
+    const cleanRel = safeRelativePath(path);
+    const dest = this.root() + '/' + cleanRel;
     const stat = await fs.stat(source);
     if (!stat.isFile() || (expected >= 0 && stat.size !== expected)) throw new Error('下载文件大小与预期不一致');
-    await this.ensure(dest.substring(0, dest.lastIndexOf('/')));
+    await this.ensureTargetParent(cleanRel);
     if (await fs.access(dest)) throw new Error('目标文件已存在，不会覆盖');
     if (this.systemRoot) {
       // 跨文件系统从应用沙箱写入系统下载目录：先复制再核验大小，确认无误后删临时文件。

@@ -9,6 +9,7 @@
  */
 
 import { http } from '@kit.NetworkKit';
+import { rcp } from '@kit.RemoteCommunicationKit';
 import { TransferSpec } from '../core/Models';
 import { LinkInput } from '../core/ShareText';
 import { safeRelativePath, validateDirectUrl } from '../core/PathPolicy';
@@ -83,10 +84,10 @@ function formatBaiduErrno(prefix: string, errno: number, serverMsg: string): str
 
 class BdVerifyReply { errno: number = -1; randsk: string = ''; err_msg: string = ''; errmsg: string = ''; show_msg: string = ''; }
 class BdShareFileItem {
-  fs_id: string = '';
+  fs_id: number | string = '';
   server_filename: string = '';
-  size: number = -1;
-  isdir: string = '0';
+  size: number | string = -1;
+  isdir: number | string = '0';
   path: string = '';
 }
 class BdShareListReply {
@@ -103,9 +104,9 @@ class BdTemplateReply { errno: number = -1; result: BdTemplateResult | undefined
 class BdErrnoReply { errno: number = -1; }
 class BdTransferItem { to_fs_id: string = ''; to: string = ''; }
 class BdTransferExtra { list: BdTransferItem[] = []; }
-class BdTransferReply { errno: number = -1; extra: BdTransferExtra | undefined = undefined; }
-class BdMetaItem { dlink: string = ''; }
-class BdMetaReply { errno: number = -1; info: BdMetaItem[] = []; }
+class BdTransferReply { errno: number = -1; show_msg: string = ''; err_msg: string = ''; errmsg: string = ''; extra: BdTransferExtra | undefined = undefined; }
+class BdMetaItem { dlink: string = ''; size: number | string = -1; }
+class BdMetaReply { errno: number = -1; show_msg: string = ''; err_msg: string = ''; errmsg: string = ''; info: BdMetaItem[] = []; }
 class BdCloudItem { path: string = ''; isdir: number = 0; }
 class BdCloudListReply { errno: number = -1; list: BdCloudItem[] = []; }
 
@@ -160,6 +161,63 @@ async function requestJson(
     }
     return resp.result;
   } finally { client.destroy(); }
+}
+
+async function fetchPublicShareBdclnd(surl: string, cookie: string): Promise<string> {
+  const client = http.createHttp();
+  try {
+    const resp = await client.request('https://pan.baidu.com/s/1' + surl, {
+      method: http.RequestMethod.GET,
+      header: { 'User-Agent': BAIDU_UA_WEB, 'Cookie': cookie, 'Referer': 'https://pan.baidu.com/' },
+      expectDataType: http.HttpDataType.STRING,
+      connectTimeout: 8000,
+      readTimeout: 10000,
+      maxLimit: 1048576,
+      usingCache: false
+    });
+    const rawCookies = resp.cookies || '';
+    const m = /(?:^|[\s;,])BDCLND=([^;\s,]+)/i.exec(rawCookies);
+    return m && m[1] ? normalizeBaiduSekey(m[1]) : '';
+  } catch (_) {
+    return '';
+  } finally {
+    client.destroy();
+  }
+}
+
+async function resolvePcsFinalUrl(dlink: string, cookie: string): Promise<string> {
+  let current = dlink;
+  for (let hop = 0; hop < 4; hop++) {
+    const session = rcp.createSession({
+      requestConfiguration: {
+        transfer: { autoRedirect: false, timeout: { connectMs: 8000, transferMs: 10000 } }
+      }
+    });
+    try {
+      const req = new rcp.Request(current, 'HEAD');
+      req.headers = {
+        'User-Agent': BAIDU_UA_NETDISK,
+        'Referer': 'https://pan.baidu.com/',
+        'Cookie': cookie
+      };
+      const resp = await session.fetch(req);
+      const code = resp.statusCode;
+      if (code === 301 || code === 302 || code === 303 || code === 307 || code === 308) {
+        const rawLoc = resp.headers ? (resp.headers['location'] || resp.headers['Location']) : undefined;
+        const loc = Array.isArray(rawLoc) ? (rawLoc[0] || '') : (rawLoc || '');
+        if (loc && /^https:\/\/(?:[a-z0-9-]+\.)+(?:baidu\.com|baidupcs\.com)(?:[/:?]|$)/i.test(loc)) {
+          current = loc;
+          continue;
+        }
+      }
+      break;
+    } catch (_) {
+      break;
+    } finally {
+      session.close();
+    }
+  }
+  return current;
 }
 
 async function getBdstoken(cookie: string): Promise<string> {
@@ -241,10 +299,11 @@ class BaiduSession implements CloudProvider {
         if (!f || !f.server_filename) continue;
         const isDir = String(f.isdir) === '1';
         const item = new CloudItem();
-        item.id = isDir ? String(f.path || '') : String(f.fs_id || '');
+        item.id = isDir ? String(f.path || '') : String(f.fs_id ?? '');
         item.name = String(f.server_filename);
         item.directory = isDir;
-        item.size = Number.isSafeInteger(f.size) && f.size >= 0 ? f.size : -1;
+        const parsedSize = Number(f.size);
+        item.size = Number.isSafeInteger(parsedSize) && parsedSize >= 0 ? parsedSize : -1;
         if (item.id) out.entries.push(item);
       }
       if (reply.list.length === 100) out.nextCursor = (page + 1).toString();
@@ -277,10 +336,11 @@ class BaiduSession implements CloudProvider {
     const transferBody = 'fsidlist=' + encodeURIComponent(formatFsIdArray(fileId)) + '&path=' + encodeURIComponent(dirPath);
     const trReply = JSON.parse(await requestJson(transferUrl, authCookie, 'https://pan.baidu.com/s/1' + this.surl, BAIDU_UA_WEB, transferBody)) as BdTransferReply;
     if (trReply.errno !== 0 || !trReply.extra || !Array.isArray(trReply.extra.list) || trReply.extra.list.length === 0) {
-      throw new Error('百度网盘临时转存失败（errno ' + trReply.errno.toString() + '），请检查网盘剩余空间');
+      const trMsg = pickBaiduMsg(trReply.show_msg, trReply.err_msg, trReply.errmsg);
+      throw new Error(formatBaiduErrno('百度网盘临时转存失败', trReply.errno, trMsg || '请检查网盘剩余空间'));
     }
     const transferred = trReply.extra.list[0];
-    const newFsId = String(transferred.to_fs_id || '');
+    const newFsId = String(transferred.to_fs_id ?? '');
     const newPath = String(transferred.to || '');
     if (!newFsId) throw new Error('百度网盘未返回转存文件标识');
     try {
@@ -289,18 +349,20 @@ class BaiduSession implements CloudProvider {
         '&clienttype=0&app_id=' + BAIDU_APP_ID + '&web=1';
       const metaReply = JSON.parse(await requestJson(metaUrl, cookie, 'https://pan.baidu.com/', BAIDU_UA_WEB)) as BdMetaReply;
       if (metaReply.errno !== 0 || !Array.isArray(metaReply.info) || metaReply.info.length === 0 || !metaReply.info[0].dlink) {
-        throw new Error('百度网盘未返回下载地址（errno ' + metaReply.errno.toString() + '）');
+        const metaMsg = pickBaiduMsg(metaReply.show_msg, metaReply.err_msg, metaReply.errmsg);
+        throw new Error(formatBaiduErrno('百度网盘获取直链失败', metaReply.errno, metaMsg));
       }
       const dlink = validateDirectUrl(metaReply.info[0].dlink);
       if (!/^https?:\/\/(?:[a-z0-9-]+\.)+(?:baidu\.com|baidupcs\.com)(?:[/:?]|$)/i.test(dlink)) {
         throw new Error('百度网盘下载地址域名异常，已拒绝');
       }
+      const finalUrl = await resolvePcsFinalUrl(dlink, cookie);
       if (ref && newPath) {
         ref.tempPaths.push(newPath);
         ref.bdstoken = bdstoken;
       }
       const lease = new BaiduLease();
-      lease.url = dlink;
+      lease.url = finalUrl;
       lease.cookie = cookie;
       return lease;
     } catch (err) {
@@ -330,18 +392,21 @@ export async function resolveBaidu(input: LinkInput): Promise<TransferSpec[]> {
       throw new Error(formatBaiduErrno('百度网盘提取码校验失败', reply.errno, serverMsg));
     }
     sekey = normalizeBaiduSekey(reply.randsk);
+  } else {
+    sekey = await fetchPublicShareBdclnd(surl, cookie);
   }
   const session = new BaiduSession();
   session.surl = surl;
   session.sekey = sekey;
-  const scanned = await scanCloud(session, surl, '/', input.name || ('百度-' + surl), () => false);
+  const scanned = await scanCloud(session, surl, '/', input.name || '', () => false);
   if (!scanned.length) throw new Error('分享中没有文件');
   if (pendingBaidu.size + scanned.length > 20000) throw new Error('本次会话的待解析文件过多，请重新打开应用');
+  const encodedSekeyForId = sekey ? encodeURIComponent(sekey) : '';
   const result: TransferSpec[] = [];
   for (const f of scanned) {
     const spec = new TransferSpec();
     spec.provider = 'baidu';
-    spec.fileId = 'baidu:' + surl + ':' + f.fileId;
+    spec.fileId = 'baidu:' + surl + ':' + f.fileId + ':' + session.shareId + ':' + session.uk + ':' + encodedSekeyForId;
     spec.url = 'https://pan.baidu.com/s/1' + surl;
     spec.path = safeRelativePath(f.path);
     spec.size = f.size;
@@ -352,8 +417,32 @@ export async function resolveBaidu(input: LinkInput): Promise<TransferSpec[]> {
 }
 
 export async function baiduLease(identity: string): Promise<BaiduLease> {
-  const ref = pendingBaidu.get(identity);
-  if (!ref) throw new Error('百度网盘临时会话已结束，请重新解析原分享');
+  let ref = pendingBaidu.get(identity);
+  if (!ref && identity.startsWith('baidu:')) {
+    const parts = identity.split(':');
+    if (parts.length >= 3 && parts[1] && parts[2]) {
+      const surl = parts[1];
+      const fsId = parts[2];
+      const shareId = parts.length >= 4 ? parts[3] : '';
+      const uk = parts.length >= 5 ? parts[4] : '';
+      const rawSekey = parts.length >= 6 ? parts.slice(5).join(':') : '';
+      const session = new BaiduSession();
+      session.surl = surl;
+      session.shareId = shareId;
+      session.uk = uk;
+      session.sekey = rawSekey ? normalizeBaiduSekey(rawSekey) : '';
+      if (!session.shareId || !session.uk) {
+        const cookie = getAccountCookie('baidu');
+        if (!session.sekey && cookie) {
+          session.sekey = await fetchPublicShareBdclnd(surl, cookie);
+        }
+        await session.listFiles(surl, '/', '');
+      }
+      ref = new BaiduFileRef(session, fsId);
+      pendingBaidu.set(identity, ref);
+    }
+  }
+  if (!ref) throw new Error('百度网盘临时会话已失效，请重新粘贴分享链接解析');
   return ref.session.resolveDownload(ref.session.surl, ref.fsId, ref);
 }
 

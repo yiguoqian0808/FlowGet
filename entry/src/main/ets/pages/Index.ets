@@ -5,7 +5,7 @@ import { hdsEffect } from '@kit.UIDesignKit';
 import { LinkKind, classifyLink, platformLabel } from '../providers/Provider';
 import { common } from '@kit.AbilityKit';
 import { DownloadService } from '../services/DownloadService';
-import { DownloadTask, HistoryEntry, TaskState, Snapshot, summarize, batchPercent, TransferSpec, BatchSummary, groupBatches } from '../core/Models';
+import { DownloadTask, HistoryEntry, TaskState, Snapshot, summarize, TransferSpec, BatchSummary, groupBatches } from '../core/Models';
 import { resolveInputBatch } from '../platform/LinkResolver';
 import { parseInputs } from '../core/ShareText';
 import { RecoveryPlan } from '../core/Recovery';
@@ -637,7 +637,17 @@ struct Index {
       const folders: string[] = [];
       for (const s of p.candidates) {
         const dir = this.specDir(s.path);
-        if (!folders.includes(dir)) folders.push(dir);
+        if (dir === '根目录') {
+          if (!folders.includes(dir)) folders.push(dir);
+        } else {
+          const segs = dir.split('/');
+          let acc = '';
+          for (const seg of segs) {
+            if (!seg) continue;
+            acc = acc ? (acc + '/' + seg) : seg;
+            if (!folders.includes(acc)) folders.push(acc);
+          }
+        }
       }
       this.previewFolders = folders;
       this.previewActiveFolder = '';
@@ -670,7 +680,14 @@ struct Index {
   private filteredPreviewItems(): TransferSpec[] {
     const q = this.previewQuery.trim().toLowerCase();
     return this.previewItems.filter((s: TransferSpec) => {
-      if (this.previewActiveFolder && this.specDir(s.path) !== this.previewActiveFolder) return false;
+      if (this.previewActiveFolder) {
+        const dir = this.specDir(s.path);
+        if (this.previewActiveFolder === '根目录') {
+          if (dir !== '根目录') return false;
+        } else if (dir !== this.previewActiveFolder && !dir.startsWith(this.previewActiveFolder + '/')) {
+          return false;
+        }
+      }
       if (q && !s.path.toLowerCase().includes(q)) return false;
       return true;
     });
@@ -1035,9 +1052,32 @@ struct Index {
 
   private jumpDownloads(filterIndex: number): void {
     this.tab = 1;
-    this.batch = this.batches.length > 0 ? this.batches[0].id : '';
+    this.batch = '';
     this.filter = filterIndex;
     this.page = 0;
+  }
+
+  private fileProgressValue(t: DownloadTask): number {
+    if (t.status === TaskState.Completed) return 100;
+    if (t.total > 0) return this.percent(t);
+    if (t.received > 0 && (t.status === TaskState.Running || t.status === TaskState.Paused)) {
+      return Math.min(95, 12 + Math.floor(Math.log10(t.received + 10) * 11));
+    }
+    return 0;
+  }
+
+  private fileProgressText(t: DownloadTask): string {
+    const speedPart = t.status === TaskState.Running && t.speedBps > 0 ? ` · ${this.formatSpeed(t.speedBps)}` : '';
+    if (t.status === TaskState.Completed) {
+      return `100% · ${this.formatBytes(t.total >= 0 ? t.total : t.received)}`;
+    }
+    if (t.total > 0) {
+      return `${this.percent(t)}% · ${this.formatBytes(t.received)} / ${this.formatBytes(t.total)}${speedPart}`;
+    }
+    if (t.received > 0) {
+      return `已下载 ${this.formatBytes(t.received)}${speedPart}`;
+    }
+    return (t.status === TaskState.Running ? '连接传输中…' : '等待获取大小') + speedPart;
   }
 
   private formatBytes(bytes: number): string {
@@ -1547,19 +1587,25 @@ struct Index {
             Text('暂无下载记录，复制或粘贴链接即可开始。').fontSize(13).fontColor(this.c().muted).padding({ top: 4, bottom: 4 });
           } else {
             ForEach(this.recentTasks(), (item: DownloadTask) => {
-              Row({ space: 10 }) {
-                Column({ space: 4 }) {
-                  Text(item.relativePath).fontSize(14).fontColor(this.c().ink).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-                  Text(`${this.displayState(item)} · ${this.formatBytes(item.total)}`).fontSize(12).fontColor(this.c().muted);
-                }.alignItems(HorizontalAlign.Start).layoutWeight(1);
-                Text(`${this.percent(item)}%`).fontSize(12).fontWeight(FontWeight.Medium)
-                  .fontColor(this.stateColor(item))
-                  .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                  .backgroundColor(this.stateBg(item)).borderRadius(999);
+              Column({ space: 8 }) {
+                Row({ space: 10 }) {
+                  Column({ space: 4 }) {
+                    Text(item.relativePath).fontSize(14).fontColor(this.c().ink).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                    Text(`${this.displayState(item)} · ${this.fileProgressText(item)}`).fontSize(12).fontColor(this.c().muted)
+                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                  }.alignItems(HorizontalAlign.Start).layoutWeight(1);
+                  Text(item.total > 0 || item.status === TaskState.Completed ? `${this.percent(item)}%` : this.displayState(item))
+                    .fontSize(12).fontWeight(FontWeight.Medium)
+                    .fontColor(this.stateColor(item))
+                    .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                    .backgroundColor(this.stateBg(item)).borderRadius(999);
+                }.width('100%');
+                Progress({ value: this.fileProgressValue(item), total: 100, type: ProgressType.Linear })
+                  .color(this.stateColor(item)).backgroundColor(this.c().progress).height(5).borderRadius(3).width('100%');
               }.width('100%').padding(12).backgroundColor(this.c().background).borderRadius(T.radiusSm)
                 .hoverEffect(HoverEffect.Highlight)
-                .onClick(() => { this.tab = 1; this.batch = item.batchId; this.filter = 0; this.page = 0; });
-            }, (item: DownloadTask) => item.id + ':' + item.updatedAt.toString())
+                .onClick(() => { this.tab = 1; this.batch = ''; this.filter = 0; this.page = 0; });
+            }, (item: DownloadTask) => item.id + ':' + item.status + ':' + item.received.toString() + ':' + item.total.toString() + ':' + item.speedBps.toString())
           }
         }.alignItems(HorizontalAlign.Start).padding(T.padding).width('100%')
           .backgroundColor(this.c().surface).borderRadius(T.radius)
@@ -1573,59 +1619,59 @@ struct Index {
   }
 
   @Builder taskRow(t: DownloadTask) {
-    Column() {
-      Row({ space: 10 }) {
-        Row().width(4).height(46).borderRadius(2).backgroundColor(this.stateColor(t));
-        Column({ space: 4 }) {
-          Text(t.relativePath).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.c().ink)
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-          Row({ space: 8 }) {
-            Text(this.displayState(t)).fontSize(11).fontWeight(FontWeight.Medium)
-              .fontColor(this.stateColor(t)).padding({ left: 6, right: 6, top: 2, bottom: 2 })
-              .backgroundColor(this.stateBg(t)).borderRadius(6);
-            Text((t.total >= 0 ? `${this.percent(t)}% · ${this.formatBytes(t.received)} / ${this.formatBytes(t.total)}` : '大小未知') + (t.status === TaskState.Running && t.speedBps > 0 ? ` · ${this.formatSpeed(t.speedBps)}` : ''))
-              .fontSize(12).fontColor(t.status === TaskState.Running && t.speedBps > 0 ? this.c().accent : this.c().muted)
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
-          }.width('100%').alignItems(VerticalAlign.Center);
-          if (t.error) {
-            Text(t.error).fontSize(12).fontColor(this.c().error).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
-          }
-        }.alignItems(HorizontalAlign.Start).layoutWeight(1);
+    Column({ space: 0 }) {
+      Column({ space: 10 }) {
+        Row({ space: 10 }) {
+          Row().width(4).height(44).borderRadius(2).backgroundColor(this.stateColor(t));
+          Column({ space: 4 }) {
+            Text(t.relativePath).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.c().ink)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+            Row({ space: 8 }) {
+              Text(this.displayState(t)).fontSize(11).fontWeight(FontWeight.Medium)
+                .fontColor(this.stateColor(t)).padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .backgroundColor(this.stateBg(t)).borderRadius(6);
+              Text(this.fileProgressText(t))
+                .fontSize(12).fontColor(t.status === TaskState.Running && t.speedBps > 0 ? this.c().accent : this.c().muted)
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
+            }.width('100%').alignItems(VerticalAlign.Center);
+          }.alignItems(HorizontalAlign.Start).layoutWeight(1);
 
-        if (t.status === TaskState.Completed) {
-          Row({ space: 6 }) {
-            Button('另存').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
-              .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
-              .onClick(() => { this.exportFile(t.id); });
-            Button('删除').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().errorBg).fontColor(this.c().error)
-              .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
-              .onClick(() => { this.deleteFile(t.id); });
+          if (t.status === TaskState.Completed) {
+            Row({ space: 6 }) {
+              Button('另存').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
+                .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+                .onClick(() => { this.exportFile(t.id); });
+              Button('删除').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().errorBg).fontColor(this.c().error)
+                .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+                .onClick(() => { this.deleteFile(t.id); });
+            }
+          } else if (t.status === TaskState.Failed) {
+            Button('重试').fontSize(13).height(38).borderRadius(10).backgroundColor(this.c().error).fontColor(Color.White)
+              .lightBtn(true, this.c().cardBorder, this.c().cardShadow)
+              .onClick(() => { this.retry(t.id); });
+          } else if (t.status === TaskState.Pending || t.status === TaskState.Paused || t.status === TaskState.Running || t.status === TaskState.Waiting) {
+            Button(t.status === TaskState.Paused ? '继续' : '暂停').fontSize(13).height(38).borderRadius(10)
+              .backgroundColor(t.status === TaskState.Paused ? this.c().accent : this.c().surfaceAlt)
+              .fontColor(t.status === TaskState.Paused ? Color.White : this.c().ink)
+              .lightBtn(t.status === TaskState.Paused, this.c().cardBorder, this.c().accentShadow)
+              .onClick(() => { this.toggle(t.id); });
           }
-        } else if (t.status === TaskState.Failed) {
-          Button('重试').fontSize(13).height(38).borderRadius(10).backgroundColor(this.c().error).fontColor(Color.White)
-            .lightBtn(true, this.c().cardBorder, this.c().cardShadow)
-            .onClick(() => { this.retry(t.id); });
-        } else if (t.status === TaskState.Pending || t.status === TaskState.Paused || t.status === TaskState.Running || t.status === TaskState.Waiting) {
-          Button(t.status === TaskState.Paused ? '继续' : '暂停').fontSize(13).height(38).borderRadius(10)
-            .backgroundColor(t.status === TaskState.Paused ? this.c().accent : this.c().surfaceAlt)
-            .fontColor(t.status === TaskState.Paused ? Color.White : this.c().ink)
-            .lightBtn(t.status === TaskState.Paused, this.c().cardBorder, this.c().accentShadow)
-            .onClick(() => { this.toggle(t.id); });
+        }.width('100%').alignItems(VerticalAlign.Center);
+
+        Progress({ value: this.fileProgressValue(t), total: 100, type: ProgressType.Linear })
+          .color(this.stateColor(t))
+          .backgroundColor(this.c().progress)
+          .height(6)
+          .borderRadius(3)
+          .width('100%');
+
+        if (t.error) {
+          Text(t.error).fontSize(12).fontColor(this.c().error).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
       }
       .padding({ left: 12, right: 14, top: 14, bottom: 14 })
       .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .backgroundColor(this.c().surface)
-      .linearGradient({
-        angle: 90,
-        colors: [
-          [t.status === TaskState.Completed ? this.c().successBg : (t.status === TaskState.Failed ? this.c().errorBg : this.c().progress), 0.0],
-          [t.status === TaskState.Completed ? this.c().successBg : (t.status === TaskState.Failed ? this.c().errorBg : this.c().progress), Math.max(0, Math.min(1, this.percent(t) / 100))],
-          [this.c().surface, Math.max(0, Math.min(1, this.percent(t) / 100))],
-          [this.c().surface, 1.0]
-        ]
-      })
+      .alignItems(HorizontalAlign.Start)
       .onClick(() => {
         animateTo({ duration: T.motionFast, curve: Curve.EaseOut }, () => {
           this.peekId = this.peekId === t.id ? '' : t.id;
@@ -1640,10 +1686,17 @@ struct Index {
             Text(`原因：${t.error}`).fontSize(12).fontColor(this.c().error);
           }
         }.alignItems(HorizontalAlign.Start).width('100%')
-          .padding({ left: 24, right: 16, top: 10, bottom: 12 })
-          .backgroundColor(this.c().background);
+          .padding({ left: 20, right: 16, top: 10, bottom: 12 })
+          .backgroundColor(this.c().background)
+          .border({ width: { top: 1 }, color: this.c().line });
       }
-    }.width('100%').border({ width: { bottom: 1 }, color: this.c().line })
+    }
+    .width('100%')
+    .backgroundColor(this.c().surface)
+    .borderRadius(T.radiusMd)
+    .clip(true)
+    .border({ width: 1, color: this.c().cardBorder })
+    .shadow({ radius: 14, color: this.c().cardShadow, offsetX: 0, offsetY: 4 })
   }
 
   @Builder fileRow(t: DownloadTask) {
@@ -1736,36 +1789,47 @@ struct Index {
       if (this.tab === 1) {
         Column({ space: 10 }) {
           Row({ space: 8 }) {
-            Text(`${batchPercent(this.stats)}%`).fontSize(26).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
+            ForEach(['全部', '未完成', '完成', '失败'], (label: string, index: number) => {
+              Button(label).fontSize(12).height(34).borderRadius(999)
+                .backgroundColor(this.filter === index ? this.c().primaryBtn : this.c().background)
+                .fontColor(this.filter === index ? this.c().primaryBtnInk : this.c().ink)
+                .lightBtn(this.filter === index, this.c().cardBorder, this.c().cardShadow)
+                .onClick(() => {
+                  animateTo({ duration: T.motionFast, curve: Curve.EaseOut }, () => {
+                    this.filter = index;
+                    this.page = 0;
+                  });
+                });
+            }, (label: string) => label);
+            Blank();
             if (this.stats.active > 0) {
-              Text(`↓ ${this.formatSpeed(this.totalSpeed)}`).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
+              Text(`↓ ${this.formatSpeed(this.totalSpeed)}`).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
                 .padding({ left: 8, right: 8, top: 3, bottom: 3 }).backgroundColor(this.c().progress).borderRadius(999);
             }
-            Blank()
             Text(`${this.stats.completed}/${this.stats.total} 完成 · ${this.stats.active} 进行中 · ${this.stats.failed} 失败`)
-              .fontSize(12).fontColor(this.c().muted);
-          }.width('100%').alignItems(VerticalAlign.Bottom);
-          Progress({ value: batchPercent(this.stats), total: 100, type: ProgressType.Linear })
-            .color(this.c().accent).backgroundColor(this.c().progress).height(6).borderRadius(3);
-          if (this.batch !== '') {
-            Row({ space: 8 }) {
-              ForEach(['全部', '未完成', '完成', '失败'], (label: string, index: number) => {
-                Button(label).fontSize(12).height(34).borderRadius(999)
-                  .backgroundColor(this.filter === index ? this.c().primaryBtn : this.c().background)
-                  .fontColor(this.filter === index ? this.c().primaryBtnInk : this.c().ink)
-                  .lightBtn(this.filter === index, this.c().cardBorder, this.c().cardShadow)
-                  .onClick(() => {
-                    animateTo({ duration: T.motionFast, curve: Curve.EaseOut }, () => {
-                      this.filter = index;
-                      this.page = 0;
-                    });
-                  });
-              }, (label: string) => label)
-            }.width('100%').padding({ top: 2 });
+              .fontSize(12).fontColor(this.c().muted).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          }.width('100%').alignItems(VerticalAlign.Center);
+
+          if (this.batches.length > 1) {
+            Scroll() {
+              Row({ space: 6 }) {
+                Button('全部批次').fontSize(11).height(28).borderRadius(999)
+                  .backgroundColor(this.batch === '' ? this.c().accent : this.c().background)
+                  .fontColor(this.batch === '' ? Color.White : this.c().muted)
+                  .onClick(() => { this.batch = ''; this.page = 0; });
+                ForEach(this.batches.slice(0, 15), (b: BatchSummary) => {
+                  Button(`${b.title} (${b.stats.total})`).fontSize(11).height(28).borderRadius(999)
+                    .backgroundColor(this.batch === b.id ? this.c().accent : this.c().background)
+                    .fontColor(this.batch === b.id ? Color.White : this.c().muted)
+                    .onClick(() => { this.batch = b.id; this.page = 0; });
+                }, (b: BatchSummary) => b.id + ':' + b.stats.total.toString());
+              }
+            }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
+              .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
           }
-        }.padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radius)
+        }.padding(14).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
           .border({ width: 1, color: this.c().cardBorder })
-          .shadow({ radius: 20, color: this.c().cardShadow, offsetX: 0, offsetY: 6 });
+          .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
       } else {
         // 文件页：存储位置 + 已下载/下载历史切换
         Column({ space: 10 }) {
@@ -1800,43 +1864,7 @@ struct Index {
           .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
       }
 
-      if (this.tab === 1 && this.batch === '') {
-        if (this.batches.length === 0) {
-          Column({ space: 12 }) {
-            Text('还没有下载批次').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
-            Text('在首页粘贴链接即可创建独立下载批次。').fontSize(13).fontColor(this.c().muted);
-            Button('去新建下载').height(44).borderRadius(T.radiusSm).backgroundColor(this.c().primaryBtn).fontColor(this.c().primaryBtnInk)
-              .lightBtn(true, this.c().cardBorder, this.c().cardShadow)
-              .onClick(() => { this.tab = 0; });
-          }.alignItems(HorizontalAlign.Center).justifyContent(FlexAlign.Center)
-            .width('100%').layoutWeight(1).backgroundColor(this.c().surface).borderRadius(T.radius)
-            .border({ width: 1, color: this.c().cardBorder });
-        } else {
-          List({ space: 10 }) {
-            ForEach(this.batches.slice(this.page * 50, (this.page + 1) * 50), (item: BatchSummary) => {
-              ListItem() {
-                Column({ space: 10 }) {
-                  Row() {
-                    Text(item.title).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink)
-                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
-                    Text(`${batchPercent(item.stats)}%`).fontSize(13).fontWeight(FontWeight.Medium)
-                      .fontColor(item.stats.failed > 0 ? this.c().error : (item.stats.completed === item.stats.total ? this.c().success : this.c().accent));
-                  }.width('100%');
-                  Text(`批次 ${item.id.slice(0, 8)} · ${item.stats.completed}/${item.stats.total} 已完成 · ${item.stats.failed} 失败`)
-                    .fontSize(12).fontColor(this.c().muted);
-                  Progress({ value: batchPercent(item.stats), total: 100, type: ProgressType.Linear })
-                    .color(item.stats.failed > 0 ? this.c().error : this.c().accent).backgroundColor(this.c().progress).height(5);
-                }.alignItems(HorizontalAlign.Start).padding(16).width('100%')
-                  .backgroundColor(this.c().surface).borderRadius(T.radiusMd)
-                  .border({ width: 1, color: this.c().cardBorder })
-                  .shadow({ radius: 14, color: this.c().cardShadow, offsetX: 0, offsetY: 4 })
-                  .onClick(() => { this.batch = item.id; this.filter = 0; this.page = 0; });
-              }
-            }, (item: BatchSummary) => item.id + ':' + item.stats.completed + ':' + item.stats.failed + ':' + item.stats.active + ':' + item.stats.total)
-          }.layoutWeight(1).width('100%').edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
-          this.pagination(this.batches.length);
-        }
-      } else if (this.tab === 2 && this.fileSubTab === 1) {
+      if (this.tab === 2 && this.fileSubTab === 1) {
         if (this.historyList.length === 0) {
           Column({ space: 10 }) {
             Text('暂无下载历史').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
@@ -1869,11 +1897,11 @@ struct Index {
         }.layoutWeight(1).width('100%').edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
         this.pagination(this.visible().length);
       } else {
-        List({ space: 0 }) {
+        List({ space: 10 }) {
           ForEach(this.visible().slice(this.page * 50, (this.page + 1) * 50), (task: DownloadTask) => {
             ListItem() { this.taskRow(task); }
-          }, (task: DownloadTask) => task.id + ':' + task.updatedAt.toString() + ':' + (this.peekId === task.id ? '1' : '0'))
-        }.layoutWeight(1).width('100%').borderRadius(T.radiusMd).clip(true).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
+          }, (task: DownloadTask) => task.id + ':' + task.status + ':' + task.received.toString() + ':' + task.total.toString() + ':' + task.speedBps.toString() + ':' + task.error + ':' + (this.peekId === task.id ? '1' : '0'))
+        }.layoutWeight(1).width('100%').edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
         this.pagination(this.visible().length);
       }
     }.alignItems(HorizontalAlign.Start).padding(this.wide ? T.padding : 16).width('100%').layoutWeight(1)

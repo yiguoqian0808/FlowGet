@@ -309,9 +309,13 @@ export class DownloadService {
             break;
           }
           t.status = t.engineId ? TaskState.Unknown : TaskState.Failed;
-          t.error = (t.provider === 'quark-guest' || t.provider === 'uc-guest' || t.provider === 'baidu')
-            ? '网盘取链或下载启动失败：可能需要重新解析、登录或受服务端限制'
-            : '创建或启动下载失败，请检查网络及存储';
+          if (msg) {
+            t.error = msg;
+          } else {
+            t.error = (t.provider === 'quark-guest' || t.provider === 'uc-guest' || t.provider === 'baidu')
+              ? '网盘取链或下载启动失败：可能需要重新解析、登录或受服务端限制'
+              : '创建或启动下载失败，请检查网络及存储';
+          }
           await this.save(t);
         }
       }
