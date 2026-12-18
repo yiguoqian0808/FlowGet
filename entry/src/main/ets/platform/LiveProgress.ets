@@ -1,3 +1,4 @@
+import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { liveViewManager } from '@kit.LiveViewKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -117,6 +118,19 @@ export class LiveProgress {
   private context: common.UIAbilityContext;
   private pref: preferences.Preferences | undefined = undefined;
   private enabled: boolean = true;
+  private transferCard: backgroundTaskManager.ContinuousTaskNotification | undefined = undefined;
+  private transferBlocked: boolean = false;
+  private transferListening: boolean = false;
+  private transferUpdatedAt: number = 0;
+  private transferSignature: string = '';
+  private transferWarning: string = '';
+  private onTransferCancel = (info: backgroundTaskManager.ContinuousTaskCancelInfo): void => {
+    if (this.transferCard && this.transferCard.continuousTaskId === info.id) {
+      this.transferCard = undefined;
+      this.transferBlocked = true;
+      this.transferWarning = '系统已停止后台进度通知';
+    }
+  };
   private liveViewUnavailable: boolean = false;
   private liveViewRunning: boolean = false;
   private liveSequence: number = 0;
@@ -174,6 +188,8 @@ export class LiveProgress {
   statusText(): string {
     if (!this.enabled) return '已关闭';
     const permPart = this.notifyAuthorized ? '系统通知已授权' : '系统通知未授权（请点下方测试通知触发授权）';
+    if (this.transferCard) return '系统下载进度通知运行中';
+    if (this.transferWarning) return this.transferWarning + ' · ' + permPart;
     const errPart = this.lastNotifyError ? ` · 最近异常：${this.lastNotifyError}` : '';
     if (this.liveViewRunning) return `实况窗运行中 · ${permPart}${errPart}`;
     if (!this.liveViewUnavailable) return `已开启（优先实况窗，自动降级通知栏）· ${permPart}${errPart}`;
@@ -556,9 +572,87 @@ export class LiveProgress {
     }
   }
 
+  // API 12+ 系统数据传输通知只能更新系统返回的 ID，不创建或操作下载任务。
+  private async releaseTransferCard(): Promise<void> {
+    if (this.transferListening) {
+      try { backgroundTaskManager.off('continuousTaskCancel', this.onTransferCancel); } catch (_) {}
+      this.transferListening = false;
+    }
+    this.transferSignature = '';
+    this.transferUpdatedAt = 0;
+    if (!this.transferCard) return;
+    this.transferCard = undefined;
+    try { await backgroundTaskManager.stopBackgroundRunning(this.context); } catch (_) {
+      this.transferWarning = '系统下载进度通知释放失败';
+    }
+  }
+
+  private async updateTransferCard(state: AggregateState): Promise<boolean> {
+    if (this.transferBlocked) return false;
+    try {
+      if (!this.transferCard) {
+        const agent = await this.ensureWantAgent();
+        if (!agent || !this.enabled) return false;
+        this.transferCard = await backgroundTaskManager.startBackgroundRunning(this.context, ['dataTransfer'], agent);
+        if (!this.enabled) {
+          await this.releaseTransferCard();
+          return false;
+        }
+        try {
+          backgroundTaskManager.on('continuousTaskCancel', this.onTransferCancel);
+          this.transferListening = true;
+        } catch (_) { /* The next publish also detects a revoked card. */ }
+      }
+      const now = Date.now();
+      const signature = state.title + '|' + state.detail;
+      if (this.transferSignature && (now - this.transferUpdatedAt < 1500 ||
+        (signature === this.transferSignature && now - this.transferUpdatedAt < 30000))) return true;
+      const request: notificationManager.NotificationRequest = {
+        id: this.transferCard.notificationId,
+        notificationSlotType: notificationManager.SlotType.LIVE_VIEW,
+        isAlertOnce: true,
+        content: {
+          notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_SYSTEM_LIVE_VIEW,
+          systemLiveView: { typeCode: 8, title: state.title, text: state.detail }
+        },
+        template: {
+          name: 'downloadTemplate',
+          data: { 'title': state.title, 'fileName': state.detail, 'progressValue': state.percent }
+        }
+      };
+      await notificationManager.publish(request);
+      this.transferSignature = signature;
+      this.transferUpdatedAt = now;
+      return true;
+    } catch (e) {
+      this.transferBlocked = true;
+      this.transferWarning = '系统后台进度不可用，已降级（' + (e as BusinessError).code + '）';
+      await this.releaseTransferCard();
+      return false;
+    }
+  }
+
   /** 由 DownloadService.tick() 调用，按当前任务队列同步单聚合实况进度。 */
   async sync(tasks: DownloadTask[], totalSpeedBps: number = 0): Promise<void> {
     if (!this.enabled) return;
+    // 只为非托管分片传输申请系统卡片，排除旧任务，避免历史总量压低进度变化。
+    const running = tasks.filter((t: DownloadTask) => t.status === TaskState.Running);
+    const needsCard = running.some((t: DownloadTask) => t.engineId.startsWith('rcp:'));
+    if (needsCard) {
+      const current = computeAggregate(running, totalSpeedBps);
+      if (await this.updateTransferCard(current)) {
+        if (this.liveViewRunning || this.notifyShowing) {
+          await this.stopLiveViewIfRunning(current, false);
+          await this.finishFallbackNotification(0, false);
+        }
+        return;
+      }
+      if (!this.enabled) return;
+    } else {
+      this.transferBlocked = false;
+      this.transferWarning = '';
+      await this.releaseTransferCard();
+    }
     const state = computeAggregate(tasks, totalSpeedBps);
     if (!state.active) {
       const wasActive = this.liveViewRunning || this.notifyShowing;
@@ -579,6 +673,9 @@ export class LiveProgress {
   }
 
   async dismissAll(): Promise<void> {
+    this.transferBlocked = false;
+    this.transferWarning = '';
+    await this.releaseTransferCard();
     const empty = new AggregateState();
     await this.stopLiveViewIfRunning(empty, false);
     if (this.notifyShowing) {
