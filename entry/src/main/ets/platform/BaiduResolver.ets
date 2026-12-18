@@ -47,7 +47,41 @@ function extractBaiduSurl(url: string): string {
   return '';
 }
 
-class BdVerifyReply { errno: number = -1; randsk: string = ''; }
+function withBaiduBdclnd(cookie: string, encodedSekey: string): string {
+  if (!encodedSekey) return cookie;
+  const cleaned = cookie
+    .split(';')
+    .map((p: string) => p.trim())
+    .filter((p: string) => p.length > 0 && !p.startsWith('BDCLND='))
+    .join('; ');
+  return cleaned ? cleaned + '; BDCLND=' + encodedSekey : 'BDCLND=' + encodedSekey;
+}
+
+function pickBaiduMsg(showMsg?: string, errMsg?: string, errmsg?: string): string {
+  const candidates: (string | undefined)[] = [showMsg, errMsg, errmsg];
+  for (const c of candidates) {
+    if (c && c.trim() && c.trim() !== 'null') return c.trim();
+  }
+  return '';
+}
+
+function formatBaiduErrno(prefix: string, errno: number, serverMsg: string): string {
+  if (serverMsg) {
+    return prefix + '：' + serverMsg + '（errno ' + errno.toString() + '）';
+  }
+  if (errno === -21 || errno === -7) {
+    return prefix + '：该分享已被取消或已失效（errno ' + errno.toString() + '）';
+  }
+  if (errno === -9) {
+    return prefix + '：提取码错误或文件不存在（errno ' + errno.toString() + '）';
+  }
+  if (errno === -6) {
+    return prefix + '：登录态已失效，请在「账号」页重新登录百度网盘（errno -6）';
+  }
+  return prefix + '（errno ' + errno.toString() + '）';
+}
+
+class BdVerifyReply { errno: number = -1; randsk: string = ''; err_msg: string = ''; errmsg: string = ''; show_msg: string = ''; }
 class BdShareFileItem {
   fs_id: string = '';
   server_filename: string = '';
@@ -59,6 +93,9 @@ class BdShareListReply {
   errno: number = -1;
   share_id: string = '';
   uk: string = '';
+  show_msg: string = '';
+  err_msg: string = '';
+  errmsg: string = '';
   list: BdShareFileItem[] = [];
 }
 class BdTemplateResult { bdstoken: string = ''; }
@@ -184,16 +221,15 @@ class BaiduSession implements CloudProvider {
     const url = 'https://pan.baidu.com/rest/2.0/xpan/share?method=list&shorturl=' +
       encodeURIComponent(this.surl) + '&page=' + page.toString() + '&num=100&root=' +
       (isRoot ? '1' : '0') + '&dir=' + encodeURIComponent(dir) + sekeyPart;
-    const authCookie = (encodedSekey && !cookie.includes('BDCLND='))
-      ? (cookie ? cookie + '; BDCLND=' + encodedSekey : 'BDCLND=' + encodedSekey)
-      : cookie;
+    const authCookie = withBaiduBdclnd(cookie, encodedSekey);
     const text = await requestJson(url, authCookie, 'https://pan.baidu.com/s/1' + this.surl, BAIDU_UA_WEB);
     const reply = JSON.parse(text) as BdShareListReply;
     if (reply.errno !== 0) {
-      if (!this.sekey) {
+      const serverMsg = pickBaiduMsg(reply.show_msg, reply.err_msg, reply.errmsg);
+      if (!this.sekey && !serverMsg && reply.errno !== -21 && reply.errno !== -7) {
         throw new Error(reply.errno === -6 ? '百度网盘需要提取码或登录态，请先在「账号」页登录百度网盘' : '百度网盘该分享需要提取码');
       }
-      throw new Error('百度网盘获取文件列表失败（errno ' + reply.errno.toString() + '）');
+      throw new Error(formatBaiduErrno('百度网盘获取文件列表失败', reply.errno, serverMsg));
     }
     if (reply.share_id) this.shareId = String(reply.share_id);
     if (reply.uk) this.uk = String(reply.uk);
@@ -225,7 +261,7 @@ class BaiduSession implements CloudProvider {
     const bdstoken = await getBdstoken(cookie);
     const dirPath = await ensureBaiduTempDir(cookie, bdstoken);
     const encodedSekey = this.sekey ? encodeURIComponent(this.sekey) : '';
-    const authCookie = (encodedSekey && !cookie.includes('BDCLND=')) ? cookie + '; BDCLND=' + encodedSekey : cookie;
+    const authCookie = withBaiduBdclnd(cookie, encodedSekey);
     const transferUrl = 'https://pan.baidu.com/share/transfer?shareid=' + encodeURIComponent(this.shareId) +
       '&from=' + encodeURIComponent(this.uk) + '&channel=chunlei&sekey=' + encodedSekey +
       '&ondup=newcopy&web=1&app_id=' + BAIDU_APP_ID + '&bdstoken=' + encodeURIComponent(bdstoken) + '&clienttype=0';
@@ -275,7 +311,8 @@ export async function resolveBaidu(input: LinkInput): Promise<TransferSpec[]> {
     const body = 'pwd=' + encodeURIComponent(pwd) + '&vcode_str=&vcode=';
     const reply = JSON.parse(await requestJson(verifyUrl, cookie, 'https://pan.baidu.com/s/1' + surl, BAIDU_UA_WEB, body)) as BdVerifyReply;
     if (reply.errno !== 0 || !reply.randsk) {
-      throw new Error('百度网盘提取码校验失败（errno ' + reply.errno.toString() + '）');
+      const serverMsg = pickBaiduMsg(reply.show_msg, reply.err_msg, reply.errmsg);
+      throw new Error(formatBaiduErrno('百度网盘提取码校验失败', reply.errno, serverMsg));
     }
     sekey = normalizeBaiduSekey(reply.randsk);
   }
