@@ -52,7 +52,7 @@ export class DownloadService {
   private live: LiveProgress;
   private settingsPref: preferences.Preferences | undefined = undefined;
   private maxConcurrency: number = 3;
-  private speedSamples: Map<string, SpeedSample> = new Map<string, SpeedSample>();
+  private speedSamples: Map<string, SpeedSample[]> = new Map<string, SpeedSample[]>();
   private tasks: DownloadTask[] = [];
   private historyRows: HistoryEntry[] = [];
   private locked: boolean = false;
@@ -244,14 +244,22 @@ export class DownloadService {
           t.status = p.status;
           t.error = p.error;
           if (p.status === TaskState.Running) {
-            const prev = this.speedSamples.get(t.id);
-            if (prev && now > prev.at) {
-              const dt = (now - prev.at) / 1000;
-              const delta = Math.max(0, t.received - prev.bytes);
-              const instant = Math.floor(delta / dt);
-              t.speedBps = t.speedBps > 0 ? Math.floor(t.speedBps * 0.4 + instant * 0.6) : instant;
+            let win = this.speedSamples.get(t.id);
+            if (!win) {
+              win = [];
+              this.speedSamples.set(t.id, win);
             }
-            this.speedSamples.set(t.id, new SpeedSample(t.received, now));
+            win.push(new SpeedSample(t.received, now));
+            // 保留最近 5 秒采样窗口，避免多分片按整片落盘时速度显示出现锯齿抖动。
+            while (win.length > 2 && now - win[0].at > 5000) {
+              win.shift();
+            }
+            const oldest = win[0];
+            if (oldest && now - oldest.at >= 400) {
+              const dt = (now - oldest.at) / 1000;
+              const delta = Math.max(0, t.received - oldest.bytes);
+              t.speedBps = Math.floor(delta / dt);
+            }
           } else {
             t.speedBps = 0;
             this.speedSamples.delete(t.id);
