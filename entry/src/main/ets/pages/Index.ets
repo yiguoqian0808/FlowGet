@@ -1016,6 +1016,12 @@ struct Index {
     this.setNotice(msg, msg.includes('失败') || msg.includes('未开启') || msg.includes('拒绝'));
   }
 
+  private async checkLiveView(): Promise<void> {
+    if (!this.service) return;
+    const message = await this.service.checkLiveView();
+    this.setNotice(message, message.includes('失败') || message.includes('未开启') || message.includes('未认可'));
+  }
+
   private async openNotifySettings(): Promise<void> {
     if (!this.service) return;
     const msg = await this.service.openNotificationSettings();
@@ -2503,12 +2509,23 @@ struct Index {
               onTap: () => { this.toggleLiveProgress(); }
             }).margin({ right: 8, bottom: 8 });
             LiquidButton({
-              label: '测试通知',
+              label: '检查实况窗',
               bgColor: this.c().accent,
               fgColor: '#FFFFFF',
               rimColor: this.c().cardBorder,
               shadowColor: this.c().accentShadow,
               primary: true,
+              btnHeight: 38,
+              btnRadius: 10,
+              fontSize: 13,
+              onTap: () => { this.checkLiveView(); }
+            }).margin({ right: 8, bottom: 8 });
+            LiquidButton({
+              label: '测试横幅',
+              bgColor: this.c().surfaceAlt,
+              fgColor: this.c().ink,
+              rimColor: this.c().cardBorder,
+              shadowColor: this.c().cardShadow,
               btnHeight: 38,
               btnRadius: 10,
               fontSize: 13,

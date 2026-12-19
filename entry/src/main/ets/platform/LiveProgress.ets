@@ -1,7 +1,8 @@
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { liveViewManager } from '@kit.LiveViewKit';
 import { notificationManager } from '@kit.NotificationKit';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common, wantAgent, WantAgent } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { DownloadTask } from '../core/Models';
@@ -12,6 +13,19 @@ const NOTIFY_PROGRESS_ID: number = 202602;
 const NOTIFY_DONE_ID: number = 202603;
 const NOTIFY_FILE_BASE_ID: number = 202610;
 const PREF_NAME: string = 'flowget_live_progress';
+
+function liveError(code: number): string {
+  switch (code) {
+    case 401: return '系统拒绝了实况窗参数（401）';
+    case 1003500004: return '系统实况窗未开启（1003500004）';
+    case 1003500005: return '系统未认可本次实况窗权益（1003500005），请核对 PROGRESS 测试授权范围';
+    case 1003500007: return '无法连接实况窗服务器（1003500007）';
+    case 1003500008: return '系统限制实况窗刷新频率（1003500008）';
+    case 1003500009: return '系统中没有这张实况窗（1003500009）';
+    case 1003500010: return '实况窗已结束（1003500010）';
+    default: return `实况窗调用失败（${code}）`;
+  }
+}
 
 function baseFileName(relativePath: string): string {
   const idx = relativePath.lastIndexOf('/');
@@ -55,6 +69,8 @@ export class LiveProgress {
   };
   private liveSupported: boolean = false;
   private liveWarning: string = '';
+  private lastLiveResult: string = '';
+  private simpleCapsule: boolean = false;
   private retryLiveAt: number = 0;
   private liveViewRunning: boolean = false;
   private liveSequence: number = 0;
@@ -104,12 +120,38 @@ export class LiveProgress {
 
   statusText(): string {
     if (!this.enabled) return '已关闭';
-    const channel = this.liveViewRunning ? '实况窗运行中' :
+    const channel = this.liveViewRunning ? '实况窗已提交' :
       (this.transferCard ? '系统下载进度' : (this.notifyShowing ? '通知栏进度' : '等待下载'));
-    const warning = this.liveWarning || (!this.liveSupported ? '设备不支持实况窗' : '');
+    const warning = this.liveWarning || (!this.liveSupported ? '设备未声明实况窗能力' : this.lastLiveResult);
     const permission = this.notifyAuthorized ? '' : '请在系统设置中允许通知';
     return [channel, warning, this.transferWarning, this.lastNotifyError || permission]
       .filter((part: string) => part.length > 0).join(' · ');
+  }
+
+  // 只记录接口阶段和结果。不得把文件名、链接、WantAgent 或系统返回的原始消息写入日志。
+  private recordLiveResult(result: string): void {
+    if (result === this.lastLiveResult) return;
+    this.lastLiveResult = result;
+    hilog.info(0x0000, 'FlowGetLive', '%{public}s', result);
+  }
+
+  async checkLiveView(): Promise<string> {
+    if (!this.enabled) return '请先开启应用内的实况窗与完成通知';
+    if (!this.liveSupported) return '设备未声明实况窗能力';
+    try {
+      if (!await liveViewManager.isLiveViewEnabled()) {
+        return '系统实况窗未开启，请在系统通知设置中检查 FlowGet 的实况窗开关';
+      }
+      if (!this.liveViewRunning) {
+        return this.lastLiveResult ? '实况窗开关已开 · ' + this.lastLiveResult :
+          '实况窗开关已开，需在实际下载时确认进度场景权益';
+      }
+      const view = await liveViewManager.getActiveLiveView(LIVE_VIEW_ID);
+      const present = view.liveViewData.capsule?.status === 1;
+      return present ? '系统记录的胶囊状态为显示中，请切到桌面查看' : '实况窗已创建，但系统未返回活动胶囊';
+    } catch (e) {
+      return liveError((e as BusinessError).code);
+    }
   }
 
   private resetLiveRetry(): void {
@@ -221,6 +263,41 @@ export class LiveProgress {
     }
   }
 
+  private buildCapsule(state: AggregateState, ending: boolean): liveViewManager.TextCapsule | liveViewManager.ProgressCapsule {
+    const status = ending ? -1 : 1;
+    if (this.simpleCapsule) {
+      const minimal: liveViewManager.TextCapsule = {
+        type: liveViewManager.CapsuleType.CAPSULE_TYPE_TEXT,
+        status: status,
+        title: state.badge.endsWith('%') ? '下载 ' + state.badge : state.capsule
+      };
+      return minimal;
+    }
+    if (!ending && !state.indeterminate && state.badge.endsWith('%')) {
+      const progress: liveViewManager.ProgressCapsule = {
+        type: liveViewManager.CapsuleType.CAPSULE_TYPE_PROGRESS,
+        status: status,
+        icon: 'live_capsule.png',
+        backgroundColor: '#FF1C263B',
+        max: 100,
+        progress: state.percent,
+        indeterminate: true, // SDK 此处的 true 表示按百分比展示。
+        content: '下载中'
+      };
+      return progress;
+    }
+    const text: liveViewManager.TextCapsule = {
+      type: liveViewManager.CapsuleType.CAPSULE_TYPE_TEXT,
+      status: status,
+      icon: 'live_capsule.png',
+      backgroundColor: state.allCompleted ? '#FF107751' : '#FF1C263B',
+      title: state.capsule,
+      isContentDisplayed: state.badge !== state.capsule
+    };
+    if (text.isContentDisplayed) text.content = state.badge;
+    return text;
+  }
+
   private async buildLiveViewPayload(state: AggregateState, ending: boolean): Promise<liveViewManager.LiveView> {
     const completed = ending && state.allCompleted;
     const agent = await this.ensureWantAgent(completed ? 2 : 1);
@@ -234,26 +311,20 @@ export class LiveProgress {
       lineType: liveViewManager.LineType.LINE_TYPE_THICK_SOLID_LINE,
       nodeIcons: ['live_node.png', 'live_node.png']
     };
-    const capsule: liveViewManager.TextCapsule = {
-      type: liveViewManager.CapsuleType.CAPSULE_TYPE_TEXT,
-      status: ending ? -1 : 1,
-      icon: 'live_capsule.png',
-      backgroundColor: completed ? '#FF107751' : '#FF1C263B',
-      title: state.capsule,
-      content: state.badge === state.capsule ? undefined : state.badge,
-      isContentDisplayed: state.badge !== state.capsule
-    };
+    const capsule = this.buildCapsule(state, ending);
     const primary: liveViewManager.PrimaryData = {
       title: state.title,
       content: [{ text: state.detail }],
-      extensionData: {
+      keepTime: completed ? 6 : 0
+    };
+    if (agent) primary.clickAction = agent;
+    if (!this.simpleCapsule) {
+      primary.extensionData = {
         type: liveViewManager.ExtensionType.EXTENSION_TYPE_CAPSULE_TEXT,
         text: completed ? '已完成' : state.badge
-      },
-      keepTime: completed ? 6 : 0,
-      clickAction: agent,
-      layoutData: progressLayout
-    };
+      };
+      primary.layoutData = progressLayout;
+    }
     const view: liveViewManager.LiveView = {
       id: LIVE_VIEW_ID,
       event: 'PROGRESS',
@@ -261,6 +332,11 @@ export class LiveProgress {
       isMute: true,
       liveViewData: { primary: primary, capsule: capsule }
     };
+    if (!this.simpleCapsule && deviceInfo.sdkApiVersion >= 26) {
+      if (deviceInfo.apiAvailable('26.0.0')) {
+        view.subEvent = 'DOWNLOAD';
+      }
+    }
     return view;
   }
 
@@ -268,9 +344,11 @@ export class LiveProgress {
     const now = Date.now();
     if (!this.liveSupported || now < this.retryLiveAt) return this.liveViewRunning;
     if (this.liveViewRunning && !this.liveThrottle.due(state, now, true)) return true;
+    const phase = this.liveViewRunning ? '更新' : '创建';
     try {
       if (!this.liveViewRunning && !await liveViewManager.isLiveViewEnabled()) {
-        this.liveWarning = '系统实况窗未开启';
+        this.recordLiveResult('系统实况窗未开启，请检查系统通知设置');
+        this.liveWarning = '';
         this.retryLiveAt = now + 60000;
         return false;
       }
@@ -280,13 +358,30 @@ export class LiveProgress {
         await liveViewManager.startLiveView(payload);
       this.liveViewRunning = true;
       this.liveThrottle.mark(state, now);
-      this.liveWarning = result.resultCode === 0 ? '' : `实况窗部分内容未显示（${result.resultCode}）`;
+      this.liveWarning = '';
+      if (result.resultCode === 4 && !this.simpleCapsule) {
+        this.simpleCapsule = true;
+        this.liveThrottle.reset();
+        this.retryLiveAt = now + 12000;
+        this.recordLiveResult('系统未能显示胶囊（4），下次刷新将使用简版');
+      } else if (result.resultCode !== 0) {
+        this.recordLiveResult(`实况窗${phase}部分失败（${result.resultCode}）`);
+      } else {
+        this.recordLiveResult(this.simpleCapsule ? '最近一次简版实况窗提交成功' : '最近一次实况窗提交成功');
+      }
       return true;
     } catch (e) {
       const code = (e as BusinessError).code;
+      this.recordLiveResult(phase + ' · ' + liveError(code));
+      if (code === 401 && !this.simpleCapsule) {
+        // 下一次轮询只重试一次基础模板，保留相同的业务场景、权益校验和实况窗 ID。
+        this.simpleCapsule = true;
+        this.retryLiveAt = now + 1000;
+        this.liveThrottle.reset();
+        return this.liveViewRunning;
+      }
       if (code === 1003500008) {
         this.retryLiveAt = now + 12000;
-        this.liveWarning = '系统限制刷新频率';
         return this.liveViewRunning;
       }
       if (code === 1003500006 || code === 1003500011) {
@@ -308,7 +403,6 @@ export class LiveProgress {
       } else if (this.liveViewRunning) {
         await this.stopLiveViewIfRunning(new AggregateState());
       }
-      this.liveWarning = code === 1003500005 ? '未开通进度实况窗权益' : `实况窗不可用（${code}）`;
       // 权益未开通、用户已划掉或参数错误时，本轮不反复创建。
       this.retryLiveAt = code === 401 || code === 1003500005 || code === 1003500009 || code === 1003500010 ?
         Number.MAX_SAFE_INTEGER : now + 60000;
@@ -558,6 +652,7 @@ export class LiveProgress {
     if (!state.active) {
       this.resetLiveRetry();
       await this.stopLiveViewIfRunning(state);
+      this.simpleCapsule = false;
       await this.cancelFallback();
       return;
     }
@@ -583,6 +678,7 @@ export class LiveProgress {
     this.transferWarning = '';
     await this.releaseTransferCard();
     await this.stopLiveViewIfRunning(new AggregateState());
+    this.simpleCapsule = false;
     await this.cancelFallback();
   }
 }

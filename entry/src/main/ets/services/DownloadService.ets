@@ -113,6 +113,10 @@ export class DownloadService {
     return await this.live.sendTestNotification();
   }
 
+  async checkLiveView(): Promise<string> {
+    return await this.live.checkLiveView();
+  }
+
   async openNotificationSettings(): Promise<string> {
     return await this.live.openSystemNotificationSettings();
   }

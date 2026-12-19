@@ -17,7 +17,7 @@ function load(name, modules, clock) {
   return exports;
 }
 
-async function setup() {
+async function setup(apiVersion = 26) {
   let time = 0, bytes = 0;
   const timers = new Map();
   const clock = {
@@ -31,7 +31,7 @@ async function setup() {
     isLiveViewEnabled: async () => true,
     startLiveView: record(started), updateLiveView: record(updated), stopLiveView: record(stopped),
     LayoutType: { LAYOUT_TYPE_PROGRESS: 3, LAYOUT_TYPE_DEFAULT: -1 },
-    IndicatorType: {}, LineType: {}, CapsuleType: {}, ExtensionType: {}
+    IndicatorType: {}, LineType: {}, CapsuleType: { CAPSULE_TYPE_PROGRESS: 3, CAPSULE_TYPE_TEXT: 1 }, ExtensionType: {}
   };
   const notification = {
     SlotType: {}, ContentType: {}, isNotificationEnabled: async () => true, addSlot: async () => {},
@@ -47,6 +47,9 @@ async function setup() {
   }, clock);
   const { LiveProgress } = load('platform/LiveProgress', {
     '../core/DownloadProgress': progress,
+    '@kit.BasicServicesKit': { deviceInfo: { sdkApiVersion: apiVersion,
+      apiAvailable: apiVersion >= 26 ? version => version === '26.0.0' : undefined } },
+    '@kit.PerformanceAnalysisKit': { hilog: { info: () => {} } },
     '@kit.LiveViewKit': { liveViewManager: live },
     '@kit.NotificationKit': { notificationManager: notification },
     '@kit.BackgroundTasksKit': { backgroundTaskManager: background },
@@ -76,7 +79,13 @@ async function main() {
   await a.send(2000, 11);
   assert.deepEqual(a.published.map(n => n.id), [17, 17, 17]);
   assert.equal(a.started[0].event, 'PROGRESS');
-  assert.deepEqual(a.updated.map(n => n.liveViewData.capsule.content), ['11%']);
+  assert.equal(a.started[0].subEvent, 'DOWNLOAD');
+  assert.deepEqual(a.updated.map(n => n.liveViewData.capsule.progress), [11]);
+  assert.equal(a.updated[0].liveViewData.capsule.type, 3);
+  assert.equal(a.updated[0].liveViewData.capsule.max, 100);
+  assert.equal(a.updated[0].liveViewData.capsule.indeterminate, true);
+  a.live.getActiveLiveView = async () => a.updated[0];
+  assert.match(await a.controller.checkLiveView(), /显示中/);
   a.task.status = 'completed';
   await a.send(3000, 100);
   assert.equal(a.released.length, 1);
@@ -95,6 +104,9 @@ async function main() {
   b.task.status = 'paused';
   await b.send(2000, 4);
   assert.deepEqual(b.cancelled, [202602]);
+  await b.controller.refreshPermissionState();
+  assert.match(b.controller.statusText(), /1003500005/);
+  assert.match(await b.controller.checkLiveView(), /1003500005/);
   console.log('PASS entitlement denial, managed fallback and pause');
 
   const c = await setup();
@@ -106,7 +118,7 @@ async function main() {
   c.send(3000, 40);
   resume({ resultCode: 0 });
   await c.controller.publishing;
-  assert.deepEqual(c.updated.map(n => n.liveViewData.capsule.content), ['40%']);
+  assert.deepEqual(c.updated.map(n => n.liveViewData.capsule.progress), [40]);
   c.controller.notifyFileCompleted('资料/a.zip', 100);
   await c.controller.setEnabled(false);
   assert.equal(c.timers.size, 0);
@@ -151,6 +163,43 @@ async function main() {
   assert.equal(e.published.length, 1);
   assert.equal(e.published[0].content.normal.title, '已下载完成 2 个文件');
   console.log('PASS background rejection, unknown size transition and completion coalescing');
+
+  const f = await setup(20);
+  f.live.startLiveView = async payload => {
+    f.started.push(payload);
+    if (f.started.length === 1) throw { code: 401 };
+    return { resultCode: 0 };
+  };
+  await f.send(0, 5);
+  await f.send(500, 6);
+  await f.send(1000, 7);
+  assert.equal(f.started.length, 2);
+  assert.equal(f.started[0].subEvent, undefined);
+  assert.equal(f.started[1].id, f.started[0].id);
+  assert.equal(f.started[1].event, 'PROGRESS');
+  assert.equal(f.started[1].liveViewData.capsule.title, '下载 7%');
+  assert.equal(f.started[1].liveViewData.primary.layoutData, undefined);
+  assert.match(f.controller.statusText(), /简版实况窗提交成功/);
+  console.log('PASS API 20 payload and a single simplified retry after 401');
+
+  const g = await setup();
+  g.live.startLiveView = async () => ({ resultCode: 4 });
+  await g.send(0, 20);
+  assert.match(g.controller.statusText(), /胶囊（4）/);
+  await g.send(1000, 20);
+  assert.equal(g.updated.length, 0);
+  await g.send(12000, 20);
+  assert.equal(g.updated[0].liveViewData.capsule.type, 1);
+  assert.equal(g.updated[0].liveViewData.capsule.title, '下载 20%');
+  console.log('PASS partial capsule failure retries without changing transfer progress');
+
+  const h = await setup();
+  h.live.isLiveViewEnabled = async () => false;
+  await h.send(0, 10);
+  assert.equal(h.started.length, 0);
+  assert.match(await h.controller.checkLiveView(), /未开启/);
+  assert.equal(h.published[0].id, 17);
+  console.log('PASS disabled live view is distinguishable from missing entitlement');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
