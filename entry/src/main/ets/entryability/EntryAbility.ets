@@ -1,5 +1,6 @@
 import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
+import { appLog } from '../platform/AppLog';
 
 export default class EntryAbility extends UIAbility {
   private mainWin: window.Window | undefined = undefined;
@@ -40,11 +41,24 @@ export default class EntryAbility extends UIAbility {
   }
 
   onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
+    appLog.initialize(this.context);
     AppStorage.setOrCreate('darkMode', true);
     try {
       this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
     } catch (_) {}
     this.applyWant(want);
+  }
+
+  onForeground(): void {
+    appLog.setForeground(true);
+  }
+
+  onBackground(): void {
+    appLog.setForeground(false);
+  }
+
+  onDestroy(): void {
+    appLog.dispose();
   }
 
   onNewWant(want: Want, _launchParam: AbilityConstant.LaunchParam): void {

@@ -1,5 +1,7 @@
 import { http } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { appLog } from './AppLog';
+import { Issue } from '../core/ErrorJournal';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { HistoryEntry } from '../core/Models';
@@ -212,7 +214,8 @@ export async function syncCookiesWithCloud(unionId: string): Promise<number> {
     }
     cloudStatusHint = 'Cloudflare 云同步已连接';
     return applied;
-  } catch (_) {
+  } catch (e) {
+    appLog.report(Issue.Sync, e as Object);
     return 0;
   }
 }
@@ -296,6 +299,7 @@ export async function syncHistoryWithCloud(unionId: string, localEntries: Histor
     cloudStatusHint = 'Cloudflare 云同步已连接';
     return out;
   } catch (e) {
+    appLog.report(Issue.Sync, e as Object);
     out.cloudSynced = false;
     out.hint = '云同步请求失败（' + (extractNetErr(e as Object) || '网络异常') + '），已保留本机数据';
     return out;

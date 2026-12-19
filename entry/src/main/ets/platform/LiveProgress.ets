@@ -6,6 +6,8 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common, wantAgent, WantAgent } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { DownloadTask } from '../core/Models';
+import { Issue } from '../core/ErrorJournal';
+import { appLog } from './AppLog';
 import { AggregateState, DownloadProgress, formatBytes, ProgressThrottle } from '../core/DownloadProgress';
 
 const LIVE_VIEW_ID: number = 202601;
@@ -150,6 +152,7 @@ export class LiveProgress {
       const present = view.liveViewData.capsule?.status === 1;
       return present ? '系统记录的胶囊状态为显示中，请切到桌面查看' : '实况窗已创建，但系统未返回活动胶囊';
     } catch (e) {
+      appLog.report(Issue.LiveCheck, e as Object);
       return liveError((e as BusinessError).code);
     }
   }
@@ -218,6 +221,7 @@ export class LiveProgress {
       return '已打开系统通知设置，请开启「允许通知」与「横幅」';
     } catch (e) {
       const err = e as BusinessError;
+      appLog.report(Issue.Permission, err);
       return `无法打开系统通知设置(${err && err.code !== undefined ? err.code : 0})，请手动前往系统设置 → 通知和状态栏 → FlowGet`;
     }
   }
@@ -256,6 +260,7 @@ export class LiveProgress {
       if (code === 1600004) {
         this.lastNotifyError = '通知权限已被拒绝，请到系统「设置 → 通知和状态栏 → FlowGet」开启允许通知与横幅';
       } else {
+        appLog.report(Issue.Permission, err);
         this.lastNotifyError = `授权失败(${code}): ${err && err.message ? err.message : '未知错误'}`;
       }
       this.notifyAuthorized = false;
@@ -359,6 +364,10 @@ export class LiveProgress {
       this.liveViewRunning = true;
       this.liveThrottle.mark(state, now);
       this.liveWarning = '';
+      if (result.resultCode !== 0) {
+        appLog.report(result.resultCode === 4 ? Issue.Capsule :
+          (phase === '创建' ? Issue.LiveStart : Issue.LiveUpdate), result.resultCode);
+      }
       if (result.resultCode === 4 && !this.simpleCapsule) {
         this.simpleCapsule = true;
         this.liveThrottle.reset();
@@ -373,6 +382,9 @@ export class LiveProgress {
     } catch (e) {
       const code = (e as BusinessError).code;
       this.recordLiveResult(phase + ' · ' + liveError(code));
+      if (code !== 1003500006 && code !== 1003500011) {
+        appLog.report(this.liveViewRunning ? Issue.LiveUpdate : Issue.LiveStart, code);
+      }
       if (code === 401 && !this.simpleCapsule) {
         // 下一次轮询只重试一次基础模板，保留相同的业务场景、权益校验和实况窗 ID。
         this.simpleCapsule = true;
@@ -397,6 +409,7 @@ export class LiveProgress {
             return true;
           }
         } catch (_) {}
+        appLog.report(this.liveViewRunning ? Issue.LiveUpdate : Issue.LiveStart, code);
       }
       if (code === 1003500009 || code === 1003500010) {
         this.liveViewRunning = false;
@@ -423,8 +436,12 @@ export class LiveProgress {
         await new Promise<void>((resolve) => { setTimeout(resolve, 1100); });
         result = await liveViewManager.stopLiveView(payload);
       }
-      if (result.resultCode !== 0) this.liveWarning = `实况窗结束异常（${result.resultCode}）`;
+      if (result.resultCode !== 0) {
+        appLog.report(Issue.LiveStop, result.resultCode);
+        this.liveWarning = `实况窗结束异常（${result.resultCode}）`;
+      }
     } catch (e) {
+      appLog.report(Issue.LiveStop, e as Object);
       this.liveWarning = `实况窗结束失败（${(e as BusinessError).code}）`;
     } finally {
       this.liveViewRunning = false;
@@ -474,6 +491,7 @@ export class LiveProgress {
     } catch (e) {
       const err = e as BusinessError;
       this.lastNotifyError = `进度通知失败(${err && err.code !== undefined ? err.code : 0})`;
+      appLog.report(Issue.Notification, err);
     }
   }
 
@@ -508,6 +526,7 @@ export class LiveProgress {
     } catch (e) {
       const err = e as BusinessError;
       this.lastNotifyError = `完成通知失败(${err && err.code !== undefined ? err.code : 0}): ${err && err.message ? err.message : ''}`;
+      appLog.report(Issue.Banner, err);
     }
   }
 
@@ -561,6 +580,7 @@ export class LiveProgress {
       const err = e as BusinessError;
       const msg = `发送失败(${err && err.code !== undefined ? err.code : 0}): ${err && err.message ? err.message : '未知错误'}`;
       this.lastNotifyError = msg;
+      appLog.report(Issue.Banner, err);
       return msg;
     }
   }
@@ -574,7 +594,8 @@ export class LiveProgress {
     this.transferThrottle.reset();
     if (!this.transferCard) return;
     this.transferCard = undefined;
-    try { await backgroundTaskManager.stopBackgroundRunning(this.context); } catch (_) {
+    try { await backgroundTaskManager.stopBackgroundRunning(this.context); } catch (e) {
+      appLog.report(Issue.Background, e as Object);
       this.transferWarning = '系统下载进度通知释放失败';
     }
   }
@@ -612,6 +633,7 @@ export class LiveProgress {
       return true;
     } catch (e) {
       this.transferBlocked = true;
+      appLog.report(Issue.Background, e as Object);
       this.transferWarning = '系统后台进度不可用，已降级（' + (e as BusinessError).code + '）';
       await this.releaseTransferCard();
       return false;
@@ -637,6 +659,7 @@ export class LiveProgress {
         await this.publishState(state);
       }
     } catch (e) {
+      appLog.report(Issue.Notification, e as Object);
       this.lastNotifyError = `进度更新异常（${(e as BusinessError).code}）`;
     } finally {
       this.publishing = undefined;

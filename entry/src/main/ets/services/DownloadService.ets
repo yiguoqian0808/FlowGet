@@ -10,6 +10,8 @@ import { LocalStorage } from '../platform/LocalStorage';
 import { AgentEngine } from '../platform/AgentEngine';
 import { RangeEngine } from '../platform/RangeEngine';
 import { LiveProgress } from '../platform/LiveProgress';
+import { appLog } from '../platform/AppLog';
+import { Issue } from '../core/ErrorJournal';
 import { getHuaweiAccount, markHuaweiSynced } from '../platform/HuaweiAccount';
 import {
   isCloudConfigured,
@@ -250,6 +252,8 @@ export class DownloadService {
           t.total = p.total >= 0 ? p.total : t.expectedBytes;
           t.status = p.status;
           t.error = p.error;
+          if (before !== t.status && t.status === TaskState.Failed) appLog.report(Issue.Transfer, p.error);
+          if (before !== t.status && t.status === TaskState.Unknown) appLog.report(Issue.Inspect, p.error);
           if (p.status === TaskState.Running) {
             let win = this.speedSamples.get(t.id);
             if (!win) {
@@ -272,7 +276,8 @@ export class DownloadService {
               await this.save(t);
               await this.recordHistory(t, 'completed', n);
               this.live.notifyFileCompleted(t.relativePath, n);
-            } catch (_) {
+            } catch (e) {
+              appLog.report(Issue.Save, e as Object);
               t.status = TaskState.Unknown;
               t.error = '下载结束但文件保存未确认，请检查存储；不会覆盖已有文件';
               await this.save(t);
@@ -291,8 +296,9 @@ export class DownloadService {
           } else if (before !== t.status || oldReceived !== t.received || oldTotal !== t.total) {
             await this.save(t);
           }
-        } catch (_) {
+        } catch (e) {
           if (t.status !== TaskState.Unknown) {
+            appLog.report(Issue.Inspect, e as Object);
             t.status = TaskState.Unknown;
             t.error = '暂时无法确认系统任务状态，不会重复创建';
             await this.save(t);
@@ -329,6 +335,7 @@ export class DownloadService {
             await this.save(t);
             break;
           }
+          appLog.report(Issue.Start, e as Object);
           t.status = t.engineId ? TaskState.Unknown : TaskState.Failed;
           if (msg) {
             t.error = msg;

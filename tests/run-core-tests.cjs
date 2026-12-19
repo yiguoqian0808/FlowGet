@@ -15,6 +15,47 @@ async function main(){
   else cp.execFileSync(process.platform==='win32'?'tsc.cmd':'tsc',args,{stdio:'inherit',shell:process.platform==='win32'});
   const M=require(path.join(tmp,'out/core/Models')), P=require(path.join(tmp,'out/core/PathPolicy')), S=require(path.join(tmp,'out/core/Scheduler')), R=require(path.join(tmp,'out/core/Recovery')), V=require(path.join(tmp,'out/providers/Provider')), C=require(path.join(tmp,'out/providers/CloudScan'));
   let count=0; const test=async(name,fn)=>{await fn();console.log('PASS '+name);count++};
+  const {ErrorJournal,Issue,errorCode}=require(path.join(tmp,'out/core/ErrorJournal'));
+  await test('log extracts technical codes and never stores raw messages',()=>{
+    const log=new ErrorJournal();
+    const secret='https://example.test/private?token=secret Cookie: test';
+    log.add(Issue.Resolve,new Error(secret),100);
+    log.add(Issue.LiveStart,{code:1003500005,message:secret},110);
+    log.add(Issue.Transfer,'分片下载失败（HTTP 403）',120);
+    assert.deepEqual(log.list().map(row=>row.code),['HTTP 403','1003500005','FG-2001']);
+    assert.equal(errorCode(Issue.Login,new Error('登录失败（错误码 1001502001）')),'1001502001');
+    assert.equal(errorCode(Issue.Transfer,'系统下载未完成（42）'),'42');
+    assert.equal(errorCode(Issue.Async,{code:secret}),'FG-1002');
+    assert.doesNotMatch(log.serialize(),/secret|private|Cookie|example/);
+  });
+  await test('duplicate alerts stay acknowledged until a quiet minute, unread errors survive restart',()=>{
+    const log=new ErrorJournal();
+    log.add(Issue.Transfer,404,100);
+    log.add(Issue.Transfer,404,200);
+    assert.equal(log.list(true)[0].count,2);
+    log.acknowledge();
+    log.add(Issue.Transfer,404,59000);
+    assert.equal(log.list(true).length,0);
+    log.add(Issue.Transfer,404,119000);
+    const restored=new ErrorJournal();
+    restored.restore(log.serialize());
+    assert.deepEqual(restored.list().map(r=>r.count),[1,3]);
+    assert.equal(restored.list(true).length,1);
+    restored.clear();
+    assert.equal(restored.serialize(),'[]');
+  });
+  await test('log is bounded, rejects corrupt storage and discards unexpected fields',()=>{
+    const log=new ErrorJournal();
+    log.restore('{');
+    for(let i=1;i<=120;i++) log.add(Issue.Async,i,100+i);
+    assert.equal(log.list().length,100);
+    const records=JSON.parse(log.serialize());
+    records[0].stack='private';
+    records[1].code='token=secret';
+    log.restore(JSON.stringify(records));
+    assert.equal(log.list().length,99);
+    assert.doesNotMatch(log.serialize(),/private|secret/);
+  });
   const {ChunkProgress,SpeedWindow,displayBytes}=require(path.join(tmp,'out/core/TransferSpeed'));
   await test('four progress updates before a chunk is saved, bounded by file size',()=>{
     const chunk=new ChunkProgress(), saved=0;

@@ -1,4 +1,6 @@
 import { displayBytes } from '../core/TransferSpeed';
+import { ErrorRow, Issue, issueTitle } from '../core/ErrorJournal';
+import { appLog } from '../platform/AppLog';
 import { webview } from '@kit.ArkWeb';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { preferences } from '@kit.ArkData';
@@ -75,6 +77,11 @@ struct Index {
   @State input: string = '';
   @State notice: string = '';
   @State noticeError: boolean = false;
+  @State errorOpen: boolean = false;
+  @State errorHistory: boolean = false;
+  @State errorRows: ErrorRow[] = [];
+  @State confirmLogClear: boolean = false;
+  @State copiedCode: string = '';
   @State ready: boolean = false;
   @State busy: boolean = false;
   @State previewOpen: boolean = false;
@@ -182,11 +189,14 @@ struct Index {
 
   onPageHide(): void {
     this.pageVisible = false;
+    appLog.listen();
     this.updateProgressTimer();
   }
 
   onPageShow(): void {
     this.pageVisible = true;
+    appLog.listen(() => { this.refreshErrors(); });
+    this.drainModalQueue();
     this.updateProgressTimer();
     this.consumePendingTab();
     if (this.ready) {
@@ -250,6 +260,7 @@ struct Index {
   }
 
   private setModalFlag(id: string, open: boolean): void {
+    if (id === 'errors') this.errorOpen = open;
     if (id === 'clip') this.clipOpen = open;
     else if (id === 'clipPerm') this.clipPermOpen = open;
     else if (id === 'qqWelcome') this.qqWelcomeOpen = open;
@@ -261,6 +272,7 @@ struct Index {
   private presentModal(id: string): void {
     this.activeModal = id;
     animateTo({ duration: T.motion, curve: Curve.EaseOut }, () => {
+      this.errorOpen = id === 'errors';
       this.clipOpen = id === 'clip';
       this.clipPermOpen = id === 'clipPerm';
       this.qqWelcomeOpen = id === 'qqWelcome';
@@ -273,7 +285,7 @@ struct Index {
   private enqueueModal(id: string): void {
     if (!id) return;
     if (this.activeModal === id || this.modalQueue.includes(id)) return;
-    if (!this.activeModal && !this.loginOpen) {
+    if (this.pageVisible && !this.activeModal && !this.loginOpen && this.modalQueue.length === 0) {
       this.presentModal(id);
     } else {
       this.modalQueue.push(id);
@@ -281,7 +293,7 @@ struct Index {
   }
 
   private drainModalQueue(): void {
-    if (this.activeModal || this.loginOpen || this.modalQueue.length === 0) return;
+    if (!this.pageVisible || this.activeModal || this.loginOpen || this.modalQueue.length === 0) return;
     const next = this.modalQueue.shift() || '';
     if (next) this.presentModal(next);
   }
@@ -310,6 +322,42 @@ struct Index {
   private setNotice(text: string, isError: boolean = false): void {
     this.notice = text;
     this.noticeError = isError;
+  }
+
+  private refreshErrors(): void {
+    if (!this.pageVisible) return;
+    const rows = appLog.list(!this.errorHistory);
+    if (rows.length === 0 && !this.errorHistory) return;
+    this.errorRows = rows;
+    this.enqueueModal('errors');
+  }
+
+  private showErrorHistory(): void {
+    this.errorHistory = true;
+    this.refreshErrors();
+  }
+
+  private closeErrors(): void {
+    appLog.acknowledge();
+    this.closeModal('errors');
+    this.errorHistory = false;
+    this.confirmLogClear = false;
+    this.copiedCode = '';
+    this.errorRows = [];
+  }
+
+  private async copyErrorCode(code: string): Promise<void> {
+    try {
+      await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, code));
+      this.copiedCode = code;
+    } catch (_) {
+      this.copiedCode = 'failed';
+    }
+  }
+
+  private errorTime(at: number): string {
+    const date = new Date(at);
+    return date.toLocaleDateString() + ' ' + date.toLocaleTimeString();
   }
 
   private refreshHuaweiState(): void {
@@ -358,6 +406,7 @@ struct Index {
         this.setNotice('已粘贴剪贴板文本，但未识别到有效下载链接', true);
       }
     } catch (e) {
+      appLog.report(Issue.Clipboard, e as Object);
       this.setNotice((e as Error).message || '读取剪贴板失败，请手动长按输入框粘贴', true);
     }
   }
@@ -510,7 +559,8 @@ struct Index {
       await this.checkFirstLaunchQqModal(context);
       this.checkClipboard();
       this.checkAppUpdate(false);
-    } catch (_) {
+    } catch (e) {
+      appLog.report(Issue.Startup, e as Object);
       this.setNotice('初始化失败，请重启应用检查存储权限', true);
     }
   }
@@ -569,6 +619,7 @@ struct Index {
         this.scheduleAutoSync(1200, true);
       }
     } catch (e) {
+      appLog.report(Issue.Refresh, e as Object);
       const detail = (e as Error).message;
       this.setNotice(detail ? `任务状态同步失败：${detail}` : '任务状态同步失败，稍后自动重试', true);
     } finally {
@@ -606,8 +657,8 @@ struct Index {
       if (report.cloudSynced) {
         this.lastAutoSyncAt = Date.now();
       }
-    } catch (_) {
-      /* 静默自动同步失败不打断用户，等待下次触发或周期重试 */
+    } catch (e) {
+      appLog.report(Issue.Sync, e as Object);
     } finally {
       this.autoSyncBusy = false;
     }
@@ -707,6 +758,7 @@ struct Index {
         this.enqueueModal('clipPerm');
       }
     } catch (e) {
+      appLog.report(Issue.Resolve, e as Object);
       this.setNotice((e as Error).message || '无法解析输入', true);
     } finally {
       this.busy = false;
@@ -823,6 +875,7 @@ struct Index {
         this.page = 0;
       });
     } catch (e) {
+      appLog.report(Issue.Queue, e as Object);
       this.setNotice((e as Error).message || '入队失败', true);
     } finally {
       this.busy = false;
@@ -835,7 +888,8 @@ struct Index {
     try {
       await this.service.toggle(id);
       this.syncLocalLists();
-    } catch (_) {
+    } catch (e) {
+      appLog.report(Issue.Control, e as Object);
       this.setNotice('操作未完成，请检查任务状态', true);
     } finally {
       this.busy = false;
@@ -848,7 +902,8 @@ struct Index {
     try {
       await this.service.retry(id);
       this.syncLocalLists();
-    } catch (_) {
+    } catch (e) {
+      appLog.report(Issue.Control, e as Object);
       this.setNotice('无法重试：目标文件已存在或原系统任务未释放', true);
     } finally {
       this.busy = false;
@@ -861,6 +916,7 @@ struct Index {
     try {
       if (await this.service.export(id)) this.setNotice('已另存到所选位置', false);
     } catch (e) {
+      appLog.report(Issue.Export, e as Object);
       this.setNotice((e as Error).message || '导出失败，请重新选择保存位置', true);
     } finally {
       this.busy = false;
@@ -876,6 +932,7 @@ struct Index {
       this.syncLocalLists();
       this.setNotice('已从下载列表移除该任务', false);
     } catch (e) {
+      appLog.report(Issue.Remove, e as Object);
       this.setNotice((e as Error).message || '移除任务失败', true);
     } finally {
       this.busy = false;
@@ -892,6 +949,7 @@ struct Index {
       this.setNotice('已删除本地文件（已保留到下载历史）', false);
       this.scheduleAutoSync(800, true);
     } catch (e) {
+      appLog.report(Issue.Files, e as Object);
       this.setNotice((e as Error).message || '删除文件失败', true);
     } finally {
       this.busy = false;
@@ -904,7 +962,8 @@ struct Index {
     try {
       await this.service.removeHistory(id);
       this.syncLocalLists();
-    } catch (_) {
+    } catch (e) {
+      appLog.report(Issue.History, e as Object);
       this.setNotice('删除历史记录失败', true);
     } finally {
       this.busy = false;
@@ -918,7 +977,8 @@ struct Index {
       await this.service.clearHistory();
       this.syncLocalLists();
       this.setNotice('已清空下载历史', false);
-    } catch (_) {
+    } catch (e) {
+      appLog.report(Issue.History, e as Object);
       this.setNotice('清空历史失败', true);
     } finally {
       this.busy = false;
@@ -933,6 +993,8 @@ struct Index {
       this.systemDirReady = this.service.isSystemStorage();
       this.storagePath = this.service.storageLabel();
       this.setNotice(ok ? '已启用系统下载目录（Download/FlowGet）' : '未获得系统下载目录授权，继续使用应用沙箱', !ok);
+    } catch (e) {
+      appLog.report(Issue.Files, e as Object);
     } finally {
       this.busy = false;
     }
@@ -965,6 +1027,7 @@ struct Index {
         this.setNotice(profile.profileAuthorized ? `华为账号已登录（${displayName}）` : '华为账号登录成功', false);
       }
     } catch (e) {
+      if ((e as Error).message !== '已取消华为账号授权登录') appLog.report(Issue.Login, e as Object);
       this.setNotice((e as Error).message || '华为账号登录失败', true);
     } finally {
       this.busy = false;
@@ -987,6 +1050,7 @@ struct Index {
         this.setNotice(`已保存 ${report.total} 条本地记录；${report.hint}`, false);
       }
     } catch (e) {
+      appLog.report(Issue.Sync, e as Object);
       this.setNotice((e as Error).message || '同步失败', true);
     } finally {
       this.busy = false;
@@ -1033,7 +1097,8 @@ struct Index {
       const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, value);
       await pasteboard.getSystemPasteboard().setData(data);
       this.setNotice(`已复制${label}：${value}`, false);
-    } catch (_) {
+    } catch (e) {
+      appLog.report(Issue.Clipboard, e as Object);
       this.setNotice(`复制失败，请手动记录${label}：${value}`, true);
     }
   }
@@ -1086,13 +1151,15 @@ struct Index {
         this.enqueueModal('update');
       } else if (manual) {
         if (res.error) {
+          appLog.report(Issue.Update, res.error);
           this.setNotice(res.error, true);
         } else {
           this.setNotice('当前已是最新版本（' + this.displayVersion + '）', false);
         }
       }
-    } catch (_) {
+    } catch (e) {
       if (manual) {
+        appLog.report(Issue.Update, e as Object);
         this.setNotice('检查更新失败，请稍后重试', true);
       }
     } finally {
@@ -2203,13 +2270,14 @@ struct Index {
       this.closePlatformLogin();
       const uid = getHuaweiAccount().unionId;
       if (uid && this.service) {
-        this.service.syncAccountCookies(uid, true).catch(() => {});
+        this.service.syncAccountCookies(uid, true).catch((e: Error) => { appLog.report(Issue.Sync, e); });
         this.scheduleAutoSync(1000, true);
-        this.setNotice(`${label} 登录会话已保存，并已加密同步至云端`, false);
+        this.setNotice(`${label} 登录会话已保存，正在尝试同步`, false);
       } else {
         this.setNotice(`${label} 登录会话已保存（登录华为账号后可跨设备加密同步）`, false);
       }
     } catch (e) {
+      appLog.report(Issue.Session, e as Object);
       this.loginCapturedSummary = (e as Error).message || '保存会话失败，请重新登录';
     }
   }
@@ -2220,11 +2288,12 @@ struct Index {
       this.accountVersion++;
       const uid = getHuaweiAccount().unionId;
       if (uid && this.service) {
-        this.service.syncAccountCookies(uid, true).catch(() => {});
+        this.service.syncAccountCookies(uid, true).catch((e: Error) => { appLog.report(Issue.Sync, e); });
         this.scheduleAutoSync(1000, true);
       }
       this.setNotice('已退出该平台账号', false);
-    } catch (_) {
+    } catch (e) {
+      appLog.report(Issue.Session, e as Object);
       this.setNotice('退出账号失败', true);
     }
   }
@@ -2547,6 +2616,17 @@ struct Index {
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
           .border({ width: 1, color: this.c().cardBorder })
           .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
+
+        Row({ space: 12 }) {
+          Column({ space: 5 }) {
+            Text('错误日志').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
+            Text('仅在本机保留最近 100 条记录').fontSize(12).fontColor(this.c().muted);
+          }.alignItems(HorizontalAlign.Start).layoutWeight(1);
+          Button('查看日志').fontSize(13).height(38).borderRadius(10)
+            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().accent)
+            .onClick(() => { this.showErrorHistory(); });
+        }.padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
+          .border({ width: 1, color: this.c().cardBorder });
 
         // 4.5 剪贴板自动识别开关（默认关闭，用户主动开启时才申请读取剪贴板权限）
         Column({ space: 10 }) {
@@ -3075,6 +3155,66 @@ struct Index {
     }.width('100%').height('100%')
   }
 
+  @Builder errorModal() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column().width('100%').height('100%').backgroundColor('#90000000').onClick(() => { this.closeErrors(); });
+      Column({ space: 14 }) {
+        Text(this.errorHistory ? '错误日志' : '操作出现异常')
+          .fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
+        if (this.errorRows.length === 0) {
+          Text('暂无错误记录').fontColor(this.c().muted).fontSize(14);
+        } else {
+          Scroll() {
+            Column({ space: 8 }) {
+              ForEach(this.errorRows, (row: ErrorRow) => {
+                Column({ space: 6 }) {
+                  Text(issueTitle(row.kind)).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
+                  Text('错误码  ' + row.code).fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().error)
+                    .copyOption(CopyOptions.LocalDevice);
+                  if (row.code === '1003500005') {
+                    Text('请核对实况窗进度场景的测试授权范围。').fontSize(13).fontColor(this.c().ink);
+                  }
+                  Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center }) {
+                    Text(this.errorTime(row.at) + (row.count > 1 ? ' · ' + row.count + ' 次' : ''))
+                      .fontSize(12).fontColor(this.c().muted);
+                    Button(this.copiedCode === row.code ? '已复制' : '复制错误码').fontSize(12).height(32)
+                      .fontColor(this.c().accent).backgroundColor(this.c().surface)
+                      .onClick(() => { this.copyErrorCode(row.code); });
+                  }.width('100%');
+                }.alignItems(HorizontalAlign.Start).width('100%').padding(12)
+                  .backgroundColor(this.c().surfaceAlt).borderRadius(T.radiusSm);
+              }, (row: ErrorRow) => row.kind + '-' + row.code + '-' + row.at + '-' + row.count);
+            }.width('100%');
+          }.width('100%').constraintSize({ maxHeight: '52%' }).edgeEffect(EdgeEffect.Spring);
+        }
+        if (this.copiedCode === 'failed') {
+          Text('复制失败，可长按错误码复制').fontSize(12).fontColor(this.c().muted);
+        }
+        Row({ space: 10 }) {
+          if (!this.errorHistory) {
+            Button('查看日志').fontSize(14).height(42).layoutWeight(1).borderRadius(T.radiusSm)
+              .backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
+              .onClick(() => { this.showErrorHistory(); });
+          } else if (this.errorRows.length > 0) {
+            Button(this.confirmLogClear ? '确认清空' : '清空日志').fontSize(14).height(42).layoutWeight(1)
+              .borderRadius(T.radiusSm).backgroundColor(this.c().errorBg).fontColor(this.c().error)
+              .onClick(() => {
+                if (!this.confirmLogClear) { this.confirmLogClear = true; return; }
+                appLog.clear();
+                this.errorRows = [];
+                this.confirmLogClear = false;
+              });
+          }
+          Button(this.errorHistory ? '关闭' : '知道了').fontSize(14).height(42).layoutWeight(1)
+            .borderRadius(T.radiusSm).backgroundColor(this.c().accent).fontColor(Color.White)
+            .onClick(() => { this.closeErrors(); });
+        }.width('100%');
+      }.alignItems(HorizontalAlign.Start).padding(20).width('90%').constraintSize({ maxWidth: 440 })
+        .backgroundColor(this.c().surface).borderRadius(T.radius)
+        .border({ width: 1, color: this.c().cardBorder });
+    }.width('100%').height('100%')
+  }
+
   @Builder huaweiLoginConfirmModal() {
     Stack({ alignContent: Alignment.Center }) {
       Column().width('100%').height('100%').backgroundColor('#80000000')
@@ -3219,6 +3359,7 @@ struct Index {
       if (this.contactOpen) { this.contactModal(); }
       if (this.qqWelcomeOpen) { this.qqWelcomeModal(); }
       if (this.updateOpen) { this.updateModal(); }
+      if (this.errorOpen) { this.errorModal(); }
     }.width('100%').height('100%').backgroundColor(this.c().background)
   }
 }

@@ -42,10 +42,14 @@ async function setup(apiVersion = 26) {
     stopBackgroundRunning: record(released), on: () => {}, off: () => {}
   };
   const models = load('core/Models', {}, clock);
+  const errors = load('core/ErrorJournal', {}, clock);
+  const journal = new errors.ErrorJournal();
   const progress = load('core/DownloadProgress', {
     './Models': models, './TransferSpeed': load('core/TransferSpeed', {}, clock)
   }, clock);
   const { LiveProgress } = load('platform/LiveProgress', {
+    '../core/ErrorJournal': errors,
+    './AppLog': { appLog: { report: (kind, cause) => journal.add(kind, cause, time) } },
     '../core/DownloadProgress': progress,
     '@kit.BasicServicesKit': { deviceInfo: { sdkApiVersion: apiVersion,
       apiAvailable: apiVersion >= 26 ? version => version === '26.0.0' : undefined } },
@@ -69,10 +73,66 @@ async function setup(apiVersion = 26) {
     controller.sync([task]);
     return controller.publishing;
   }
-  return { send, task, live, controller, background, timers, started, updated, stopped, published, cancelled, released };
+  return { send, task, live, controller, background, timers, started, updated, stopped, published, cancelled, released, journal };
+}
+
+function testLogLifecycle() {
+  let stored = '[]', rejection, watcher, pendingWrite;
+  const messages = [];
+  const clock = {
+    now: () => 1000,
+    schedule: fn => { pendingWrite = fn; return 1; },
+    cancel: () => { pendingWrite = undefined; }
+  };
+  const errors = load('core/ErrorJournal', {}, clock);
+  const modules = {
+    '../core/ErrorJournal': errors,
+    '@kit.ArkData': { preferences: { getPreferencesSync: () => ({
+      getSync: () => stored, putSync: (_, value) => { stored = value; }, flush: async () => {}
+    }) } },
+    '@kit.AbilityKit': { errorManager: {
+      on: (_, fn) => { rejection = fn; }, off: () => { rejection = undefined; }
+    } },
+    '@kit.PerformanceAnalysisKit': {
+      hiAppEvent: {
+        domain: { OS: 'OS' }, event: { APP_CRASH: 'crash', APP_FREEZE: 'freeze' },
+        addWatcher: value => { watcher = value; }, removeWatcher: () => { watcher = undefined; }
+      },
+      hilog: { error: (...args) => messages.push(args), warn: () => {} }
+    }
+  };
+  const log = load('platform/AppLog', modules, clock).appLog;
+  log.initialize({});
+  const alerts = [];
+  log.listen(() => { if (log.list(true).length) alerts.push(log.list(true)[0].code); });
+  rejection({ code: 71, message: 'secret' });
+  assert.deepEqual(alerts, []);
+  log.setForeground(true);
+  assert.deepEqual(alerts, ['71']);
+  log.acknowledge();
+  rejection({ code: 71, message: 'secret' });
+  assert.deepEqual(alerts, ['71']);
+  log.report(errors.Issue.LiveStart, 1003500005);
+  assert.deepEqual(alerts, ['71','1003500005']);
+  log.setForeground(false);
+  watcher.onReceive('OS', [{name:'crash',appEventInfos:[{params:{stack:'secret'}}]}]);
+  pendingWrite();
+  assert.equal(alerts.length,2);
+  assert.doesNotMatch(stored + JSON.stringify(messages), /secret/);
+  log.dispose();
+  assert.equal(rejection,undefined);
+  assert.equal(watcher,undefined);
+  const next = load('platform/AppLog', modules, clock).appLog;
+  next.initialize({});
+  assert.deepEqual(next.list(true).map(item => item.code), ['FG-1003','1003500005']);
+  next.clear();
+  assert.equal(stored,'[]');
+  next.dispose();
+  console.log('PASS foreground alerts, background deferral, crash event, redaction, restart and clear');
 }
 
 async function main() {
+  testLogLifecycle();
   const a = await setup();
   await a.send(0, 1);
   await a.send(1000, 2);
@@ -106,6 +166,7 @@ async function main() {
   assert.deepEqual(b.cancelled, [202602]);
   await b.controller.refreshPermissionState();
   assert.match(b.controller.statusText(), /1003500005/);
+  assert.deepEqual(b.journal.list(true).map(row => row.code), ['1003500005']);
   assert.match(await b.controller.checkLiveView(), /1003500005/);
   console.log('PASS entitlement denial, managed fallback and pause');
 
@@ -186,6 +247,7 @@ async function main() {
   g.live.startLiveView = async () => ({ resultCode: 4 });
   await g.send(0, 20);
   assert.match(g.controller.statusText(), /胶囊（4）/);
+  assert.equal(g.journal.list(true)[0].code, '4');
   await g.send(1000, 20);
   assert.equal(g.updated.length, 0);
   await g.send(12000, 20);
