@@ -15,6 +15,8 @@ const NOTIFY_PROGRESS_ID: number = 202602;
 const NOTIFY_DONE_ID: number = 202603;
 const NOTIFY_FILE_BASE_ID: number = 202610;
 const PREF_NAME: string = 'flowget_live_progress';
+// 暂停应用自建实况窗，等待在华为调测设备上验证权益。
+export const DOWNLOAD_LIVE_VIEW_ENABLED: boolean = false;
 
 function liveError(code: number): string {
   switch (code) {
@@ -48,6 +50,7 @@ function downloadTemplate(state: AggregateState): notificationManager.Notificati
 
 // 一轮下载只发布一个应用实况窗。RCP 长时任务还需独立维护系统分配的通知 ID。
 export class LiveProgress {
+  private allowLiveView: boolean;
   private context: common.UIAbilityContext;
   private pref: preferences.Preferences | undefined = undefined;
   private enabled: boolean = true;
@@ -92,9 +95,11 @@ export class LiveProgress {
   private clickAgent: WantAgent | undefined = undefined;
   private filesClickAgent: WantAgent | undefined = undefined;
 
-  constructor(context: common.UIAbilityContext, readBytes: (id: string) => number) {
+  constructor(context: common.UIAbilityContext, readBytes: (id: string) => number,
+    allowLiveView: boolean = DOWNLOAD_LIVE_VIEW_ENABLED) {
     this.readBytes = readBytes;
     this.context = context;
+    this.allowLiveView = allowLiveView;
   }
 
   async initialize(): Promise<void> {
@@ -106,7 +111,7 @@ export class LiveProgress {
       this.enabled = true;
     }
     try {
-      this.liveSupported = canIUse('SystemCapability.LiveView.LiveViewService');
+      this.liveSupported = this.allowLiveView && canIUse('SystemCapability.LiveView.LiveViewService');
     } catch (_) {
       this.liveSupported = false;
     }
@@ -125,7 +130,8 @@ export class LiveProgress {
     if (!this.enabled) return '已关闭';
     const channel = this.liveViewRunning ? '实况窗已提交' :
       (this.transferCard ? '系统下载进度' : (this.notifyShowing ? '通知栏进度' : '等待下载'));
-    const warning = this.liveWarning || (!this.liveSupported ? '设备未声明实况窗能力' : this.lastLiveResult);
+    const warning = this.allowLiveView ?
+      (this.liveWarning || (!this.liveSupported ? '设备未声明实况窗能力' : this.lastLiveResult)) : '';
     const permission = this.notifyAuthorized ? '' : '请在系统设置中允许通知';
     return [channel, warning, this.transferWarning, this.lastNotifyError || permission]
       .filter((part: string) => part.length > 0).join(' · ');
@@ -139,6 +145,7 @@ export class LiveProgress {
   }
 
   async checkLiveView(): Promise<string> {
+    if (!this.allowLiveView) return '实况窗暂未开放';
     if (!this.enabled) return '请先开启应用内的实况窗与完成通知';
     if (!this.liveSupported) return '设备未声明实况窗能力';
     try {

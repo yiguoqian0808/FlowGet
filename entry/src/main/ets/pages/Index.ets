@@ -1,6 +1,7 @@
 import { displayBytes } from '../core/TransferSpeed';
 import { ErrorRow, Issue, issueTitle } from '../core/ErrorJournal';
 import { appLog } from '../platform/AppLog';
+import { DOWNLOAD_LIVE_VIEW_ENABLED } from '../platform/LiveProgress';
 import { webview } from '@kit.ArkWeb';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { preferences } from '@kit.ArkData';
@@ -1074,7 +1075,7 @@ struct Index {
     await this.service.setLiveProgressEnabled(next);
     this.liveOn = this.service.liveProgressEnabled();
     this.liveLabel = this.service.liveProgressStatus();
-    this.setNotice(next ? '已开启实况窗与通知栏下载进度' : '已关闭实况窗与通知栏下载进度', false);
+    this.setNotice(next ? '已开启下载进度与完成通知' : '已关闭下载进度与完成通知', false);
   }
 
   private async testNotify(): Promise<void> {
@@ -2556,10 +2557,10 @@ struct Index {
           .border({ width: 1, color: this.c().cardBorder })
           .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
 
-        // 4. 实况窗与锁屏进度开关
+        // 4. 下载进度与完成通知
         Column({ space: 10 }) {
           Row({ space: 8 }) {
-            Text('实况窗与完成通知').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
+            Text('下载进度与完成通知').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
             Text(this.liveOn ? '已开启' : '已关闭')
               .fontSize(11).fontWeight(FontWeight.Medium)
               .fontColor(this.liveOn ? this.c().accent : this.c().muted)
@@ -2581,18 +2582,20 @@ struct Index {
               fontSize: 13,
               onTap: () => { this.toggleLiveProgress(); }
             }).margin({ right: 8, bottom: 8 });
-            LiquidButton({
-              label: '检查实况窗',
-              bgColor: this.c().accent,
-              fgColor: '#FFFFFF',
-              rimColor: this.c().cardBorder,
-              shadowColor: this.c().accentShadow,
-              primary: true,
-              btnHeight: 38,
-              btnRadius: 10,
-              fontSize: 13,
-              onTap: () => { this.checkLiveView(); }
-            }).margin({ right: 8, bottom: 8 });
+            if (DOWNLOAD_LIVE_VIEW_ENABLED) {
+              LiquidButton({
+                label: '检查实况窗',
+                bgColor: this.c().accent,
+                fgColor: '#FFFFFF',
+                rimColor: this.c().cardBorder,
+                shadowColor: this.c().accentShadow,
+                primary: true,
+                btnHeight: 38,
+                btnRadius: 10,
+                fontSize: 13,
+                onTap: () => { this.checkLiveView(); }
+              }).margin({ right: 8, bottom: 8 });
+            }
             LiquidButton({
               label: '测试横幅',
               bgColor: this.c().surfaceAlt,

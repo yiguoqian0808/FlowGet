@@ -17,7 +17,7 @@ function load(name, modules, clock) {
   return exports;
 }
 
-async function setup(apiVersion = 26) {
+async function setup(apiVersion = 26, liveEnabled = true) {
   let time = 0, bytes = 0;
   const timers = new Map();
   const clock = {
@@ -62,7 +62,8 @@ async function setup(apiVersion = 26) {
       OperationType: {}, WantAgentFlags: {}, getWantAgent: async info => info.requestCode
     } }
   }, clock);
-  const controller = new LiveProgress({ abilityInfo: { bundleName: 'test' } }, () => bytes);
+  const controller = new LiveProgress({ abilityInfo: { bundleName: 'test' } }, () => bytes,
+    liveEnabled ? true : undefined);
   await controller.initialize();
   const task = Object.assign(new models.DownloadTask(), {
     id: 'a', total: 100, status: 'running', engineId: 'rcp:a', relativePath: '资料/a.zip'
@@ -133,6 +134,16 @@ function testLogLifecycle() {
 
 async function main() {
   testLogLifecycle();
+  const disabled = await setup(26, false);
+  disabled.live.isLiveViewEnabled = async () => { assert.fail('disabled Live View must not query the system'); };
+  await disabled.send(0, 1);
+  assert.deepEqual(disabled.published.map(n => n.id), [17]);
+  disabled.task.engineId = 'managed';
+  await disabled.send(1000, 5);
+  assert.equal(disabled.published[1].id, 202602);
+  assert.equal(disabled.started.length, 0);
+  assert.equal(disabled.journal.list().length, 0);
+  console.log('PASS release default disables Live View and keeps both notification paths');
   const a = await setup();
   await a.send(0, 1);
   await a.send(1000, 2);
