@@ -53,7 +53,7 @@ export class DownloadService {
   constructor(context: common.UIAbilityContext) {
     this.files = new LocalStorage(context);
     this.engine = new AgentEngine(context);
-    this.live = new LiveProgress(context);
+    this.live = new LiveProgress(context, (id: string): number => this.receivedBytes(id));
   }
 
   async initialize(context: common.UIAbilityContext): Promise<void> {
@@ -105,7 +105,7 @@ export class DownloadService {
   async setLiveProgressEnabled(on: boolean): Promise<void> {
     await this.live.setEnabled(on);
     if (on) {
-      await this.live.sync(this.tasks, this.totalSpeedBps());
+      this.live.sync(this.tasks);
     }
   }
 
@@ -267,7 +267,7 @@ export class DownloadService {
               t.fileId = '';
               await this.save(t);
               await this.recordHistory(t, 'completed', n);
-              await this.live.notifyFileCompleted(t.relativePath, n);
+              this.live.notifyFileCompleted(t.relativePath, n);
             } catch (_) {
               t.status = TaskState.Unknown;
               t.error = '下载结束但文件保存未确认，请检查存储；不会覆盖已有文件';
@@ -336,7 +336,7 @@ export class DownloadService {
           await this.save(t);
         }
       }
-      await this.live.sync(this.tasks, this.totalSpeedBps());
+      this.live.sync(this.tasks);
     } finally { this.locked = false; }
   }
 
@@ -373,7 +373,7 @@ export class DownloadService {
         throw new Error('当前任务不能执行暂停或继续');
       }
       await this.save(t);
-      await this.live.sync(this.tasks, this.totalSpeedBps());
+      this.live.sync(this.tasks);
     } finally { this.locked = false; }
   }
 
@@ -408,7 +408,7 @@ export class DownloadService {
       t.total = t.expectedBytes;
       t.error = '';
       await this.save(t);
-      await this.live.sync(this.tasks, this.totalSpeedBps());
+      this.live.sync(this.tasks);
     } finally { this.locked = false; }
   }
 
@@ -435,7 +435,7 @@ export class DownloadService {
       this.speedSamples.delete(t.id);
       await this.store.deleteTask(t.id);
       this.tasks.splice(idx, 1);
-      await this.live.sync(this.tasks, this.totalSpeedBps());
+      this.live.sync(this.tasks);
     } finally { this.locked = false; }
   }
 

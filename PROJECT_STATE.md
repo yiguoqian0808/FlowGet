@@ -126,3 +126,9 @@
 - 仅改 LiveProgress 和模块声明。使用 KEEP_BACKGROUND_RUNNING（本机 SDK normal/system_grant）和 dataTransfer，在实况进度开启且有 RCP 分片下载时，通过系统返回的通知 ID 更新系统实况下载模板。拒绝或撤销时回退原通知。未改下载引擎、队列、测速、调度或系统托管任务配置。
 - Hvigor debug assembleHap 通过，签名 HAP 声明已核对。30 项核心测试通过。模拟系统接口检查了 ID 复用、进度变化、暂停恢复、撤销、拒绝、结束和托管分流。未安装、未实测后台切换和锁屏，通知仍依赖原有 tick 及整片落盘，系统可限制长时任务。需用授权测试文件验证超过 10 分钟的后台通知。
 - 隐私声明修订建议另存本机，未发布。现行纯本地表述与云同步不符。发布前需核实账号隔离、登录会话单独授权、云端删除、地域及保存期限，并补充后台通知说明。
+
+### 2026-12-19 下载实况窗与刷新
+- 按本机 Live View Kit SDK 修正能力名为 SystemCapability.LiveView.LiveViewService，下载使用 PROGRESS 场景。保留 API 20 兼容性，不依赖新版 subEvent。分片传输仍维护 dataTransfer 必需的系统通知，应用独立发布一个聚合实况窗，系统可能同时展示两者。两种通道都不可用时才发送普通进度通知。
+- DownloadProgress 仅统计当前一轮活动任务，使用内存接收量显示进度，保存确认前最多 99%。大小未知时隐藏实况窗进度条。实况窗采用 12 秒或变化 10 个百分点的刷新策略，系统通知变化时最快每秒更新，分片系统通知 30 秒保活。通知异步串行发布，合并积压进度和 2 秒内的完成横幅。未调整下载引擎、调度、续传、持久化和页面定时器。
+- 重试结束实况窗时曾出现 ArkTS 10605087，显式指定异常类型后 Hvigor debug assembleHap 成功。34 项核心测试和 5 组模拟 Kit 测试通过。可用 FLOWGET_TSC 指向 TypeScript 的 bin/tsc 后分别运行 node tests/run-core-tests.cjs 和 node tests/run-live-progress-tests.cjs。
+- HDC 无连接设备。待验证应用进度场景权益、不同设备上双通道实际展示、锁屏点击和超过 10 分钟的后台运行。实际刷新仍受原有任务轮询、设备调度和系统限流影响。

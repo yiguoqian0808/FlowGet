@@ -4,7 +4,8 @@ import { notificationManager } from '@kit.NotificationKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { common, wantAgent, WantAgent } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
-import { DownloadTask, TaskState, isLive } from '../core/Models';
+import { DownloadTask } from '../core/Models';
+import { AggregateState, DownloadProgress, formatBytes, ProgressThrottle } from '../core/DownloadProgress';
 
 const LIVE_VIEW_ID: number = 202601;
 const NOTIFY_PROGRESS_ID: number = 202602;
@@ -12,108 +13,24 @@ const NOTIFY_DONE_ID: number = 202603;
 const NOTIFY_FILE_BASE_ID: number = 202610;
 const PREF_NAME: string = 'flowget_live_progress';
 
-function formatBytes(bytes: number): string {
-  if (bytes < 0) return '大小未知';
-  if (bytes < 1024) return bytes.toString() + ' B';
-  if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
-  if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' MB';
-  return (bytes / 1073741824).toFixed(2) + ' GB';
-}
-
-class AggregateState {
-  active: boolean = false;
-  allCompleted: boolean = false;
-  title: string = '';
-  detail: string = '';
-  percent: number = 0;
-  indeterminate: boolean = false;
-  completedCount: number = 0;
-  totalCount: number = 0;
-}
-
 function baseFileName(relativePath: string): string {
   const idx = relativePath.lastIndexOf('/');
   const name = idx >= 0 ? relativePath.substring(idx + 1) : relativePath;
   return name || '下载文件';
 }
 
-function formatSpeed(bps: number): string {
-  if (bps < 1024) return bps.toString() + ' B/s';
-  if (bps < 1048576) return (bps / 1024).toFixed(1) + ' KB/s';
-  return (bps / 1048576).toFixed(1) + ' MB/s';
+function downloadTemplate(state: AggregateState): notificationManager.NotificationTemplate {
+  const data: Record<string, Object> = {
+    'title': state.title,
+    'fileName': state.detail,
+    'progressValue': state.percent,
+    'progressMaxValue': 100,
+    'isProgressIndeterminate': state.indeterminate
+  };
+  return { name: 'downloadTemplate', data: data };
 }
 
-function computeAggregate(tasks: DownloadTask[], totalSpeedBps: number): AggregateState {
-  const out = new AggregateState();
-  let running = 0;
-  let pending = 0;
-  let completed = 0;
-  let paused = 0;
-  let failed = 0;
-  let knownReceived = 0;
-  let knownTotal = 0;
-  let activeSample: DownloadTask | undefined = undefined;
-
-  for (const t of tasks) {
-    if (isLive(t.status)) {
-      running++;
-      if (!activeSample) activeSample = t;
-    } else if (t.status === TaskState.Pending) {
-      pending++;
-      if (!activeSample) activeSample = t;
-    } else if (t.status === TaskState.Completed) {
-      completed++;
-    } else if (t.status === TaskState.Paused) {
-      paused++;
-    } else if (t.status === TaskState.Failed) {
-      failed++;
-    }
-    if (t.status !== TaskState.Failed && t.total > 0) {
-      knownTotal += t.total;
-      knownReceived += t.status === TaskState.Completed ? t.total : Math.min(t.total, Math.max(0, t.received));
-    }
-  }
-
-  const workingCount = running + pending;
-  const effectiveTotal = workingCount + completed;
-  out.completedCount = completed;
-  out.totalCount = effectiveTotal;
-
-  if (workingCount === 0) {
-    out.active = false;
-    out.allCompleted = completed > 0 && paused === 0 && failed === 0;
-    return out;
-  }
-
-  out.active = true;
-  if (knownTotal > 0) {
-    out.percent = Math.max(0, Math.min(99, Math.floor(knownReceived * 100 / knownTotal)));
-    out.indeterminate = false;
-  } else if (effectiveTotal > 1 && completed > 0) {
-    out.percent = Math.max(0, Math.min(99, Math.floor(completed * 100 / effectiveTotal)));
-    out.indeterminate = false;
-  } else {
-    out.percent = 0;
-    out.indeterminate = true;
-  }
-
-  const speedPart = totalSpeedBps > 0 ? ' · ' + formatSpeed(totalSpeedBps) : '';
-  if (workingCount === 1 && completed === 0 && activeSample) {
-    out.title = baseFileName(activeSample.relativePath);
-    out.detail = (out.indeterminate ? '正在下载' : `正在下载 · ${out.percent}%`) + speedPart;
-  } else {
-    out.title = `FlowGet 正在下载 (${workingCount} 项进行中)`;
-    out.detail = `已完成 ${completed}/${effectiveTotal}` + (out.indeterminate ? '' : ` · ${out.percent}%`) + speedPart;
-  }
-  return out;
-}
-
-/**
- * 实况窗与通知栏单聚合进度控制器：
- * 1. 优先尝试 HarmonyOS LiveViewKit 实况窗（状态栏胶囊 + 锁屏进度卡片）；
- * 2. 若设备不支持或当前包尚未获批 AGC 实况窗权益，自动无缝降级到 NotificationKit downloadTemplate 系统进度通知；
- * 3. 全队列合并为单一聚合进度并节流刷新，后台与 UI 解耦，不干扰下载吞吐。
- */
+// 一轮下载只发布一个应用实况窗。RCP 长时任务还需独立维护系统分配的通知 ID。
 export class LiveProgress {
   private context: common.UIAbilityContext;
   private pref: preferences.Preferences | undefined = undefined;
@@ -121,8 +38,13 @@ export class LiveProgress {
   private transferCard: backgroundTaskManager.ContinuousTaskNotification | undefined = undefined;
   private transferBlocked: boolean = false;
   private transferListening: boolean = false;
-  private transferUpdatedAt: number = 0;
-  private transferSignature: string = '';
+  private transferThrottle = new ProgressThrottle();
+  private liveThrottle = new ProgressThrottle();
+  private fallbackThrottle = new ProgressThrottle();
+  private progress = new DownloadProgress();
+  private readBytes: (id: string) => number;
+  private pending: AggregateState | undefined = undefined;
+  private publishing: Promise<void> | undefined = undefined;
   private transferWarning: string = '';
   private onTransferCancel = (info: backgroundTaskManager.ContinuousTaskCancelInfo): void => {
     if (this.transferCard && this.transferCard.continuousTaskId === info.id) {
@@ -131,12 +53,11 @@ export class LiveProgress {
       this.transferWarning = '系统已停止后台进度通知';
     }
   };
-  private liveViewUnavailable: boolean = false;
+  private liveSupported: boolean = false;
+  private liveWarning: string = '';
+  private retryLiveAt: number = 0;
   private liveViewRunning: boolean = false;
   private liveSequence: number = 0;
-  private lastLiveAt: number = 0;
-  private lastLivePercent: number = -1;
-
   private notifyAsked: boolean = false;
   private notifyAuthorized: boolean = false;
   private slotReady: boolean = false;
@@ -144,18 +65,16 @@ export class LiveProgress {
   private templateChecked: boolean = false;
   private templateSupported: boolean = false;
   private notifyShowing: boolean = false;
-  private lastNotifyAt: number = 0;
-  private lastSignature: string = '';
   private fileDoneSeq: number = 0;
   private batchDoneCount: number = 0;
-  private batchDoneLastAt: number = 0;
   private batchDoneLatestName: string = '';
   private batchDoneLatestSize: number = 0;
   private batchDoneTimer: number = -1;
   private clickAgent: WantAgent | undefined = undefined;
   private filesClickAgent: WantAgent | undefined = undefined;
 
-  constructor(context: common.UIAbilityContext) {
+  constructor(context: common.UIAbilityContext, readBytes: (id: string) => number) {
+    this.readBytes = readBytes;
     this.context = context;
   }
 
@@ -168,11 +87,9 @@ export class LiveProgress {
       this.enabled = true;
     }
     try {
-      if (!canIUse('SystemCapability.Notification.LiveView')) {
-        this.liveViewUnavailable = true;
-      }
+      this.liveSupported = canIUse('SystemCapability.LiveView.LiveViewService');
     } catch (_) {
-      this.liveViewUnavailable = true;
+      this.liveSupported = false;
     }
     try {
       this.notifyAuthorized = await notificationManager.isNotificationEnabled();
@@ -187,17 +104,22 @@ export class LiveProgress {
 
   statusText(): string {
     if (!this.enabled) return '已关闭';
-    const permPart = this.notifyAuthorized ? '系统通知已授权' : '系统通知未授权（请点下方测试通知触发授权）';
-    if (this.transferCard) return '系统下载进度通知运行中';
-    if (this.transferWarning) return this.transferWarning + ' · ' + permPart;
-    const errPart = this.lastNotifyError ? ` · 最近异常：${this.lastNotifyError}` : '';
-    if (this.liveViewRunning) return `实况窗运行中 · ${permPart}${errPart}`;
-    if (!this.liveViewUnavailable) return `已开启（优先实况窗，自动降级通知栏）· ${permPart}${errPart}`;
-    return `已开启（通知栏进度与完成提醒）· ${permPart}${errPart}`;
+    const channel = this.liveViewRunning ? '实况窗运行中' :
+      (this.transferCard ? '系统下载进度' : (this.notifyShowing ? '通知栏进度' : '等待下载'));
+    const warning = this.liveWarning || (!this.liveSupported ? '设备不支持实况窗' : '');
+    const permission = this.notifyAuthorized ? '' : '请在系统设置中允许通知';
+    return [channel, warning, this.transferWarning, this.lastNotifyError || permission]
+      .filter((part: string) => part.length > 0).join(' · ');
+  }
+
+  private resetLiveRetry(): void {
+    this.liveWarning = '';
+    this.retryLiveAt = 0;
   }
 
   async setEnabled(on: boolean): Promise<void> {
     this.enabled = on;
+    this.resetLiveRetry();
     if (this.pref) {
       try {
         await this.pref.put('enabled', on);
@@ -238,6 +160,7 @@ export class LiveProgress {
   }
 
   async refreshPermissionState(): Promise<void> {
+    if (!this.liveViewRunning && this.retryLiveAt !== Number.MAX_SAFE_INTEGER) this.resetLiveRetry();
     try {
       this.notifyAuthorized = await notificationManager.isNotificationEnabled();
       if (this.notifyAuthorized) {
@@ -298,101 +221,128 @@ export class LiveProgress {
     }
   }
 
-  private async buildLiveViewPayload(state: AggregateState, seq: number, finished: boolean): Promise<liveViewManager.LiveView> {
-    const agent = await this.ensureWantAgent();
-    const pct = finished ? 100 : state.percent;
+  private async buildLiveViewPayload(state: AggregateState, ending: boolean): Promise<liveViewManager.LiveView> {
+    const completed = ending && state.allCompleted;
+    const agent = await this.ensureWantAgent(completed ? 2 : 1);
     const progressLayout: liveViewManager.ProgressLayout = {
-      layoutType: liveViewManager.LayoutType.LAYOUT_TYPE_PROGRESS,
-      progress: pct,
-      color: '#FF2563EB',
-      backgroundColor: '#FFE4EDFF',
-      indicatorType: liveViewManager.IndicatorType.INDICATOR_TYPE_UP,
-      indicatorIcon: 'live_capsule.png',
-      lineType: liveViewManager.LineType.LINE_TYPE_DOTTED_LINE,
+      layoutType: state.indeterminate ? liveViewManager.LayoutType.LAYOUT_TYPE_DEFAULT :
+        liveViewManager.LayoutType.LAYOUT_TYPE_PROGRESS,
+      progress: state.percent,
+      color: completed ? '#FF22B573' : '#FF4285F4',
+      backgroundColor: '#334B83D9',
+      indicatorType: liveViewManager.IndicatorType.INDICATOR_TYPE_UNDISPLAYED,
+      lineType: liveViewManager.LineType.LINE_TYPE_THICK_SOLID_LINE,
       nodeIcons: ['live_node.png', 'live_node.png']
     };
     const capsule: liveViewManager.TextCapsule = {
       type: liveViewManager.CapsuleType.CAPSULE_TYPE_TEXT,
-      status: 1,
+      status: ending ? -1 : 1,
       icon: 'live_capsule.png',
-      backgroundColor: '#FF2563EB',
-      title: finished ? '已完成' : (state.indeterminate ? '下载中' : `${pct}%`)
+      backgroundColor: completed ? '#FF107751' : '#FF1C263B',
+      title: state.capsule,
+      content: state.badge === state.capsule ? undefined : state.badge,
+      isContentDisplayed: state.badge !== state.capsule
     };
     const primary: liveViewManager.PrimaryData = {
-      title: finished ? 'FlowGet 下载完成' : state.title,
-      content: [
-        { text: finished ? `已完成 ${state.completedCount} 个文件` : state.detail, textColor: '#FF71717A' }
-      ],
-      keepTime: finished ? 1 : 0,
+      title: state.title,
+      content: [{ text: state.detail }],
+      extensionData: {
+        type: liveViewManager.ExtensionType.EXTENSION_TYPE_CAPSULE_TEXT,
+        text: completed ? '已完成' : state.badge
+      },
+      keepTime: completed ? 6 : 0,
       clickAction: agent,
       layoutData: progressLayout
     };
     const view: liveViewManager.LiveView = {
       id: LIVE_VIEW_ID,
-      event: 'DELIVERY',
-      sequence: seq,
+      event: 'PROGRESS',
+      sequence: ++this.liveSequence,
       isMute: true,
-      liveViewData: {
-        primary: primary,
-        capsule: capsule
-      }
+      liveViewData: { primary: primary, capsule: capsule }
     };
     return view;
   }
 
   private async tryUpdateLiveView(state: AggregateState): Promise<boolean> {
-    if (this.liveViewUnavailable) return false;
+    const now = Date.now();
+    if (!this.liveSupported || now < this.retryLiveAt) return this.liveViewRunning;
+    if (this.liveViewRunning && !this.liveThrottle.due(state, now, true)) return true;
     try {
-      const enabledOnSystem = await liveViewManager.isLiveViewEnabled();
-      if (!enabledOnSystem) {
-        this.liveViewUnavailable = true;
+      if (!this.liveViewRunning && !await liveViewManager.isLiveViewEnabled()) {
+        this.liveWarning = '系统实况窗未开启';
+        this.retryLiveAt = now + 60000;
         return false;
       }
-      const now = Date.now();
-      if (!this.liveViewRunning) {
-        this.liveSequence = 1;
-        const payload = await this.buildLiveViewPayload(state, this.liveSequence, false);
+      const payload = await this.buildLiveViewPayload(state, false);
+      if (!this.enabled) return false;
+      const result = this.liveViewRunning ? await liveViewManager.updateLiveView(payload) :
         await liveViewManager.startLiveView(payload);
-        this.liveViewRunning = true;
-        this.lastLiveAt = now;
-        this.lastLivePercent = state.percent;
-        return true;
-      }
-      // 严格遵守华为实况窗频控（5 分钟限流）：至少间隔 12 秒或进度变化 >= 10% 才刷新。
-      if (now - this.lastLiveAt < 12000 && Math.abs(state.percent - this.lastLivePercent) < 10) {
-        return true;
-      }
-      this.liveSequence++;
-      const payload = await this.buildLiveViewPayload(state, this.liveSequence, false);
-      await liveViewManager.updateLiveView(payload);
-      this.lastLiveAt = now;
-      this.lastLivePercent = state.percent;
+      this.liveViewRunning = true;
+      this.liveThrottle.mark(state, now);
+      this.liveWarning = result.resultCode === 0 ? '' : `实况窗部分内容未显示（${result.resultCode}）`;
       return true;
-    } catch (_) {
-      // 未获批 AGC 实况窗权益或参数受设备限制时，本次会话标记降级到标准下载进度通知。
-      this.liveViewUnavailable = true;
-      this.liveViewRunning = false;
+    } catch (e) {
+      const code = (e as BusinessError).code;
+      if (code === 1003500008) {
+        this.retryLiveAt = now + 12000;
+        this.liveWarning = '系统限制刷新频率';
+        return this.liveViewRunning;
+      }
+      if (code === 1003500006 || code === 1003500011) {
+        // 进程重建时系统可能仍保留上一张卡片，接续其版本号。
+        try {
+          const existing = await liveViewManager.getActiveLiveView(LIVE_VIEW_ID);
+          if (existing.event === 'PROGRESS') {
+            const seq = existing.sequence ?? 0;
+            this.liveSequence = seq < 2147483647 ? seq : 0;
+            this.liveViewRunning = true;
+            this.liveThrottle.reset();
+            this.retryLiveAt = now + 1000;
+            return true;
+          }
+        } catch (_) {}
+      }
+      if (code === 1003500009 || code === 1003500010) {
+        this.liveViewRunning = false;
+      } else if (this.liveViewRunning) {
+        await this.stopLiveViewIfRunning(new AggregateState());
+      }
+      this.liveWarning = code === 1003500005 ? '未开通进度实况窗权益' : `实况窗不可用（${code}）`;
+      // 权益未开通、用户已划掉或参数错误时，本轮不反复创建。
+      this.retryLiveAt = code === 401 || code === 1003500005 || code === 1003500009 || code === 1003500010 ?
+        Number.MAX_SAFE_INTEGER : now + 60000;
       return false;
     }
   }
 
-  private async stopLiveViewIfRunning(state: AggregateState, completed: boolean): Promise<void> {
+  private async stopLiveViewIfRunning(state: AggregateState): Promise<void> {
     if (!this.liveViewRunning) return;
-    this.liveViewRunning = false;
     try {
-      this.liveSequence++;
-      const payload = await this.buildLiveViewPayload(state, this.liveSequence, completed);
-      await liveViewManager.stopLiveView(payload);
-    } catch (_) {}
+      const payload = await this.buildLiveViewPayload(state, true);
+      let result: liveViewManager.LiveViewResult;
+      try {
+        result = await liveViewManager.stopLiveView(payload);
+      } catch (e) {
+        if ((e as BusinessError).code !== 1003500008) throw e as Error;
+        // 小文件可能在创建实况窗的同一秒完成。跨过限流窗口再结束一次。
+        await new Promise<void>((resolve) => { setTimeout(resolve, 1100); });
+        result = await liveViewManager.stopLiveView(payload);
+      }
+      if (result.resultCode !== 0) this.liveWarning = `实况窗结束异常（${result.resultCode}）`;
+    } catch (e) {
+      this.liveWarning = `实况窗结束失败（${(e as BusinessError).code}）`;
+    } finally {
+      this.liveViewRunning = false;
+      this.liveThrottle.reset();
+    }
   }
 
   private async publishFallbackNotification(state: AggregateState): Promise<void> {
     const now = Date.now();
-    const sig = `${state.title}|${state.detail}|${state.percent}|${state.indeterminate ? 1 : 0}`;
-    if (this.notifyShowing && sig === this.lastSignature) return;
-    if (this.notifyShowing && now - this.lastNotifyAt < 1500) return;
-
-    if (!await this.ensureNotificationPermission()) return;
+    if (!this.fallbackThrottle.due(state, now, false)) return;
+    if (!this.notifyAuthorized && (this.notifyAsked || !await this.ensureNotificationPermission())) return;
+    await this.ensureSlots();
     if (!this.templateChecked) {
       this.templateChecked = true;
       try {
@@ -414,30 +364,18 @@ export class LiveProgress {
         normal: {
           title: state.title,
           text: state.detail,
-          additionalText: state.indeterminate ? '' : `${state.percent}%`
+          additionalText: state.badge
         }
       }
     };
 
-    if (this.templateSupported) {
-      const templateData: Record<string, Object> = {
-        'title': state.title,
-        'fileName': state.detail,
-        'progressValue': state.percent,
-        'progressMaxValue': 100,
-        'isProgressIndeterminate': state.indeterminate
-      };
-      req.template = {
-        name: 'downloadTemplate',
-        data: templateData
-      };
-    }
+    if (this.templateSupported) req.template = downloadTemplate(state);
+    if (!this.enabled) return;
 
     try {
       await notificationManager.publish(req);
       this.notifyShowing = true;
-      this.lastNotifyAt = now;
-      this.lastSignature = sig;
+      this.fallbackThrottle.mark(state, now);
       this.lastNotifyError = '';
     } catch (e) {
       const err = e as BusinessError;
@@ -445,42 +383,18 @@ export class LiveProgress {
     }
   }
 
-  private async finishFallbackNotification(completedCount: number, notifyCompletion: boolean): Promise<void> {
-    if (this.notifyShowing) {
-      this.notifyShowing = false;
-      this.lastSignature = '';
-      try { await notificationManager.cancel(NOTIFY_PROGRESS_ID); } catch (_) {}
-    }
-    if (!notifyCompletion || completedCount <= 0) return;
-    try {
-      if (!await this.ensureNotificationPermission(false)) return;
-      const agent = await this.ensureWantAgent(2);
-      const doneReq: notificationManager.NotificationRequest = {
-        id: NOTIFY_DONE_ID,
-        notificationSlotType: notificationManager.SlotType.SOCIAL_COMMUNICATION,
-        isAlertOnce: false,
-        wantAgent: agent,
-        content: {
-          notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
-          normal: {
-            title: 'FlowGet 下载完成',
-            text: `已完成 ${completedCount} 个文件，点击查看`,
-            additionalText: '100%'
-          }
-        }
-      };
-      await notificationManager.publish(doneReq);
-      this.lastNotifyError = '';
-    } catch (e) {
-      const err = e as BusinessError;
-      this.lastNotifyError = `汇总通知失败(${err && err.code !== undefined ? err.code : 0})`;
-    }
+  private async cancelFallback(): Promise<void> {
+    if (!this.notifyShowing) return;
+    this.notifyShowing = false;
+    this.fallbackThrottle.reset();
+    try { await notificationManager.cancel(NOTIFY_PROGRESS_ID); } catch (_) {}
   }
 
   private async publishCompletedBanner(title: string, text: string, notifyId: number): Promise<void> {
     try {
       if (!await this.ensureNotificationPermission(false)) return;
       const agent = await this.ensureWantAgent(2);
+      if (!this.enabled) return;
       const req: notificationManager.NotificationRequest = {
         id: notifyId,
         notificationSlotType: notificationManager.SlotType.SOCIAL_COMMUNICATION,
@@ -503,38 +417,23 @@ export class LiveProgress {
     }
   }
 
-  /** 单个文件下载完成时推送完成通知；2 秒内连续完成多个文件自动合并防刷屏限流。 */
-  async notifyFileCompleted(relativePath: string, sizeBytes: number): Promise<void> {
+  /** 同一时间窗的完成事件只展示一次，不重复发送整队汇总。 */
+  notifyFileCompleted(relativePath: string, sizeBytes: number): void {
     if (!this.enabled) return;
-    const now = Date.now();
-    const name = baseFileName(relativePath);
-    if (now - this.batchDoneLastAt > 2000 && this.batchDoneTimer < 0) {
-      this.batchDoneCount = 1;
-      this.batchDoneLastAt = now;
-      this.batchDoneLatestName = name;
-      this.batchDoneLatestSize = sizeBytes;
-      const notifyId = NOTIFY_FILE_BASE_ID + (this.fileDoneSeq % 100);
-      this.fileDoneSeq++;
-      await this.publishCompletedBanner('已下载完成', `${name}（${formatBytes(sizeBytes)}）`, notifyId);
-      return;
-    }
     this.batchDoneCount++;
-    this.batchDoneLastAt = now;
-    this.batchDoneLatestName = name;
+    this.batchDoneLatestName = baseFileName(relativePath);
     this.batchDoneLatestSize = sizeBytes;
-    if (this.batchDoneTimer >= 0) {
-      clearTimeout(this.batchDoneTimer);
-    }
+    if (this.batchDoneTimer >= 0) return;
     this.batchDoneTimer = setTimeout(() => {
       this.batchDoneTimer = -1;
       const count = this.batchDoneCount;
-      const latest = this.batchDoneLatestName;
-      const size = this.batchDoneLatestSize;
       this.batchDoneCount = 0;
+      if (!this.enabled || count === 0) return;
       const title = count > 1 ? `已下载完成 ${count} 个文件` : '已下载完成';
-      const text = count > 1 ? `最新：${latest}（${formatBytes(size)}），点击查看全部` : `${latest}（${formatBytes(size)}）`;
+      const text = count > 1 ? '点击查看文件列表' :
+        `${this.batchDoneLatestName}（${formatBytes(this.batchDoneLatestSize)}）`;
       this.publishCompletedBanner(title, text, NOTIFY_DONE_ID);
-    }, 1500);
+    }, 2000);
   }
 
   /** 在「设置」页主动测试通知授权与横幅弹出。 */
@@ -578,8 +477,7 @@ export class LiveProgress {
       try { backgroundTaskManager.off('continuousTaskCancel', this.onTransferCancel); } catch (_) {}
       this.transferListening = false;
     }
-    this.transferSignature = '';
-    this.transferUpdatedAt = 0;
+    this.transferThrottle.reset();
     if (!this.transferCard) return;
     this.transferCard = undefined;
     try { await backgroundTaskManager.stopBackgroundRunning(this.context); } catch (_) {
@@ -604,9 +502,7 @@ export class LiveProgress {
         } catch (_) { /* The next publish also detects a revoked card. */ }
       }
       const now = Date.now();
-      const signature = state.title + '|' + state.detail;
-      if (this.transferSignature && (now - this.transferUpdatedAt < 1500 ||
-        (signature === this.transferSignature && now - this.transferUpdatedAt < 30000))) return true;
+      if (!this.transferThrottle.due(state, now, false, true)) return true;
       const request: notificationManager.NotificationRequest = {
         id: this.transferCard.notificationId,
         notificationSlotType: notificationManager.SlotType.LIVE_VIEW,
@@ -615,14 +511,10 @@ export class LiveProgress {
           notificationContentType: notificationManager.ContentType.NOTIFICATION_CONTENT_SYSTEM_LIVE_VIEW,
           systemLiveView: { typeCode: 8, title: state.title, text: state.detail }
         },
-        template: {
-          name: 'downloadTemplate',
-          data: { 'title': state.title, 'fileName': state.detail, 'progressValue': state.percent }
-        }
+        template: downloadTemplate(state)
       };
       await notificationManager.publish(request);
-      this.transferSignature = signature;
-      this.transferUpdatedAt = now;
+      this.transferThrottle.mark(state, now);
       return true;
     } catch (e) {
       this.transferBlocked = true;
@@ -632,56 +524,65 @@ export class LiveProgress {
     }
   }
 
-  /** 由 DownloadService.tick() 调用，按当前任务队列同步单聚合实况进度。 */
-  async sync(tasks: DownloadTask[], totalSpeedBps: number = 0): Promise<void> {
+  // 在任务锁内只读取快照。系统调用串行执行，慢调用期间合并中间帧。
+  sync(tasks: DownloadTask[]): void {
     if (!this.enabled) return;
-    // 只为非托管分片传输申请系统卡片，排除旧任务，避免历史总量压低进度变化。
-    const running = tasks.filter((t: DownloadTask) => t.status === TaskState.Running);
-    const needsCard = running.some((t: DownloadTask) => t.engineId.startsWith('rcp:'));
-    if (needsCard) {
-      const current = computeAggregate(running, totalSpeedBps);
-      if (await this.updateTransferCard(current)) {
-        if (this.liveViewRunning || this.notifyShowing) {
-          await this.stopLiveViewIfRunning(current, false);
-          await this.finishFallbackNotification(0, false);
-        }
-        return;
+    const state = this.progress.snapshot(tasks, this.readBytes);
+    if (!state.active && state.totalCount === 0 && !this.liveViewRunning && !this.transferListening &&
+      !this.transferCard && !this.notifyShowing && !this.publishing) return;
+    if (!state.active && this.pending && !this.pending.active && !state.allCompleted) return;
+    this.pending = state;
+    if (!this.publishing) this.publishing = this.publishPending();
+  }
+
+  private async publishPending(): Promise<void> {
+    try {
+      while (this.enabled && this.pending) {
+        const state = this.pending;
+        this.pending = undefined;
+        await this.publishState(state);
       }
-      if (!this.enabled) return;
-    } else {
+    } catch (e) {
+      this.lastNotifyError = `进度更新异常（${(e as BusinessError).code}）`;
+    } finally {
+      this.publishing = undefined;
+    }
+  }
+
+  private async publishState(state: AggregateState): Promise<void> {
+    if (!state.needsTransfer) {
       this.transferBlocked = false;
       this.transferWarning = '';
       await this.releaseTransferCard();
     }
-    const state = computeAggregate(tasks, totalSpeedBps);
     if (!state.active) {
-      const wasActive = this.liveViewRunning || this.notifyShowing;
-      await this.stopLiveViewIfRunning(state, state.allCompleted);
-      await this.finishFallbackNotification(state.completedCount, wasActive && state.allCompleted);
+      this.resetLiveRetry();
+      await this.stopLiveViewIfRunning(state);
+      await this.cancelFallback();
       return;
     }
-    const handledByLiveView = await this.tryUpdateLiveView(state);
-    if (handledByLiveView) {
-      // 若实况窗已接管，确保不重复显示降级通知。
-      if (this.notifyShowing) {
-        this.notifyShowing = false;
-        try { await notificationManager.cancel(NOTIFY_PROGRESS_ID); } catch (_) {}
-      }
-      return;
+    // dataTransfer 需要更新系统指定的通知，不能用应用自己的实况窗 ID 替代。
+    const transfer = state.needsTransfer && await this.updateTransferCard(state);
+    if (!this.enabled) return;
+    const live = await this.tryUpdateLiveView(state);
+    if (transfer || live) {
+      await this.cancelFallback();
+    } else if (this.enabled) {
+      await this.publishFallbackNotification(state);
     }
-    await this.publishFallbackNotification(state);
   }
 
-  async dismissAll(): Promise<void> {
+  private async dismissAll(): Promise<void> {
+    this.pending = undefined;
+    this.progress.reset();
+    if (this.batchDoneTimer >= 0) clearTimeout(this.batchDoneTimer);
+    this.batchDoneTimer = -1;
+    this.batchDoneCount = 0;
+    if (this.publishing) await this.publishing;
     this.transferBlocked = false;
     this.transferWarning = '';
     await this.releaseTransferCard();
-    const empty = new AggregateState();
-    await this.stopLiveViewIfRunning(empty, false);
-    if (this.notifyShowing) {
-      this.notifyShowing = false;
-      this.lastSignature = '';
-      try { await notificationManager.cancel(NOTIFY_PROGRESS_ID); } catch (_) {}
-    }
+    await this.stopLiveViewIfRunning(new AggregateState());
+    await this.cancelFallback();
   }
 }

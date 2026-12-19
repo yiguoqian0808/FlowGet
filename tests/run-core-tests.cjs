@@ -10,7 +10,9 @@ async function main(){
     for(const name of fs.readdirSync(path.join(source,dir))) if(name.endsWith('.ets')) fs.copyFileSync(path.join(source,dir,name),path.join(tmp,dir,name.replace(/\.ets$/,'.ts')));
   }
   const files=['core','providers'].flatMap(d=>fs.readdirSync(path.join(tmp,d)).map(n=>path.join(tmp,d,n)));
-  cp.execFileSync(process.platform==='win32'?'tsc.cmd':'tsc',['--strict','--target','ES2020','--module','commonjs','--outDir',path.join(tmp,'out'),...files],{stdio:'inherit',shell:process.platform==='win32'});
+  const args=['--strict','--target','ES2020','--module','commonjs','--outDir',path.join(tmp,'out'),...files];
+  if(process.env.FLOWGET_TSC) cp.execFileSync(process.execPath,[process.env.FLOWGET_TSC,...args],{stdio:'inherit'});
+  else cp.execFileSync(process.platform==='win32'?'tsc.cmd':'tsc',args,{stdio:'inherit',shell:process.platform==='win32'});
   const M=require(path.join(tmp,'out/core/Models')), P=require(path.join(tmp,'out/core/PathPolicy')), S=require(path.join(tmp,'out/core/Scheduler')), R=require(path.join(tmp,'out/core/Recovery')), V=require(path.join(tmp,'out/providers/Provider')), C=require(path.join(tmp,'out/providers/CloudScan'));
   let count=0; const test=async(name,fn)=>{await fn();console.log('PASS '+name);count++};
   const {ChunkProgress,SpeedWindow,displayBytes}=require(path.join(tmp,'out/core/TransferSpeed'));
@@ -46,6 +48,61 @@ async function main(){
   const missing={inspect:async()=>({exists:false,regular:false,size:-1})};
   const spec=(name,n=3)=>V.directSpec('https://example.test/'+encodeURIComponent(name),name,n);
   const task=(id,state,batch='one',relativePath='资料/a.jpg')=>Object.assign(new M.DownloadTask(),{id,status:state,batchId:batch,relativePath});
+  const {DownloadProgress,ProgressThrottle}=require(path.join(tmp,'out/core/DownloadProgress'));
+  const running=(id,total=100)=>Object.assign(task(id,M.TaskState.Running),{total,engineId:'rcp:'+id,speedBps:512000});
+  await test('notifications count incoming bytes and exclude old downloads',()=>{
+    const p=new DownloadProgress(), active=running('a'), old=task('old',M.TaskState.Completed);
+    old.total=1000000;
+    const s=p.snapshot([old,active],()=>42);
+    assert.equal(s.totalCount,1);
+    assert.equal(s.badge,'42%');
+    assert.equal(s.detail,'42 B / 100 B · 500.0 KB/s');
+    assert.equal(active.received,0);
+    assert.equal(p.snapshot([active],()=>120).percent,99);
+    active.status=M.TaskState.Completed;
+    const done=p.snapshot([old,active],()=>0);
+    assert.equal(done.percent,100);
+    assert.equal(done.badge,'1/1');
+    assert.equal(p.snapshot([old,active],()=>0).allCompleted,false);
+  });
+  await test('overlapping batches keep a common byte denominator until the queue ends',()=>{
+    const p=new DownloadProgress(), a=running('a'), b=running('b',300);
+    b.batchId='two';
+    b.engineId='managed';
+    assert.equal(p.snapshot([a,b],()=>0).needsTransfer,true);
+    a.status=M.TaskState.Completed;
+    const s=p.snapshot([a,b],()=>100);
+    assert.equal(s.percent,50);
+    assert.equal(s.needsTransfer,false);
+    assert.equal(s.detail,'已完成 1/2 · 500.0 KB/s');
+    assert.equal(p.snapshot([b],()=>120).percent,40);
+    b.status=M.TaskState.Completed;
+    assert.equal(p.snapshot([b],()=>0).allCompleted,true);
+  });
+  await test('unknown totals, pauses, errors and removals never announce success',()=>{
+    for(const end of [M.TaskState.Paused,M.TaskState.Failed,M.TaskState.Unknown,'removed']){
+      const p=new DownloadProgress(), a=running('a'), b=running('b',-1);
+      const s=p.snapshot([a,b],()=>50);
+      assert.ok(s.indeterminate && !s.badge.includes('%'));
+      a.status=M.TaskState.Completed;
+      b.status=end;
+      assert.equal(p.snapshot(end==='removed'?[a]:[a,b],()=>0).allCompleted,false);
+    }
+  });
+  await test('one-second notification cadence, live view 12s or 10 points, idle heartbeat',()=>{
+    const p=new DownloadProgress(), a=running('a'), gate=new ProgressThrottle();
+    const frame=n=>p.snapshot([a],()=>n);
+    gate.mark(frame(20),0);
+    assert.equal(gate.due(frame(31),999,true),false);
+    assert.equal(gate.due(frame(30),1000,true),true);
+    assert.equal(gate.due(frame(21),1000,false),true);
+    assert.equal(gate.due(frame(21),11999,true),false);
+    assert.equal(gate.due(frame(21),12000,true),true);
+    assert.equal(gate.due(frame(20),30000,true),false);
+    assert.equal(gate.due(frame(20),30000,false,true),true);
+    gate.reset();
+    assert.equal(gate.due(frame(20),10,false),true);
+  });
   await test('Chinese and nested path preserved',()=>assert.equal(P.safeRelativePath('资料/中文 图.jpg'),'资料/中文 图.jpg'));
   await test('unsafe paths rejected',()=>{for(const p of ['../a','/a','a/../b','C:/x','a\\b','a//b','a/','CON.txt','a.','a/ x','a\x00b'])assert.throws(()=>P.safeRelativePath(p));});
   await test('URL validation and share recognition',()=>{assert.throws(()=>P.validateDirectUrl('file:///a'));assert.throws(()=>P.validateDirectUrl('https://user:pass@example.test/a'));assert.throws(()=>P.validateDirectUrl('https://a\\b/a'));assert.equal(V.classifyLink('https://pan.quark.cn/s/abc'),V.LinkKind.Quark);assert.throws(()=>V.directSpec('https://pan.quark.cn/s/abc'));assert.equal(P.urlFileName('https://example.test/a%2Fb'),'download.bin');});
