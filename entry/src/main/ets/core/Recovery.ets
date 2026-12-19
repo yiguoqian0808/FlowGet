@@ -1,5 +1,24 @@
-import { DownloadTask, TransferSpec, isReserved } from './Models';
+import { DownloadTask, TaskState, TransferSpec, isReserved } from './Models';
 import { targetKey } from './PathPolicy';
+
+// 仅用于冷启动加载。RCP 的 worker 和分片位图只存在于原进程，不能用旧 ID 查询或续写。
+export function detachExpiredRange(task: DownloadTask): boolean {
+  if (!task.id || task.engineId !== 'rcp:' + task.id ||
+    task.status === TaskState.Unknown || task.status === TaskState.Completed) return false;
+  task.engineId = '';
+  task.speedBps = 0;
+  if (task.status !== TaskState.Failed || task.error === '应用重启后分片会话已重置，请点击重试') {
+    task.error = '应用重启后分片会话已结束，点击重试将重新下载';
+  }
+  task.status = TaskState.Failed;
+  return true;
+}
+
+export function sameShareFile(task: DownloadTask, spec: TransferSpec): boolean {
+  const size = task.expectedBytes >= 0 ? task.expectedBytes : task.total;
+  return task.provider === spec.provider && task.fileId.length > 0 && task.fileId === spec.fileId &&
+    task.relativePath === spec.path && (size < 0 || spec.size === size);
+}
 export class LocalEntry { exists: boolean = false; regular: boolean = false; size: number = -1; }
 export interface LocalInspector { inspect(path: string): Promise<LocalEntry>; }
 export class RecoveryPlan {

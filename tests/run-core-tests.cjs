@@ -89,6 +89,24 @@ async function main(){
   const missing={inspect:async()=>({exists:false,regular:false,size:-1})};
   const spec=(name,n=3)=>V.directSpec('https://example.test/'+encodeURIComponent(name),name,n);
   const task=(id,state,batch='one',relativePath='资料/a.jpg')=>Object.assign(new M.DownloadTask(),{id,status:state,batchId:batch,relativePath});
+  await test('cold start releases only stale RCP targets and validates original share identity',async()=>{
+    const lost=Object.assign(task('a',M.TaskState.Running),{
+      engineId:'rcp:a',provider:'quark-guest',fileId:'example-id',expectedBytes:5
+    });
+    const original=Object.assign(new M.TransferSpec(),{
+      provider:'quark-guest',fileId:'example-id',path:lost.relativePath,size:5
+    });
+    assert.equal(R.detachExpiredRange(lost),true);
+    assert.equal(lost.status,M.TaskState.Failed);
+    assert.equal(lost.engineId,'');
+    assert.equal((await R.planRecovery([original],[lost],missing)).candidates.length,1);
+    assert.equal(R.sameShareFile(lost,original),true);
+    assert.equal(R.sameShareFile(lost,Object.assign(new M.TransferSpec(),original,{size:6})),false);
+    for(const state of [M.TaskState.Unknown,M.TaskState.Completed]){
+      assert.equal(R.detachExpiredRange(Object.assign(task('b',state),{engineId:'rcp:b'})),false);
+    }
+    assert.equal(R.detachExpiredRange(Object.assign(task('c',M.TaskState.Running),{engineId:'system-id'})),false);
+  });
   const {DownloadProgress,ProgressThrottle}=require(path.join(tmp,'out/core/DownloadProgress'));
   const running=(id,total=100)=>Object.assign(task(id,M.TaskState.Running),{total,engineId:'rcp:'+id,speedBps:512000});
   await test('notifications count incoming bytes and exclude old downloads',()=>{

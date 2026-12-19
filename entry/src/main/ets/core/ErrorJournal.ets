@@ -2,7 +2,7 @@
 export enum Issue {
   Startup = 1001, Async = 1002, Crash = 1003, Freeze = 1004,
   Resolve = 2001, Queue = 2002, Refresh = 2003, Start = 2004, Transfer = 2005,
-  Inspect = 2006, Save = 2007, Control = 2008, Remove = 2009,
+  Inspect = 2006, Save = 2007, Control = 2008, Remove = 2009, Preflight = 2010,
   Files = 3001, Export = 3002, History = 3003, Clipboard = 3004,
   Login = 4001, Session = 4002, Sync = 4003, Update = 4004,
   LiveStart = 5001, LiveUpdate = 5002, Capsule = 5003, LiveStop = 5004, LiveCheck = 5005,
@@ -16,6 +16,7 @@ export function issueTitle(kind: Issue): string {
     case Issue.Crash: return '系统报告了应用崩溃';
     case Issue.Freeze: return '系统报告了应用卡顿';
     case Issue.Resolve: return '链接解析失败';
+    case Issue.Preflight: return '检查下载目标失败';
     case Issue.Queue: return '加入下载队列失败';
     case Issue.Refresh: return '刷新任务状态失败';
     case Issue.Start: return '启动下载失败';

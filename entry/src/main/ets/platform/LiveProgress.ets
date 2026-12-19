@@ -74,6 +74,7 @@ export class LiveProgress {
   private lastLiveResult: string = '';
   private simpleCapsule: boolean = false;
   private retryLiveAt: number = 0;
+  private liveEntitlementDenied: boolean = false;
   private liveViewRunning: boolean = false;
   private liveSequence: number = 0;
   private notifyAsked: boolean = false;
@@ -164,6 +165,7 @@ export class LiveProgress {
 
   async setEnabled(on: boolean): Promise<void> {
     this.enabled = on;
+    this.liveEntitlementDenied = false;
     this.resetLiveRetry();
     if (this.pref) {
       try {
@@ -347,7 +349,7 @@ export class LiveProgress {
 
   private async tryUpdateLiveView(state: AggregateState): Promise<boolean> {
     const now = Date.now();
-    if (!this.liveSupported || now < this.retryLiveAt) return this.liveViewRunning;
+    if (!this.liveSupported || this.liveEntitlementDenied || now < this.retryLiveAt) return this.liveViewRunning;
     if (this.liveViewRunning && !this.liveThrottle.due(state, now, true)) return true;
     const phase = this.liveViewRunning ? '更新' : '创建';
     try {
@@ -381,6 +383,7 @@ export class LiveProgress {
       return true;
     } catch (e) {
       const code = (e as BusinessError).code;
+      if (code === 1003500005) this.liveEntitlementDenied = true;
       this.recordLiveResult(phase + ' · ' + liveError(code));
       if (code !== 1003500006 && code !== 1003500011) {
         appLog.report(this.liveViewRunning ? Issue.LiveUpdate : Issue.LiveStart, code);

@@ -1,5 +1,6 @@
 import { http } from '@kit.NetworkKit';
-import { TransferSpec } from '../core/Models';
+import { DownloadTask, TransferSpec } from '../core/Models';
+import { sameShareFile } from '../core/Recovery';
 import { LinkInput } from '../core/ShareText';
 import { safeRelativePath, validateDirectUrl } from '../core/PathPolicy';
 import { CloudProvider, CloudItem, FilePage, LinkLease } from '../providers/Provider';
@@ -76,10 +77,11 @@ async function deleteQuarkFolder(fid: string, cookie: string): Promise<void> {
 }
 
 function assertSuccess(status: number, code: number, label: string): void {
-  if (code === 23018) throw new Error(label + '游客下载大小受限，请先在「账号」页登录' + label);
-  if (code === 31001) throw new Error(label + '要求登录，请先在「账号」页登录' + label);
-  if (code === 41008 || code === 41004) throw new Error(label + '分享已失效或被取消');
-  if (code === 41011 || code === 41010) throw new Error(label + '提取码错误或缺失，请核对分享提取码');
+  const number = '（错误码 ' + code.toString() + '）';
+  if (code === 23018) throw new Error(label + '游客下载大小受限，请先在「账号」页登录' + label + number);
+  if (code === 31001) throw new Error(label + '要求登录，请先在「账号」页登录' + label + number);
+  if (code === 41008 || code === 41004) throw new Error(label + '分享已失效或被取消' + number);
+  if (code === 41011 || code === 41010) throw new Error(label + '提取码错误或缺失，请核对分享提取码' + number);
   if (status !== 200 || code !== 0) throw new Error(label + '分享服务拒绝请求（code ' + code.toString() + '），请检查分享权限或重新登录');
 }
 
@@ -255,7 +257,7 @@ class GuestSession implements CloudProvider {
   }
 }
 
-export async function resolveQuark(input: LinkInput, uc: boolean = false): Promise<TransferSpec[]> {
+export async function resolveQuark(input: LinkInput, uc: boolean = false, retry?: DownloadTask): Promise<TransferSpec[]> {
   const match = uc
     ? /^https?:\/\/(?:drive|fast)\.uc\.cn\/s\/([A-Za-z0-9_-]+)(?:[/?#]|$)/i.exec(input.url)
     : /^https?:\/\/pan\.quark\.cn\/s\/([A-Za-z0-9_-]+)(?:[/?#]|$)/i.exec(input.url);
@@ -274,8 +276,8 @@ export async function resolveQuark(input: LinkInput, uc: boolean = false): Promi
   const session = new GuestSession(); session.id = match[1]; session.uc = uc; session.token = reply.data.stoken;
   const scanned = await scanCloud(session, session.id, '0', input.name || '', () => false);
   if (!scanned.length) throw new Error('分享中没有文件');
-  if (pending.size + scanned.length > 20000) throw new Error('本次会话的待解析文件过多，请重新打开应用');
   const result: TransferSpec[] = [];
+  const leases = new Map<string, GuestFile>();
   for (const f of scanned) {
     const entry = session.entries.get(f.fileId);
     if (!entry) throw new Error('分享文件身份不一致');
@@ -284,10 +286,24 @@ export async function resolveQuark(input: LinkInput, uc: boolean = false): Promi
     // Store only a share locator, never the access code, token or signed lease in the task database.
     spec.url = (uc ? 'https://drive.uc.cn/s/' : 'https://pan.quark.cn/s/') + session.id;
     spec.path = safeRelativePath(f.path); spec.size = f.size;
-    pending.set(spec.fileId, new GuestFile(session, entry));
+    if (retry && !sameShareFile(retry, spec)) continue;
     result.push(spec);
+    leases.set(spec.fileId, new GuestFile(session, entry));
   }
+  const additions = result.filter((spec: TransferSpec) => !pending.has(spec.fileId)).length;
+  if (pending.size + additions > 20000) throw new Error('本次会话的待解析文件过多，请重新打开应用');
+  leases.forEach((file: GuestFile, id: string) => { pending.set(id, file); });
   return result;
+}
+
+export async function restoreShareForRetry(task: DownloadTask): Promise<void> {
+  if (pending.has(task.fileId)) return;
+  const uc = task.provider === 'uc-guest';
+  if (!getAccountCookie(uc ? 'uc' : 'quark')) throw new Error('请先登录对应网盘，再重试下载');
+  const input = new LinkInput();
+  input.url = task.sourceUrl;
+  const matches = await resolveQuark(input, uc, task);
+  if (matches.length !== 1) throw new Error('原分享文件已变化，请重新解析并确认文件');
 }
 
 export async function quarkLease(identity: string): Promise<QuarkLease> {

@@ -1,10 +1,10 @@
 import { SpeedWindow } from '../core/TransferSpeed';
-import { releaseQuark } from '../platform/QuarkResolver';
+import { releaseQuark, restoreShareForRetry } from '../platform/QuarkResolver';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { DownloadTask, HistoryEntry, TaskState, TransferSpec, isLive } from '../core/Models';
 import { nextTasks } from '../core/Scheduler';
-import { planRecovery, RecoveryPlan } from '../core/Recovery';
+import { detachExpiredRange, planRecovery, RecoveryPlan } from '../core/Recovery';
 import { TaskStore } from '../platform/TaskStore';
 import { LocalStorage } from '../platform/LocalStorage';
 import { AgentEngine } from '../platform/AgentEngine';
@@ -75,7 +75,9 @@ export class DownloadService {
     this.historyRows = await this.store.loadHistory();
     // 创建系统任务之前已落库；未知状态禁止自动重建或覆盖文件。
     for (const t of this.tasks) {
-      if (!t.engineId && isLive(t.status)) {
+      if (detachExpiredRange(t)) {
+        await this.save(t);
+      } else if (!t.engineId && isLive(t.status)) {
         t.status = TaskState.Unknown;
         t.error = '上次创建任务中断，请核查后再操作';
         await this.store.save(t);
@@ -201,9 +203,9 @@ export class DownloadService {
   }
 
   async preview(specs: TransferSpec[]): Promise<RecoveryPlan> {
-    this.acquire();
-    try { return await planRecovery(specs, this.tasks, this.files); }
-    finally { this.locked = false; }
+    if (!this.initialized) throw new Error('任务中心尚未初始化');
+    // 预览只读取目标索引，不与启动时的同步争锁。入队时仍在锁内重新核查。
+    return await planRecovery(specs, this.tasks, this.files);
   }
 
   async enqueue(specs: TransferSpec[]): Promise<RecoveryPlan> {
@@ -389,6 +391,12 @@ export class DownloadService {
   }
 
   async retry(id: string): Promise<void> {
+    const original = this.tasks.find((x: DownloadTask) => x.id === id);
+    if (original && original.status === TaskState.Failed && !original.engineId &&
+      (original.provider === 'quark-guest' || original.provider === 'uc-guest')) {
+      // 网络请求不得占用任务锁。重新定位原文件成功之后才允许清理旧临时文件。
+      await restoreShareForRetry(original);
+    }
     this.acquire();
     try {
       const t = this.tasks.find((x: DownloadTask) => x.id === id);

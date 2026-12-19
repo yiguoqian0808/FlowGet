@@ -384,6 +384,7 @@ struct Index {
   }
 
   private acceptClipboard(): void {
+    if (!this.pageVisible || this.activeModal !== 'clip' || this.busy) return;
     const text = this.clipText;
     this.closeModal('clip');
     this.tab = 0;
@@ -711,7 +712,7 @@ struct Index {
   }
 
   private async preview(): Promise<void> {
-    if (!this.service || !this.ready || this.busy) return;
+    if (!this.pageVisible || !this.service || !this.ready || this.busy) return;
     if (!this.input.trim()) {
       this.setNotice('请先粘贴分享文案或下载链接', true);
       return;
@@ -721,11 +722,13 @@ struct Index {
     this.previewOpen = false;
     const submitted = this.input;
     const submittedCode = this.extractCode.trim();
+    let checkingFiles = false;
     try {
       const parsed = await resolveInputBatch(submitted, submittedCode);
-      if (this.input !== submitted) return;
+      if (this.input !== submitted || this.extractCode.trim() !== submittedCode) return;
+      checkingFiles = true;
       const p = await this.service.preview(parsed);
-      if (this.input !== submitted) return;
+      if (this.input !== submitted || this.extractCode.trim() !== submittedCode) return;
       this.specs = parsed;
       this.previewScanned = p.scanned;
       this.previewReady = p.candidates.length;
@@ -758,7 +761,8 @@ struct Index {
         this.enqueueModal('clipPerm');
       }
     } catch (e) {
-      appLog.report(Issue.Resolve, e as Object);
+      if (this.input !== submitted || this.extractCode.trim() !== submittedCode) return;
+      appLog.report(checkingFiles ? Issue.Preflight : Issue.Resolve, e as Object);
       this.setNotice((e as Error).message || '无法解析输入', true);
     } finally {
       this.busy = false;
@@ -904,7 +908,7 @@ struct Index {
       this.syncLocalLists();
     } catch (e) {
       appLog.report(Issue.Control, e as Object);
-      this.setNotice('无法重试：目标文件已存在或原系统任务未释放', true);
+      this.setNotice((e as Error).message || '无法重试，请检查任务状态', true);
     } finally {
       this.busy = false;
     }

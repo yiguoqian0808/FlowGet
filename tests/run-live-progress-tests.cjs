@@ -168,6 +168,11 @@ async function main() {
   assert.match(b.controller.statusText(), /1003500005/);
   assert.deepEqual(b.journal.list(true).map(row => row.code), ['1003500005']);
   assert.match(await b.controller.checkLiveView(), /1003500005/);
+  let attemptsAfterDenial=0;
+  b.live.startLiveView=async () => { attemptsAfterDenial++; return {resultCode:0}; };
+  b.task.status='running';
+  await b.send(65000,10);
+  assert.equal(attemptsAfterDenial,0);
   console.log('PASS entitlement denial, managed fallback and pause');
 
   const c = await setup();
