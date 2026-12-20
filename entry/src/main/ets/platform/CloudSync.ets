@@ -1,6 +1,7 @@
 import { http } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { appLog } from './AppLog';
+import { featureDisabled } from './RemoteFeatures';
 import { Issue } from '../core/ErrorJournal';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
@@ -187,6 +188,7 @@ async function postSync(body: SyncRequestBody): Promise<SyncResponseBody> {
 }
 
 export async function syncCookiesWithCloud(unionId: string): Promise<number> {
+  if (featureDisabled('cloud-sync')) return 0;
   if (!unionId || !activeEndpoint) return 0;
   try {
     const localSnap = exportAccountSnapshot();
@@ -223,6 +225,10 @@ export async function syncCookiesWithCloud(unionId: string): Promise<number> {
 export async function syncHistoryWithCloud(unionId: string, localEntries: HistoryEntry[]): Promise<CloudSyncResult> {
   const out = new CloudSyncResult();
   out.merged = localEntries.slice();
+  if (featureDisabled('cloud-sync')) {
+    out.hint = '云同步暂不可用，已保留本机数据';
+    return out;
+  }
   if (!unionId) {
     out.hint = '请先登录华为账号';
     return out;

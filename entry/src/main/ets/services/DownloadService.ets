@@ -11,6 +11,8 @@ import { AgentEngine } from '../platform/AgentEngine';
 import { RangeEngine } from '../platform/RangeEngine';
 import { LiveProgress } from '../platform/LiveProgress';
 import { appLog } from '../platform/AppLog';
+import { providerFeature } from '../core/FeaturePolicy';
+import { requireFeature } from '../platform/RemoteFeatures';
 import { Issue } from '../core/ErrorJournal';
 import { getHuaweiAccount, markHuaweiSynced } from '../platform/HuaweiAccount';
 import {
@@ -209,6 +211,8 @@ export class DownloadService {
   }
 
   async enqueue(specs: TransferSpec[]): Promise<RecoveryPlan> {
+    requireFeature('download', '下载');
+    for (const spec of specs) requireFeature(providerFeature(spec.provider), '该平台下载');
     this.acquire();
     try {
       const plan = await planRecovery(specs, this.tasks, this.files);
@@ -391,7 +395,9 @@ export class DownloadService {
   }
 
   async retry(id: string): Promise<void> {
+    requireFeature('download', '下载');
     const original = this.tasks.find((x: DownloadTask) => x.id === id);
+    if (original) requireFeature(providerFeature(original.provider), '该平台下载');
     if (original && original.status === TaskState.Failed && !original.engineId &&
       (original.provider === 'quark-guest' || original.provider === 'uc-guest')) {
       // 网络请求不得占用任务锁。重新定位原文件成功之后才允许清理旧临时文件。

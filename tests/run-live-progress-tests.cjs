@@ -134,6 +134,38 @@ function testLogLifecycle() {
 
 async function main() {
   testLogLifecycle();
+  const policyModule = load('core/FeaturePolicy', {}, Date);
+  let savedPolicy = '{"revision":3,"disabled":["quark"]}';
+  let remotePolicy;
+  const features = load('platform/RemoteFeatures', {
+    '../core/FeaturePolicy': policyModule,
+    '@kit.ArkData': { preferences: { getPreferences: async () => ({
+      get: async () => savedPolicy,
+      put: async (_, value) => { savedPolicy = value; },
+      flush: async () => {}
+    }) } },
+    './UpdateChecker': { fetchManifestText: async () => {
+      if (!remotePolicy) throw new Error('timeout');
+      return remotePolicy;
+    } }
+  }, Date);
+  await features.initRemoteFeatures({});
+  assert.equal(await features.refreshRemoteFeatures(), false);
+  assert.throws(() => features.requireFeature('quark','夸克'), policyModule.FeatureUnavailableError);
+  assert.doesNotThrow(() => features.requireFeature('uc','UC'));
+  remotePolicy = '{"revision":2,"disabled":[]}';
+  await features.refreshRemoteFeatures();
+  assert.equal(features.featureDisabled('quark'), true);
+  remotePolicy = '{"revision":3,"disabled":[]}';
+  assert.equal(await features.refreshRemoteFeatures(), false);
+  assert.equal(features.featureDisabled('quark'), true);
+  remotePolicy = '{"revision":4,"disabled":["cloud-sync"]}';
+  assert.equal(await features.refreshRemoteFeatures(), true);
+  assert.equal(features.featureDisabled('quark'), false);
+  assert.equal(features.featureDisabled('cloud-sync'), true);
+  assert.deepEqual(JSON.parse(savedPolicy), {revision:4, disabled:['cloud-sync']});
+  assert.equal(policyModule.providerFeature('quark-guest'), 'quark');
+  console.log('PASS remote ban persists offline, leaves unrelated features enabled, and can be lifted');
   const disabled = await setup(26, false);
   disabled.live.isLiveViewEnabled = async () => { assert.fail('disabled Live View must not query the system'); };
   await disabled.send(0, 1);

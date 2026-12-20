@@ -1,6 +1,8 @@
 import { displayBytes } from '../core/TransferSpeed';
 import { ErrorRow, Issue, issueTitle } from '../core/ErrorJournal';
 import { appLog } from '../platform/AppLog';
+import { FeatureUnavailableError } from '../core/FeaturePolicy';
+import { featureDisabled, initRemoteFeatures, refreshRemoteFeatures } from '../platform/RemoteFeatures';
 import { DOWNLOAD_LIVE_VIEW_ENABLED } from '../platform/LiveProgress';
 import { webview } from '@kit.ArkWeb';
 import { pasteboard } from '@kit.BasicServicesKit';
@@ -80,6 +82,7 @@ struct Index {
   @State input: string = '';
   @State notice: string = '';
   @State noticeError: boolean = false;
+  @State featureServerBusy: boolean = false;
   @State errorOpen: boolean = false;
   @State errorHistory: boolean = false;
   @State errorRows: ErrorRow[] = [];
@@ -209,6 +212,7 @@ struct Index {
     this.consumePendingTab();
     if (this.ready || this.updateRequired) this.refreshUpdatePolicy(this.updateRequired);
     if (this.ready) {
+      this.refreshFeatures();
       this.checkClipboard();
       this.scheduleAutoSync(300, false);
       if (this.service) {
@@ -383,9 +387,10 @@ struct Index {
   }
 
   private async checkClipboard(): Promise<void> {
+    if (featureDisabled('clipboard-auto')) return;
     if (!this.hostContext || this.clipOpen || this.modalQueue.includes('clip') || this.busy) return;
     const match: ClipboardMatch | undefined = await detectClipboardLinks(this.hostContext);
-    if (!match) return;
+    if (!match || featureDisabled('clipboard-auto')) return;
     this.clipText = match.text;
     this.clipCount = match.count;
     this.clipTags = match.platforms;
@@ -545,6 +550,8 @@ struct Index {
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       this.hostContext = context;
+      await initRemoteFeatures(context);
+      this.refreshFeatures();
       try {
         await initUpdateChecker(context);
         const cached = getCachedRequiredUpdate();
@@ -575,7 +582,10 @@ struct Index {
       this.timer = setInterval(() => { this.refresh(); }, 1000);
       this.autoSyncInterval = setInterval(() => {
         this.scheduleAutoSync(0, false);
-        if (this.pageVisible) this.refreshUpdatePolicy();
+        if (this.pageVisible) {
+          this.refreshUpdatePolicy();
+          this.refreshFeatures();
+        }
       }, 45000);
       this.scheduleAutoSync(500, true);
       await this.checkFirstLaunchQqModal(context);
@@ -585,6 +595,11 @@ struct Index {
       appLog.report(Issue.Startup, e as Object);
       this.setNotice('初始化失败，请重启应用检查存储权限', true);
     }
+  }
+
+  private async refreshFeatures(): Promise<void> {
+    this.featureServerBusy = !await refreshRemoteFeatures();
+    if (featureDisabled('clipboard-auto')) this.closeModal('clip');
   }
 
   private updateProgressTimer(): void {
@@ -650,7 +665,7 @@ struct Index {
   }
 
   private scheduleAutoSync(delayMs: number = 1500, force: boolean = false): void {
-    if (!this.ready || !this.service || !isHuaweiSignedIn()) return;
+    if (!this.ready || !this.service || !isHuaweiSignedIn() || featureDisabled('cloud-sync')) return;
     if (!force && Date.now() - this.lastAutoSyncAt < 8000) return;
     if (this.autoSyncTimer >= 0) {
       clearTimeout(this.autoSyncTimer);
@@ -663,7 +678,7 @@ struct Index {
   }
 
   private async runAutoSync(): Promise<void> {
-    if (!this.service || this.autoSyncBusy) return;
+    if (!this.service || this.autoSyncBusy || featureDisabled('cloud-sync')) return;
     const uid = getHuaweiAccount().unionId;
     if (!uid) return;
     if (this.busy) {
@@ -783,7 +798,9 @@ struct Index {
       }
     } catch (e) {
       if (this.input !== submitted || this.extractCode.trim() !== submittedCode) return;
-      appLog.report(checkingFiles ? Issue.Preflight : Issue.Resolve, e as Object);
+      if (!(e instanceof FeatureUnavailableError)) {
+        appLog.report(checkingFiles ? Issue.Preflight : Issue.Resolve, e as Object);
+      }
       this.setNotice((e as Error).message || '无法解析输入', true);
     } finally {
       this.busy = false;
@@ -900,7 +917,7 @@ struct Index {
         this.page = 0;
       });
     } catch (e) {
-      appLog.report(Issue.Queue, e as Object);
+      if (!(e instanceof FeatureUnavailableError)) appLog.report(Issue.Queue, e as Object);
       this.setNotice((e as Error).message || '入队失败', true);
     } finally {
       this.busy = false;
@@ -928,7 +945,7 @@ struct Index {
       await this.service.retry(id);
       this.syncLocalLists();
     } catch (e) {
-      appLog.report(Issue.Control, e as Object);
+      if (!(e instanceof FeatureUnavailableError)) appLog.report(Issue.Control, e as Object);
       this.setNotice((e as Error).message || '无法重试，请检查任务状态', true);
     } finally {
       this.busy = false;
@@ -1060,6 +1077,10 @@ struct Index {
   }
 
   private async syncNow(): Promise<void> {
+    if (featureDisabled('cloud-sync')) {
+      this.setNotice('云同步暂不可用，请稍后重试', true);
+      return;
+    }
     if (!this.service || this.busy) return;
     const uid = getHuaweiAccount().unionId;
     if (!uid) { this.setNotice('请先登录华为账号', true); return; }
@@ -3353,6 +3374,12 @@ struct Index {
 
   @Builder body() {
     Column() {
+      if (this.featureServerBusy) {
+        Text('服务器繁忙，其他功能可继续使用')
+          .fontSize(12).fontColor(this.c().muted).width('100%')
+          .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+          .backgroundColor(this.c().surfaceAlt);
+      }
       if (this.notice) {
         Row({ space: 8 }) {
           Text(this.notice).fontSize(13)

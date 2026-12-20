@@ -5,6 +5,7 @@ import { resolveQuark } from './QuarkResolver';
 import { resolveBilibili } from './BilibiliResolver';
 import { resolveLocalVideo } from './VideoResolver';
 import { hasAccountCookie } from './AccountStore';
+import { requireFeature } from './RemoteFeatures';
 import { MediaSite, mediaSite } from '../core/VideoPage';
 import { TransferSpec } from '../core/Models';
 import { LinkInput, parseInputs } from '../core/ShareText';
@@ -127,7 +128,13 @@ async function resolveSingleEntry(entry: LinkInput, index: number): Promise<Tran
 }
 
 export async function resolveInputBatch(text: string, manualCode: string = ''): Promise<TransferSpec[]> {
+  requireFeature('download', '下载');
   const entries = parseInputs(text);
+  for (const entry of entries) {
+    const kind = classifyLink(entry.url);
+    const site = mediaSite(entry.url);
+    requireFeature(site === MediaSite.Unknown ? kind : site, platformLabel(entry.url));
+  }
   const trimmedCode = manualCode.trim();
   if (trimmedCode) {
     for (const entry of entries) {

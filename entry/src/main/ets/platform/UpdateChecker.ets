@@ -109,7 +109,7 @@ async function fetchManifestOnce(baseUrl: string, dohUrl: string): Promise<strin
   }
 }
 
-async function fetchManifestText(baseUrl: string): Promise<string> {
+export async function fetchManifestText(baseUrl: string): Promise<string> {
   try {
     return await fetchManifestOnce(baseUrl, '');
   } catch (err) {
