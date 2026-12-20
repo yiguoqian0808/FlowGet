@@ -22,15 +22,24 @@ async function fetchPolicy(): Promise<string> {
   try {
     return await fetchManifestText(FEATURE_POLICY_URL);
   } catch (error) {
-    // 兼容只有静态配置的旧站点。服务过载时使用本机缓存。
-    if ((error as Error).message === 'HTTP 404') return await fetchManifestText(LEGACY_POLICY_URL);
+    // 控制接口尚未上线时兼容静态配置；两处都未发布属于可选配置缺失。
+    if ((error as Error).message === 'HTTP 404') {
+      try {
+        return await fetchManifestText(LEGACY_POLICY_URL);
+      } catch (legacyError) {
+        if ((legacyError as Error).message === 'HTTP 404') return '';
+        throw legacyError as Error;
+      }
+    }
     throw error as Error;
   }
 }
 
 async function requestPolicy(): Promise<boolean> {
   try {
-    const incoming = parseFeaturePolicy(await fetchPolicy());
+    const policyText = await fetchPolicy();
+    if (!policyText) return true;
+    const incoming = parseFeaturePolicy(policyText);
     const next = acceptFeaturePolicy(current, incoming);
     if (next !== current) {
       current = next;

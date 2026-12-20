@@ -151,7 +151,7 @@ struct Index {
   @State updateOpen: boolean = false;
   private readonly displayVersion: string = getCurrentAppVersion().versionName;
   @State updateChecking: boolean = false;
-  @State updateStartup: boolean = true;
+  private automaticUpdateChecking: boolean = false;
   @State updateRequired: boolean = false;
   @State updateCheckHint: string = '';
   private lastUpdateCheckAt: number = 0;
@@ -557,11 +557,10 @@ struct Index {
         const cached = getCachedRequiredUpdate();
         if (cached.required) {
           this.applyUpdate(cached);
-          this.updateStartup = false;
+          this.checkAppUpdate(false);
+          return;
         }
       } catch (_) {}
-      await this.checkAppUpdate(false);
-      if (this.updateRequired) return;
       await initAccounts(context);
       await initHuaweiAccount(context);
       await initPasteboardWatcher(context);
@@ -578,6 +577,7 @@ struct Index {
       this.maxThreads = this.service.getMaxConcurrency();
       this.totalSpeed = this.service.totalSpeedBps();
       this.ready = true;
+      this.checkAppUpdate(false);
       await this.refresh();
       this.timer = setInterval(() => { this.refresh(); }, 1000);
       this.autoSyncInterval = setInterval(() => {
@@ -591,7 +591,7 @@ struct Index {
       await this.checkFirstLaunchQqModal(context);
       this.checkClipboard();
     } catch (e) {
-      if (!this.updateChecking) this.updateStartup = false;
+      this.checkAppUpdate(false);
       appLog.report(Issue.Startup, e as Object);
       this.setNotice('初始化失败，请重启应用检查存储权限', true);
     }
@@ -1197,8 +1197,9 @@ struct Index {
   }
 
   private async checkAppUpdate(manual: boolean): Promise<void> {
-    if (this.updateChecking) return;
-    this.updateChecking = true;
+    if (manual ? this.updateChecking : this.automaticUpdateChecking || this.updateChecking) return;
+    if (manual) this.updateChecking = true;
+    else this.automaticUpdateChecking = true;
     this.lastUpdateCheckAt = Date.now();
     try {
       const res = await checkForAppUpdate(manual);
@@ -1224,8 +1225,8 @@ struct Index {
         this.setNotice('检查更新失败，请稍后重试', true);
       }
     } finally {
-      this.updateStartup = false;
-      this.updateChecking = false;
+      if (manual) this.updateChecking = false;
+      else this.automaticUpdateChecking = false;
     }
   }
 
@@ -3035,23 +3036,18 @@ struct Index {
   @Builder requiredUpdatePage() {
     Scroll() {
       Column({ space: 16 }) {
-        if (this.updateStartup && !this.updateRequired) {
-          LoadingProgress().width(36).height(36).color(this.c().accent);
-          Text('正在检查版本').fontSize(20).fontColor(this.c().ink);
-        } else {
-          Text('更新 FlowGet 后继续使用').fontSize(24).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
-          Text('当前版本 ' + this.displayVersion + ' · 可更新至 ' + this.updateLatestName)
-            .fontSize(14).fontColor(this.c().muted);
-          if (this.updateNotes) {
-            Text(this.updateNotes).fontSize(14).fontColor(this.c().ink);
-          }
-          if (this.updateCheckHint) {
-            Text(this.updateCheckHint).fontSize(13).fontColor(this.c().muted);
-          }
-          Button('立即更新').width('100%').height(46).onClick(() => { this.jumpToUpdatePage(); });
-          Button(this.updateChecking ? '正在检查…' : '重新检查版本').width('100%').height(42)
-            .enabled(!this.updateChecking).onClick(() => { this.checkAppUpdate(true); });
+        Text('更新 FlowGet 后继续使用').fontSize(24).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
+        Text('当前版本 ' + this.displayVersion + ' · 可更新至 ' + this.updateLatestName)
+          .fontSize(14).fontColor(this.c().muted);
+        if (this.updateNotes) {
+          Text(this.updateNotes).fontSize(14).fontColor(this.c().ink);
         }
+        if (this.updateCheckHint) {
+          Text(this.updateCheckHint).fontSize(13).fontColor(this.c().muted);
+        }
+        Button('立即更新').width('100%').height(46).onClick(() => { this.jumpToUpdatePage(); });
+        Button(this.updateChecking ? '正在检查…' : '重新检查版本').width('100%').height(42)
+          .enabled(!this.updateChecking).onClick(() => { this.checkAppUpdate(true); });
       }.width('90%').constraintSize({ maxWidth: 520 }).padding(22)
         .backgroundColor(this.c().surface).borderRadius(T.radius);
     }.width('100%').height('100%').padding({ top: this.safeTop() + 20, bottom: this.safeBottom() + 20 });
@@ -3449,7 +3445,7 @@ struct Index {
           colors: [[this.c().glowTop, 0.0], [this.c().glowMid, 0.22], [this.c().background, 0.55]]
         })
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-      if (this.updateRequired || this.updateStartup) {
+      if (this.updateRequired) {
         this.requiredUpdatePage();
       } else {
       Flex({ direction: this.wide ? FlexDirection.Row : FlexDirection.Column }) {
