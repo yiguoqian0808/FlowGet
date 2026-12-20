@@ -146,7 +146,7 @@ struct Index {
   @State contactOpen: boolean = false;
   @State qqWelcomeOpen: boolean = false;
   @State updateOpen: boolean = false;
-  private readonly displayVersion: string = getCurrentAppVersion().versionName + ' beta';
+  private readonly displayVersion: string = getCurrentAppVersion().versionName;
   @State updateChecking: boolean = false;
   @State updateStartup: boolean = true;
   @State updateRequired: boolean = false;
@@ -3051,7 +3051,7 @@ struct Index {
             .backgroundColor(this.c().progress)
             .borderRadius(999);
         }.width('100%');
-        Text('当前版本 ' + this.displayVersion + '，新的官方邀请测试版本已发布，建议立即前往下载页更新。')
+        Text('当前版本 ' + this.displayVersion + '，可前往更新页面获取新版。')
           .fontSize(12).fontColor(this.c().muted).lineHeight(18);
         Scroll() {
           Text(this.updateNotes || '包含功能优化与已知问题修复，提升解析与下载稳定性。')
