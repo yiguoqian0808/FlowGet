@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>FlowGet 开发者后台</title>
+  <link rel="stylesheet" href="/admin/admin.css">
+  <script src="/admin/admin.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><div><span>FLOWGET</span><h1>开发者后台</h1></div><button id="logout" type="button" hidden>退出</button></header>
+    <p id="status" role="status" aria-live="polite"></p>
+    <form id="login" class="card">
+      <label for="token">管理密钥</label>
+      <input id="token" type="password" required autocomplete="current-password" minlength="32" maxlength="190">
+      <button type="submit" class="primary">进入后台</button>
+    </form>
+    <div id="workspace" hidden>
+      <form id="features" class="card">
+        <h2>暂停功能</h2>
+        <p class="muted">勾选要暂停的功能，取消勾选即可恢复。</p>
+        <fieldset id="switches" aria-label="功能列表"></fieldset>
+        <button class="primary" type="submit">保存功能状态</button>
+      </form>
+      <form id="version" class="card">
+        <h2>下发版本提示</h2>
+        <p class="muted" id="version-state"></p>
+        <div class="pair">
+          <label>版本名称<input id="version-name" required maxlength="80" placeholder="1.5.1"></label>
+          <label>内部版本号<input id="version-code" required inputmode="numeric" pattern="[0-9]+" placeholder="1005002"></label>
+        </div>
+        <label>已上架的下载地址<input id="download-url" required type="url" maxlength="1000" placeholder="https://appgallery.huawei.com/…"></label>
+        <label>更新说明<textarea id="notes" rows="3" maxlength="2000"></textarea></label>
+        <label class="option"><input id="forced" type="checkbox">强制更新</label>
+        <button class="primary" type="submit">下发更新提示</button>
+      </form>
+    </div>
+  </main>
+</body>
+</html>

@@ -5,6 +5,7 @@ import { bundleManager, common, OpenLinkOptions, Want } from '@kit.AbilityKit';
 import { VersionManifest, mergeUpdatePolicy, parseVersionManifest } from '../core/UpdatePolicy';
 
 export const VERSION_MANIFEST_URLS: string[] = [
+  'https://flowget.xn--6or.gay/v1/control?config=version&public=1',
   'https://flowget.xn--6or.gay/version.json',
   'https://yiguoqian0808.github.io/FlowGet/version.json',
   'https://fastly.jsdelivr.net/gh/yiguoqian0808/FlowGet@main/docs/version.json',
@@ -85,7 +86,7 @@ export async function snoozeUpdateThreeDays(): Promise<void> {
 async function fetchManifestOnce(baseUrl: string, dohUrl: string): Promise<string> {
   const client = http.createHttp();
   try {
-    const url = baseUrl + '?t=' + Date.now().toString();
+    const url = baseUrl + (baseUrl.includes('?') ? '&' : '?') + 't=' + Date.now().toString();
     const headers: Record<string, string> = { 'Cache-Control': 'no-cache' };
     const options: http.HttpRequestOptions = {
       method: http.RequestMethod.GET,

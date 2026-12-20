@@ -244,6 +244,7 @@ sequenceDiagram
   - 项目：`flowget`（海外可用区 `overseas`，绑定自定义域名 `https://flowget.xn--6or.gay`）。
   - 修改 `docs/` 或 `edge-functions/` 后，将 `docs/*` 与 `edge-functions/` 合并打包，通过 `edgeone makers deploy <bundleDir> -n flowget -a overseas --platform skill-unknown --json` 发布。
   - **证书续期**：`flowget.xn--6or.gay` 使用 Let's Encrypt 托管证书（90 天有效），到期前通过 HTTP-01 重新签发并上传至腾讯云 SSL 证书管理后在 EdgeOne 域名管理替换绑定。
+- **手机开发者后台**：`https://flowget.xn--6or.gay/admin`。先在现有 Cloudflare 账号对 `flowget-sync-db` 执行 `control.sql`，为现有 Worker 配置至少 32 字符的 `FLOWGET_ADMIN_TOKEN` Secret，再部署 `cloud-sync/` 和包含 `docs/admin/`、`edge-functions/v1/control.js` 的 EdgeOne 静态站。密钥只在页面登录时输入，不写入仓库。后台初始不下发新版，也不暂停功能；已有安装包仍使用旧版静态配置，需包含新版客户端读取逻辑的安装包才能接收后台策略。发布时核对实际绑定的旧项目及账号，保留 `docs/version.json` 当前内容。
 
 ### 5.3 发版前必查清单
 - [ ] **版本号复原**：[docs/version.json](file:///c:/Users/Lenovo/DevEcoStudioProjects/FlowGet/docs/version.json) 当前为测试弹窗值（`1001003`），发正式内测版前必须改为正式 `versionCode` / `versionName` / 更新日志，并重新部署 EdgeOne 与推送 GitHub。
