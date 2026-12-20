@@ -31,6 +31,8 @@ import {
 } from '../platform/PasteboardWatcher';
 import {
   getCurrentAppVersion,
+  getCachedRequiredUpdate,
+  UpdateCheckResult,
   initUpdateChecker,
   checkForAppUpdate,
   snoozeUpdateThreeDays,
@@ -146,6 +148,11 @@ struct Index {
   @State updateOpen: boolean = false;
   private readonly displayVersion: string = getCurrentAppVersion().versionName + ' beta';
   @State updateChecking: boolean = false;
+  @State updateStartup: boolean = true;
+  @State updateRequired: boolean = false;
+  @State updateCheckHint: string = '';
+  private lastUpdateCheckAt: number = 0;
+  private lastOfferedVersion: number = 0;
   @State updateLatestName: string = '';
   @State updateNotes: string = '';
   @State updateUrl: string = DEFAULT_DOWNLOAD_PAGE;
@@ -200,6 +207,7 @@ struct Index {
     this.drainModalQueue();
     this.updateProgressTimer();
     this.consumePendingTab();
+    if (this.ready || this.updateRequired) this.refreshUpdatePolicy(this.updateRequired);
     if (this.ready) {
       this.checkClipboard();
       this.scheduleAutoSync(300, false);
@@ -537,10 +545,19 @@ struct Index {
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       this.hostContext = context;
+      try {
+        await initUpdateChecker(context);
+        const cached = getCachedRequiredUpdate();
+        if (cached.required) {
+          this.applyUpdate(cached);
+          this.updateStartup = false;
+        }
+      } catch (_) {}
+      await this.checkAppUpdate(false);
+      if (this.updateRequired) return;
       await initAccounts(context);
       await initHuaweiAccount(context);
       await initPasteboardWatcher(context);
-      await initUpdateChecker(context);
       this.autoClipOn = isAutoClipboardEnabled();
       this.refreshHuaweiState();
       this.accountVersion++;
@@ -556,12 +573,15 @@ struct Index {
       this.ready = true;
       await this.refresh();
       this.timer = setInterval(() => { this.refresh(); }, 1000);
-      this.autoSyncInterval = setInterval(() => { this.scheduleAutoSync(0, false); }, 45000);
+      this.autoSyncInterval = setInterval(() => {
+        this.scheduleAutoSync(0, false);
+        if (this.pageVisible) this.refreshUpdatePolicy();
+      }, 45000);
       this.scheduleAutoSync(500, true);
       await this.checkFirstLaunchQqModal(context);
       this.checkClipboard();
-      this.checkAppUpdate(false);
     } catch (e) {
+      if (!this.updateChecking) this.updateStartup = false;
       appLog.report(Issue.Startup, e as Object);
       this.setNotice('初始化失败，请重启应用检查存储权限', true);
     }
@@ -1144,15 +1164,30 @@ struct Index {
     this.setNotice('已退出华为账号（本地下载历史已保留）', false);
   }
 
+  private refreshUpdatePolicy(immediate: boolean = false): void {
+    if (immediate || Date.now() - this.lastUpdateCheckAt >= 300000) this.checkAppUpdate(false);
+  }
+
+  private applyUpdate(result: UpdateCheckResult): void {
+    this.updateLatestName = result.latestName;
+    this.updateNotes = result.notes;
+    this.updateUrl = result.downloadUrl || DEFAULT_DOWNLOAD_PAGE;
+    this.updateRequired = result.required;
+  }
+
   private async checkAppUpdate(manual: boolean): Promise<void> {
     if (this.updateChecking) return;
     this.updateChecking = true;
+    this.lastUpdateCheckAt = Date.now();
     try {
       const res = await checkForAppUpdate(manual);
-      if (res.hasUpdate) {
-        this.updateLatestName = res.latestName;
-        this.updateNotes = res.notes;
-        this.updateUrl = res.downloadUrl || DEFAULT_DOWNLOAD_PAGE;
+      this.updateCheckHint = res.error;
+      if (res.required) {
+        this.applyUpdate(res);
+        this.closeModal('update');
+      } else if (res.hasUpdate && (manual || res.latestCode !== this.lastOfferedVersion)) {
+        this.applyUpdate(res);
+        this.lastOfferedVersion = res.latestCode;
         this.enqueueModal('update');
       } else if (manual) {
         if (res.error) {
@@ -1168,6 +1203,7 @@ struct Index {
         this.setNotice('检查更新失败，请稍后重试', true);
       }
     } finally {
+      this.updateStartup = false;
       this.updateChecking = false;
     }
   }
@@ -1179,11 +1215,21 @@ struct Index {
     try {
       await openUpdateDownloadPage(this.hostContext, target);
     } catch (_) {
-      await this.copyContact(target, '更新下载页链接');
+      if (this.updateRequired) {
+        try {
+          await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, target));
+          this.updateCheckHint = '无法打开更新页，已复制地址，可在浏览器中打开。';
+        } catch (_) {
+          this.updateCheckHint = '无法打开更新页，请检查网络后重试。';
+        }
+      } else {
+        await this.copyContact(target, '更新下载页链接');
+      }
     }
   }
 
   private async snoozeUpdateModal(): Promise<void> {
+    if (this.updateRequired) return;
     this.closeModal('update');
     try {
       await snoozeUpdateThreeDays();
@@ -2965,6 +3011,31 @@ struct Index {
     }.width('100%').height('100%')
   }
 
+  @Builder requiredUpdatePage() {
+    Scroll() {
+      Column({ space: 16 }) {
+        if (this.updateStartup && !this.updateRequired) {
+          LoadingProgress().width(36).height(36).color(this.c().accent);
+          Text('正在检查版本').fontSize(20).fontColor(this.c().ink);
+        } else {
+          Text('更新 FlowGet 后继续使用').fontSize(24).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
+          Text('当前版本 ' + this.displayVersion + ' · 可更新至 ' + this.updateLatestName)
+            .fontSize(14).fontColor(this.c().muted);
+          if (this.updateNotes) {
+            Text(this.updateNotes).fontSize(14).fontColor(this.c().ink);
+          }
+          if (this.updateCheckHint) {
+            Text(this.updateCheckHint).fontSize(13).fontColor(this.c().muted);
+          }
+          Button('立即更新').width('100%').height(46).onClick(() => { this.jumpToUpdatePage(); });
+          Button(this.updateChecking ? '正在检查…' : '重新检查版本').width('100%').height(42)
+            .enabled(!this.updateChecking).onClick(() => { this.checkAppUpdate(true); });
+        }
+      }.width('90%').constraintSize({ maxWidth: 520 }).padding(22)
+        .backgroundColor(this.c().surface).borderRadius(T.radius);
+    }.width('100%').height('100%').padding({ top: this.safeTop() + 20, bottom: this.safeBottom() + 20 });
+  }
+
   @Builder updateModal() {
     Stack({ alignContent: Alignment.Center }) {
       Column().width('100%').height('100%').backgroundColor('#80000000')
@@ -3351,6 +3422,9 @@ struct Index {
           colors: [[this.c().glowTop, 0.0], [this.c().glowMid, 0.22], [this.c().background, 0.55]]
         })
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+      if (this.updateRequired || this.updateStartup) {
+        this.requiredUpdatePage();
+      } else {
       Flex({ direction: this.wide ? FlexDirection.Row : FlexDirection.Column }) {
         if (this.wide) { this.nav(); }
         this.body();
@@ -3367,6 +3441,7 @@ struct Index {
       if (this.qqWelcomeOpen) { this.qqWelcomeModal(); }
       if (this.updateOpen) { this.updateModal(); }
       if (this.errorOpen) { this.errorModal(); }
+      }
     }.width('100%').height('100%').backgroundColor(this.c().background)
   }
 }

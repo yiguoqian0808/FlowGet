@@ -2,6 +2,7 @@ import { http } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { preferences } from '@kit.ArkData';
 import { bundleManager, common, OpenLinkOptions, Want } from '@kit.AbilityKit';
+import { VersionManifest, mergeUpdatePolicy, parseVersionManifest } from '../core/UpdatePolicy';
 
 export const VERSION_MANIFEST_URLS: string[] = [
   'https://flowget.xn--6or.gay/version.json',
@@ -12,6 +13,7 @@ export const VERSION_MANIFEST_URLS: string[] = [
 export const DEFAULT_DOWNLOAD_PAGE = 'https://appgallery.huawei.com/link/invite-test-wap?taskId=19535aa56656406d27c940f3c1fbd87d&invitationCode=NqF6bJSxI8';
 const UPDATE_PREF = 'flowget_update';
 const SNOOZE_KEY = 'snooze_until';
+const POLICY_KEY = 'required_update_policy';
 const SNOOZE_MS = 3 * 24 * 60 * 60 * 1000;
 const FALLBACK_VERSION_CODE = 1005000;
 const FALLBACK_VERSION_NAME = '1.5.0';
@@ -23,6 +25,7 @@ export class AppVersionInfo {
 
 export class UpdateCheckResult {
   hasUpdate: boolean = false;
+  required: boolean = false;
   currentCode: number = FALLBACK_VERSION_CODE;
   currentName: string = FALLBACK_VERSION_NAME;
   latestCode: number = 0;
@@ -33,14 +36,8 @@ export class UpdateCheckResult {
   error: string = '';
 }
 
-class VersionManifest {
-  versionCode: number = 0;
-  versionName: string = '';
-  downloadUrl: string = '';
-  notes: string = '';
-}
-
 let updatePref: preferences.Preferences | undefined = undefined;
+let knownPolicy = new VersionManifest();
 
 export function getCurrentAppVersion(): AppVersionInfo {
   const info = new AppVersionInfo();
@@ -61,6 +58,10 @@ export function getCurrentAppVersion(): AppVersionInfo {
 export async function initUpdateChecker(context: common.UIAbilityContext): Promise<void> {
   if (!updatePref) {
     updatePref = await preferences.getPreferences(context, UPDATE_PREF);
+    try {
+      const saved = await updatePref.get(POLICY_KEY, '');
+      if (typeof saved === 'string' && saved) knownPolicy = mergeUpdatePolicy(knownPolicy, parseVersionManifest(saved));
+    } catch (_) { /* 损坏的缓存由下一份有效清单恢复。 */ }
   }
 }
 
@@ -121,53 +122,53 @@ async function fetchManifestText(baseUrl: string): Promise<string> {
   }
 }
 
-export async function checkForAppUpdate(ignoreSnooze: boolean = false): Promise<UpdateCheckResult> {
-  const local = getCurrentAppVersion();
+function resultFor(manifest: VersionManifest, local: AppVersionInfo): UpdateCheckResult {
   const res = new UpdateCheckResult();
   res.currentCode = local.versionCode;
   res.currentName = local.versionName;
+  res.latestCode = manifest.versionCode;
+  res.latestName = manifest.versionName;
+  res.downloadUrl = manifest.downloadUrl || DEFAULT_DOWNLOAD_PAGE;
+  res.notes = manifest.notes;
+  res.required = local.versionCode < manifest.minSupportedVersionCode;
+  res.hasUpdate = res.required || manifest.versionCode > local.versionCode;
+  return res;
+}
 
-  if (!ignoreSnooze && await isUpdateSnoozed()) {
-    res.snoozed = true;
-    return res;
-  }
+export function getCachedRequiredUpdate(): UpdateCheckResult {
+  return resultFor(knownPolicy, getCurrentAppVersion());
+}
 
-  let rawJson = '';
+export async function checkForAppUpdate(ignoreSnooze: boolean = false): Promise<UpdateCheckResult> {
+  const local = getCurrentAppVersion();
   for (const baseUrl of VERSION_MANIFEST_URLS) {
+    let manifest: VersionManifest;
     try {
-      const text = await fetchManifestText(baseUrl);
-      if (text && text.trim().startsWith('{')) {
-        rawJson = text;
-        break;
-      }
+      manifest = parseVersionManifest(await fetchManifestText(baseUrl));
     } catch (_) {
-      // 自动切换下一个可用镜像源
+      continue;
     }
-  }
-  if (!rawJson) {
-    res.error = '无法连接更新服务器，请检查网络后重试';
-    return res;
-  }
-  try {
-    const manifest = JSON.parse(rawJson) as VersionManifest;
-    const remoteCode = typeof manifest.versionCode === 'number' ? manifest.versionCode : Number(manifest.versionCode);
-    if (!Number.isSafeInteger(remoteCode) || remoteCode <= 0) {
-      res.error = '版本信息格式异常';
-      return res;
+    if (!manifest.downloadUrl) manifest.downloadUrl = DEFAULT_DOWNLOAD_PAGE;
+    const merged = mergeUpdatePolicy(knownPolicy, manifest);
+    const changed = JSON.stringify(merged) !== JSON.stringify(knownPolicy);
+    knownPolicy = merged;
+    if (changed && merged.minSupportedVersionCode > 0 && updatePref) {
+      try {
+        await updatePref.put(POLICY_KEY, JSON.stringify(merged));
+        await updatePref.flush();
+      } catch (_) { /* 当前进程保留已知的强更要求。 */ }
     }
-    res.latestCode = remoteCode;
-    res.latestName = typeof manifest.versionName === 'string' && manifest.versionName.trim()
-      ? manifest.versionName.trim()
-      : remoteCode.toString();
-    const rawUrl = typeof manifest.downloadUrl === 'string' ? manifest.downloadUrl.trim() : '';
-    res.downloadUrl = /^https:\/\/[^\s]+$/i.test(rawUrl) ? rawUrl : DEFAULT_DOWNLOAD_PAGE;
-    res.notes = typeof manifest.notes === 'string' ? manifest.notes.trim() : '';
-    res.hasUpdate = remoteCode > local.versionCode;
-    return res;
-  } catch (_) {
-    res.error = '版本信息解析失败，请稍后重试';
+    const res = resultFor(knownPolicy, local);
+    if (!res.required && !ignoreSnooze && await isUpdateSnoozed()) {
+      res.snoozed = true;
+      res.hasUpdate = false;
+    }
     return res;
   }
+  const cached = resultFor(knownPolicy, local);
+  if (!cached.required) cached.hasUpdate = false;
+  cached.error = '无法获取有效的更新信息，请检查网络后重试';
+  return cached;
 }
 
 export async function openUpdateDownloadPage(context: common.UIAbilityContext, targetUrl: string): Promise<void> {

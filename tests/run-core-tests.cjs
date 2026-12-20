@@ -15,6 +15,33 @@ async function main(){
   else cp.execFileSync(process.platform==='win32'?'tsc.cmd':'tsc',args,{stdio:'inherit',shell:process.platform==='win32'});
   const M=require(path.join(tmp,'out/core/Models')), P=require(path.join(tmp,'out/core/PathPolicy')), S=require(path.join(tmp,'out/core/Scheduler')), R=require(path.join(tmp,'out/core/Recovery')), V=require(path.join(tmp,'out/providers/Provider')), C=require(path.join(tmp,'out/providers/CloudScan'));
   let count=0; const test=async(name,fn)=>{await fn();console.log('PASS '+name);count++};
+  const {VersionManifest,parseVersionManifest,mergeUpdatePolicy}=require(path.join(tmp,'out/core/UpdatePolicy'));
+  const update=(versionCode, forceUpdate=false, minSupportedVersionCode=0) => parseVersionManifest(JSON.stringify({
+    versionCode, forceUpdate, minSupportedVersionCode,
+    downloadUrl:'https://example.test/updates/'+versionCode
+  }));
+  await test('mandatory floor survives later optional releases, restarts and stale mirrors',()=>{
+    const forced = update(101, true);
+    assert.equal(forced.minSupportedVersionCode, 101);
+    const ordinary = update(102, false, 101);
+    const known = mergeUpdatePolicy(new VersionManifest(), ordinary);
+    assert.equal(known.minSupportedVersionCode, 101);
+    const restarted = parseVersionManifest(JSON.stringify(known));
+    const stale = mergeUpdatePolicy(restarted,update(100));
+    assert.deepEqual(stale, known);
+    const omittedFloor = mergeUpdatePolicy(stale, update(103));
+    assert.equal(omittedFloor.minSupportedVersionCode, 101);
+    assert.equal(omittedFloor.versionCode, 103);
+    assert.equal(omittedFloor.downloadUrl,'https://example.test/updates/103');
+    assert.equal(mergeUpdatePolicy(omittedFloor,update(104,true)).minSupportedVersionCode,104);
+  });
+  await test('invalid forced policies are rejected without enabling a dead-end gate',()=>{
+    assert.throws(()=>update(10,false,11));
+    assert.throws(()=>parseVersionManifest('{"versionCode":10,"forceUpdate":true}'));
+    assert.throws(()=>parseVersionManifest('{"versionCode":10,"minSupportedVersionCode":"10"}'));
+    assert.throws(()=>parseVersionManifest('{"versionCode":true}'));
+    assert.equal(parseVersionManifest('{"versionCode":"10"}').minSupportedVersionCode,0);
+  });
   const {ErrorJournal,Issue,errorCode}=require(path.join(tmp,'out/core/ErrorJournal'));
   await test('log extracts technical codes and never stores raw messages',()=>{
     const log=new ErrorJournal();
