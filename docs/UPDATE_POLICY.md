@@ -2,7 +2,7 @@
 
 FlowGet 通过现有 HTTPS 版本清单接收更新策略。用户点击更新后打开 downloadUrl，安装华为应用市场或测试分发提供的新版签名包。
 
-服务端主地址为 https://flowget.xn--6or.gay/version.json。本仓库的 docs/version.json 用于网站和镜像。发布前先确认目标安装包已可下载，并确保清单中的 versionCode 与实际安装包一致。
+新版客户端优先读取 https://flowget.xn--6or.gay/v1/control?config=version&public=1；后台未下发新版时该接口返回 404，再回退到 https://flowget.xn--6or.gay/version.json 及仓库镜像。旧客户端直接读取静态清单。本仓库的 docs/version.json 用于网站和镜像。发布前先确认目标安装包已可下载，并确保清单中的 versionCode 与实际安装包一致。当前后台版本配置为空，静态清单为已上架的 1.5.0（1005000），尚未正式推送的 1005001 不应写入任何线上清单。
 
 - forceUpdate 为 true 时，将本次 versionCode 设为最低可用版本。
 - forceUpdate 为 false 时，最新版为普通更新。保留上一次强更的 minSupportedVersionCode，低于它的客户端仍须更新。

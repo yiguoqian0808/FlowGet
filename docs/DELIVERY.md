@@ -242,11 +242,11 @@ sequenceDiagram
   - 修改 [cloud-sync/worker.js](file:///c:/Users/Lenovo/DevEcoStudioProjects/FlowGet/cloud-sync/worker.js) 后，在 `cloud-sync/` 目录执行 `wrangler deploy` 更新。
 - **腾讯云 EdgeOne Pages（国内直连代理与静态站）**：
   - 项目：`flowget`（海外可用区 `overseas`，绑定自定义域名 `https://flowget.xn--6or.gay`）。
-  - 修改 `docs/` 或 `edge-functions/` 后，将 `docs/*` 与 `edge-functions/` 合并打包，通过 `edgeone makers deploy <bundleDir> -n flowget -a overseas --platform skill-unknown --json` 发布。
+  - 修改 `docs/` 或 `edge-functions/` 后，将 `docs/*` 与 `edge-functions/` 合并打包，在已绑定 `flowget` 项目的仓库根目录执行 `makers deploy <bundleDir> --platform skill-codex --json`；发布前确认 Makers CLI 登录账号及工作区与 `.edgeone/project.json` 一致。
   - **证书续期**：`flowget.xn--6or.gay` 使用 Let's Encrypt 托管证书（90 天有效），到期前通过 HTTP-01 重新签发并上传至腾讯云 SSL 证书管理后在 EdgeOne 域名管理替换绑定。
-- **手机开发者后台**：`https://flowget.xn--6or.gay/admin`。先在现有 Cloudflare 账号对 `flowget-sync-db` 执行 `control.sql`，为现有 Worker 配置至少 32 字符的 `FLOWGET_ADMIN_TOKEN` Secret，再部署 `cloud-sync/` 和包含 `docs/admin/`、`edge-functions/v1/control.js` 的 EdgeOne 静态站。密钥只在页面登录时输入，不写入仓库。后台初始不下发新版，也不暂停功能；已有安装包仍使用旧版静态配置，需包含新版客户端读取逻辑的安装包才能接收后台策略。发布时核对实际绑定的旧项目及账号，保留 `docs/version.json` 当前内容。
+- **手机开发者后台**：`https://flowget.xn--6or.gay/admin`。`control.sql` 已应用到现有 `flowget-sync-db`，Worker 配置 `FLOWGET_ADMIN_TOKEN` Secret；密钥保存在本机用户文档目录，不写入仓库。后台初始不下发新版，也不暂停功能。旧安装包仍使用静态配置；包含新版客户端读取逻辑的安装包才会接收后台策略。当前静态清单为已上架的 `1.5.0 / 1005000`，不得提前改为尚未正式推送的 `1005001`。
 
 ### 5.3 发版前必查清单
-- [ ] **版本号复原**：[docs/version.json](file:///c:/Users/Lenovo/DevEcoStudioProjects/FlowGet/docs/version.json) 当前为测试弹窗值（`1001003`），发正式内测版前必须改为正式 `versionCode` / `versionName` / 更新日志，并重新部署 EdgeOne 与推送 GitHub。
+- [ ] **版本清单**：[docs/version.json](file:///c:/Users/Lenovo/DevEcoStudioProjects/FlowGet/docs/version.json) 当前对应已上架的 `1.5.0 / 1005000`。发布后续版本前，确认目标包已可下载，再提高 `versionCode` 并核对更新链接、说明和强更门槛。
 - [ ] **敏感信息检查**：确认 `git status` 无 `.sign/`、`*.p12`、`*.key`、`*.pem`、`.env`、`.edgeone/`、`.wrangler/` 或真实 Cookie / 私人分享链接。
 - [ ] **文档同步**：发版后同步更新 [PROJECT_STATE.md](file:///c:/Users/Lenovo/DevEcoStudioProjects/FlowGet/PROJECT_STATE.md) 中的最新版本号与真机测试结果。
