@@ -20,6 +20,20 @@
       <button type="submit" class="primary">进入后台</button>
     </form>
     <div id="workspace" hidden>
+      <section class="card" aria-labelledby="metrics-title">
+        <div class="card-head"><div><h2 id="metrics-title">数据监控</h2><p class="muted" id="metrics-range">按北京时间统计</p></div>
+          <button id="metrics-refresh" type="button">刷新</button></div>
+        <div class="metrics">
+          <div class="metric"><span>今日成功解析</span><strong id="metric-parses">—</strong></div>
+          <div class="metric"><span>今日活跃用户</span><strong id="metric-active">—</strong></div>
+          <div class="metric"><span>累计用户</span><strong id="metric-total">—</strong></div>
+          <div class="metric"><span>今日新增用户</span><strong id="metric-new">—</strong></div>
+        </div>
+        <p class="muted">一个华为账号算一个用户；未登录不计入。历史用户计入累计，历史每日数据不回算。当前为客户端上报的近似统计，未进行服务端身份核验。</p>
+        <p id="metrics-status" class="muted" role="status" aria-live="polite"></p>
+        <div class="table-wrap"><table><thead><tr><th>日期</th><th>解析</th><th>活跃</th><th>新增</th><th>累计</th></tr></thead>
+          <tbody id="metrics-days"></tbody></table></div>
+      </section>
       <form id="features" class="card">
         <h2>暂停功能</h2>
         <p class="muted">勾选要暂停的功能，取消勾选即可恢复。</p>

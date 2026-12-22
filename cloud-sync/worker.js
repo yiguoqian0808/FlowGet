@@ -5,6 +5,7 @@
  */
 
 import { handleControl } from './control.js';
+import { handleMetrics } from './metrics.js';
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -26,6 +27,7 @@ export default {
 
     const url = new URL(request.url);
     if (url.pathname === '/v1/control') return handleControl(request, env);
+    if (url.pathname === '/v1/metrics') return handleMetrics(request, env);
     if (request.method === 'GET' && url.pathname === '/health') {
       return jsonResponse({ ok: true, service: 'flowget-cloud-sync' });
     }

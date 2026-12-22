@@ -1,6 +1,7 @@
 import { displayBytes } from '../core/TransferSpeed';
 import { ErrorRow, Issue, issueTitle } from '../core/ErrorJournal';
 import { appLog } from '../platform/AppLog';
+import { initMetricsReporter, reportActiveUser, reportSuccessfulParse, stopMetricsReporter } from '../platform/MetricsReporter';
 import { FeatureUnavailableError } from '../core/FeaturePolicy';
 import { featureDisabled, initRemoteFeatures, refreshRemoteFeatures } from '../platform/RemoteFeatures';
 import { DOWNLOAD_LIVE_VIEW_ENABLED } from '../platform/LiveProgress';
@@ -213,6 +214,7 @@ struct Index {
     if (this.ready || this.updateRequired) this.refreshUpdatePolicy(this.updateRequired);
     if (this.ready) {
       this.refreshFeatures();
+      reportActiveUser(getHuaweiAccount().unionId);
       this.checkClipboard();
       this.scheduleAutoSync(300, false);
       if (this.service) {
@@ -563,6 +565,7 @@ struct Index {
       } catch (_) {}
       await initAccounts(context);
       await initHuaweiAccount(context);
+      await initMetricsReporter(context, getHuaweiAccount().unionId);
       await initPasteboardWatcher(context);
       this.autoClipOn = isAutoClipboardEnabled();
       this.refreshHuaweiState();
@@ -577,6 +580,7 @@ struct Index {
       this.maxThreads = this.service.getMaxConcurrency();
       this.totalSpeed = this.service.totalSpeedBps();
       this.ready = true;
+      reportActiveUser(getHuaweiAccount().unionId);
       this.checkAppUpdate(false);
       await this.refresh();
       this.timer = setInterval(() => { this.refresh(); }, 1000);
@@ -758,6 +762,7 @@ struct Index {
     this.previewOpen = false;
     const submitted = this.input;
     const submittedCode = this.extractCode.trim();
+    const parsingAccount = getHuaweiAccount().unionId;
     let checkingFiles = false;
     try {
       const parsed = await resolveInputBatch(submitted, submittedCode);
@@ -766,6 +771,7 @@ struct Index {
       const p = await this.service.preview(parsed);
       if (this.input !== submitted || this.extractCode.trim() !== submittedCode) return;
       this.specs = parsed;
+      if (parsingAccount && getHuaweiAccount().unionId === parsingAccount) reportSuccessfulParse(parsingAccount);
       this.previewScanned = p.scanned;
       this.previewReady = p.candidates.length;
       this.previewExisting = p.complete + p.active;
@@ -1053,6 +1059,7 @@ struct Index {
     this.busy = true;
     try {
       const profile = await signInHuawei(this.hostContext);
+      reportActiveUser(profile.unionId);
       this.refreshHuaweiState();
       const displayName = profile.nickName || maskedHuaweiId();
       if (this.service) {
@@ -1181,6 +1188,7 @@ struct Index {
 
   private async logoutHuawei(): Promise<void> {
     await signOutHuawei(this.hostContext);
+    stopMetricsReporter();
     this.refreshHuaweiState();
     this.setNotice('已退出华为账号（本地下载历史已保留）', false);
   }
@@ -3322,6 +3330,8 @@ struct Index {
           Text('• 华为账号唯一标识（UnionID）：用于关联并合并你的下载历史记录，与旧版已同步数据完全兼容。')
             .fontSize(12).fontColor(this.c().ink).lineHeight(18);
           Text('• 华为账号头像与昵称：仅用于在设置页展示你的账号信息，不上传第三方服务器。')
+            .fontSize(12).fontColor(this.c().ink).lineHeight(18);
+          Text('• 登录期间按 UnionID 统计每日活跃与成功解析操作；不上传解析链接、文件名或下载内容。退出账号后停止上报。')
             .fontSize(12).fontColor(this.c().ink).lineHeight(18);
         }.alignItems(HorizontalAlign.Start).padding(12).width('100%')
           .backgroundColor(this.c().surfaceAlt).borderRadius(T.radiusSm)

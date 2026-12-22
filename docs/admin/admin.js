@@ -23,6 +23,45 @@ let featureRevision = 0;
 let versionRevision = 0;
 const tell = message => { $('status').textContent = message; };
 
+function renderMetrics(data) {
+  const today = data.days[data.days.length - 1] || { parses: 0, activeUsers: 0, newUsers: 0 };
+  $('metric-parses').textContent = today.parses.toLocaleString('zh-CN');
+  $('metric-active').textContent = today.activeUsers.toLocaleString('zh-CN');
+  $('metric-total').textContent = data.totalUsers.toLocaleString('zh-CN');
+  $('metric-new').textContent = today.newUsers.toLocaleString('zh-CN');
+  $('metrics-range').textContent = '按北京时间统计 · 自 ' + data.trackingSince + ' 起';
+  const rows = data.days.slice().reverse().map(item => {
+    const row = document.createElement('tr');
+    for (const value of [item.day, item.parses, item.activeUsers, item.newUsers, item.totalUsers]) {
+      const cell = document.createElement('td');
+      cell.textContent = typeof value === 'number' ? value.toLocaleString('zh-CN') : value;
+      row.append(cell);
+    }
+    return row;
+  });
+  $('metrics-days').replaceChildren(...rows);
+}
+
+async function refreshMetrics() {
+  $('metrics-refresh').disabled = true;
+  $('metrics-status').textContent = '正在读取统计…';
+  try {
+    const response = await fetch('/v1/metrics?days=30', {
+      cache: 'no-store', headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(12000)
+    });
+    const data = await response.json();
+    if (response.status === 401) logout();
+    if (!response.ok) throw new Error(data.error || '服务器繁忙，请稍后重试');
+    renderMetrics(data);
+    $('metrics-status').textContent = '';
+  } catch (error) {
+    $('metrics-status').textContent = error.name === 'TimeoutError' || error instanceof TypeError ||
+      error instanceof SyntaxError ? '服务器繁忙，请稍后重试' : error.message;
+  } finally {
+    $('metrics-refresh').disabled = false;
+  }
+}
+
 async function api(config, body) {
   const headers = { Authorization: 'Bearer ' + token };
   if (body) headers['Content-Type'] = 'application/json';
@@ -84,9 +123,11 @@ $('login').addEventListener('submit', event => perform(event, async () => {
     $('workspace').hidden = false;
     $('logout').hidden = false;
     tell('');
+    refreshMetrics();
   } catch (error) { token = ''; throw error; }
 }));
 $('logout').addEventListener('click', () => { if (!busy) logout(); });
+$('metrics-refresh').addEventListener('click', () => { refreshMetrics(); });
 
 $('features').addEventListener('submit', event => perform(event, async () => {
   const disabled = [...controls].filter(([, box]) => box.checked).map(([key]) => key);

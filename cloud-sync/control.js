@@ -23,6 +23,16 @@ async function allowed(request, token) {
   return mismatch === 0;
 }
 
+export async function requireAdmin(request, env) {
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== ORIGIN) return respond({ error: '请求来源不受信任' }, 403);
+  if (!env.FLOWGET_ADMIN_TOKEN || env.FLOWGET_ADMIN_TOKEN.length < 32) {
+    return respond({ error: '后台尚未配置管理密钥' }, 503);
+  }
+  if (!await allowed(request, env.FLOWGET_ADMIN_TOKEN)) return respond({ error: '管理密钥无效' }, 401);
+  return null;
+}
+
 async function readJson(request) {
   if (!request.body) throw new Error('缺少配置内容');
   const reader = request.body.getReader();
@@ -79,12 +89,8 @@ export async function handleControl(request, env) {
   const readPublic = request.method === 'GET' && new URL(request.url).searchParams.get('public') === '1';
   if (!readPublic) {
     if (request.method !== 'GET' && request.method !== 'PUT') return respond({ error: '不支持的操作' }, 405);
-    const origin = request.headers.get('Origin');
-    if (origin && origin !== ORIGIN) return respond({ error: '请求来源不受信任' }, 403);
-    if (!env.FLOWGET_ADMIN_TOKEN || env.FLOWGET_ADMIN_TOKEN.length < 32) {
-      return respond({ error: '后台尚未配置管理密钥' }, 503);
-    }
-    if (!await allowed(request, env.FLOWGET_ADMIN_TOKEN)) return respond({ error: '管理密钥无效' }, 401);
+    const denied = await requireAdmin(request, env);
+    if (denied) return denied;
   }
   try {
     const row = await env.DB.prepare('SELECT revision, payload FROM release_control WHERE name = ?').bind(kind).first();
