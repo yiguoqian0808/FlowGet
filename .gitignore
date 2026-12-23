@@ -48,6 +48,8 @@ auth.json
 *.log
 *.har
 *.fgbak
+*.docx
+*.pdf
 
 # Cloudflare Wrangler & Tencent Cloud EdgeOne local state
 .wrangler/
@@ -55,3 +57,9 @@ auth.json
 .edgeone/
 **/.edgeone/
 .tef_dist/
+
+# Tencent Cloud EdgeOne
+.env
+.edgeone/*
+.tef_dist/*
+  
