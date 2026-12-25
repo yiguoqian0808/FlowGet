@@ -1,7 +1,9 @@
 import { http } from '@kit.NetworkKit';
 import { TransferSpec } from '../core/Models';
+import { pickQualityIndex } from '../core/MediaFormat';
 import { LinkInput } from '../core/ShareText';
 import { resolvedSpec } from '../providers/Provider';
+import { getVideoQualityPreference } from './VideoResolver';
 
 class YouTubeFormat {
   url: string = '';
@@ -48,22 +50,25 @@ function playerJson(html: string): string {
   return '';
 }
 
-export function selectYoutubeProgressive(html: string): YouTubeFormat | undefined {
+export function selectYoutubeProgressive(html: string, preference?: string): YouTubeFormat | undefined {
   const json = playerJson(html);
   if (!json) return undefined;
   const player = JSON.parse(json) as YouTubePlayer;
   const formats = player.streamingData?.formats;
   if (!Array.isArray(formats)) return undefined;
-  let best: YouTubeFormat | undefined = undefined;
+  const candidates: YouTubeFormat[] = [];
   for (const format of formats) {
     if (!format || typeof format.url !== 'string' || typeof format.mimeType !== 'string' ||
       !/^video\/mp4;.*codecs="[^"]+,[^"]+"/i.test(format.mimeType) ||
       !/^https:\/\/(?:[a-z0-9-]+\.)+googlevideo\.com(?:[/:?]|$)/i.test(format.url)) continue;
     const size = Number(format.contentLength);
     if (!Number.isSafeInteger(size) || size <= 0 || size > Number.MAX_SAFE_INTEGER) continue;
-    if (!best || format.height > best.height) best = format;
+    candidates.push(format);
   }
-  return best;
+  if (candidates.length === 0) return undefined;
+  const pref = preference ?? getVideoQualityPreference();
+  const idx = pickQualityIndex(candidates.map((f: YouTubeFormat) => f.height), pref);
+  return idx >= 0 ? candidates[idx] : candidates[0];
 }
 
 export async function resolveYouTube(input: LinkInput): Promise<TransferSpec> {

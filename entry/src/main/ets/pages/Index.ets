@@ -14,6 +14,7 @@ import { LinkKind, classifyLink, platformLabel } from '../providers/Provider';
 import { common } from '@kit.AbilityKit';
 import { DownloadService } from '../services/DownloadService';
 import { DownloadTask, HistoryEntry, TaskState, Snapshot, summarize, TransferSpec, BatchSummary, groupBatches } from '../core/Models';
+import { isLikelyAlbumMediaPath } from '../core/MediaFormat';
 import { resolveInputBatch } from '../platform/LinkResolver';
 import { parseInputs } from '../core/ShareText';
 import { RecoveryPlan } from '../core/Recovery';
@@ -119,8 +120,10 @@ struct Index {
   @State liveOn: boolean = true;
   @State liveLabel: string = '已开启';
   @State totalSpeed: number = 0;
-  @State maxThreads: number = 3;
+  @State maxThreads: number = 8;
   @State autoSaveAlbumOn: boolean = false;
+  @State albumPermOpen: boolean = false;
+  private albumPrompted: boolean = false;
   @State videoQuality: string = 'highest';
   @State hwSignedIn: boolean = false;
   @State hwUserLabel: string = '';
@@ -288,6 +291,7 @@ struct Index {
     if (id === 'errors') this.errorOpen = open;
     if (id === 'clip') this.clipOpen = open;
     else if (id === 'clipPerm') this.clipPermOpen = open;
+    else if (id === 'albumPerm') this.albumPermOpen = open;
     else if (id === 'qqWelcome') this.qqWelcomeOpen = open;
     else if (id === 'update') this.updateOpen = open;
     else if (id === 'hwLogin') this.hwLoginConfirmOpen = open;
@@ -302,6 +306,7 @@ struct Index {
       this.errorOpen = id === 'errors';
       this.clipOpen = id === 'clip';
       this.clipPermOpen = id === 'clipPerm';
+      this.albumPermOpen = id === 'albumPerm';
       this.qqWelcomeOpen = id === 'qqWelcome';
       this.updateOpen = id === 'update';
       this.hwLoginConfirmOpen = id === 'hwLogin';
@@ -476,6 +481,29 @@ struct Index {
   private async dismissClipboardPermPrompt(): Promise<void> {
     await markClipboardPrompted();
     this.closeModal('clipPerm');
+  }
+
+  private async markAlbumPrompted(): Promise<void> {
+    this.albumPrompted = true;
+    if (!this.hostContext) return;
+    try {
+      const pref = await preferences.getPreferences(this.hostContext, 'flowget_onboarding');
+      await pref.put('album_prompted', true);
+      await pref.flush();
+    } catch (_) {}
+  }
+
+  private async acceptAlbumPermPrompt(): Promise<void> {
+    await this.markAlbumPrompted();
+    this.closeModal('albumPerm');
+    if (!this.autoSaveAlbumOn) {
+      await this.toggleAutoSaveAlbum();
+    }
+  }
+
+  private async dismissAlbumPermPrompt(): Promise<void> {
+    await this.markAlbumPrompted();
+    this.closeModal('albumPerm');
   }
 
   private syncDouyinCookiesToWebView(): void {
@@ -849,6 +877,10 @@ struct Index {
       });
       if (shouldPromptClipboardAfterResolve()) {
         this.enqueueModal('clipPerm');
+      }
+      if (!this.autoSaveAlbumOn && !this.albumPrompted &&
+        p.candidates.some((s: TransferSpec) => isLikelyAlbumMediaPath(s.path))) {
+        this.enqueueModal('albumPerm');
       }
     } catch (e) {
       if (this.input !== submitted || this.extractCode.trim() !== submittedCode) return;
@@ -1243,6 +1275,7 @@ struct Index {
   private async checkFirstLaunchQqModal(context: common.UIAbilityContext): Promise<void> {
     try {
       const pref = await preferences.getPreferences(context, 'flowget_onboarding');
+      this.albumPrompted = await pref.get('album_prompted', false) === true;
       const shown = await pref.get('qq_group_welcome_shown', false);
       if (shown !== true) {
         this.enqueueModal('qqWelcome');
@@ -1744,7 +1777,7 @@ struct Index {
           }
         }.width('100%').alignItems(VerticalAlign.Center);
 
-        Column({ space: 14 }) {
+        Column({ space: 12 }) {
           Row({ space: 10 }) {
             Text('新建下载').fontSize(20).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
             Blank()
@@ -1755,10 +1788,7 @@ struct Index {
               Text('清空').fontSize(13).fontColor(this.c().muted).padding({ left: 6, right: 4, top: 4, bottom: 4 })
                 .onClick(() => { this.inputChanged(''); this.notice = ''; });
             }
-          }.width('100%');
-
-          Text('支持抖音、快手、微博、小红书、B 站、夸克、UC 及直链分享文案，自动分离链接去埋点；文件直接保存到系统下载目录。')
-            .fontSize(13).fontColor(this.c().muted).lineHeight(19);
+          }.width('100%').margin({ top: 2 });
 
           TextArea({ placeholder: '粘贴分享文案或下载链接…', text: this.input })
             .height(112).backgroundColor(this.c().background).borderRadius(T.radiusSm)
@@ -3371,6 +3401,67 @@ struct Index {
     }.width('100%').height('100%')
   }
 
+  @Builder albumPermModal() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column().width('100%').height('100%').backgroundColor('#80000000')
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .onClick(() => { this.dismissAlbumPermPrompt(); });
+      Column({ space: 14 }) {
+        Text('开启自动存入系统相册？').fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
+        Text('检测到可存入相册的图片或视频。授权系统相册写入权限后，下载完成将自动保存到系统相册，并清理下载目录中的重复副本。')
+          .fontSize(13).fontColor(this.c().muted).lineHeight(20);
+        Column({ space: 6 }) {
+          Text('• 点击「授权并开启」后将拉起系统相册写入权限请求。')
+            .fontSize(12).fontColor(this.c().ink).lineHeight(18);
+          Text('• 若保存失败或未授权，原文件仍安全保留在下载目录。')
+            .fontSize(12).fontColor(this.c().ink).lineHeight(18);
+          Text('• 可随时在「设置 → 自动存入系统相册」中关闭。')
+            .fontSize(12).fontColor(this.c().ink).lineHeight(18);
+        }.alignItems(HorizontalAlign.Start).padding(12).width('100%')
+          .backgroundColor(this.c().surfaceAlt).borderRadius(T.radiusSm)
+          .border({ width: 1, color: this.c().cardBorder });
+        Row({ space: 12 }) {
+          LiquidButton({
+            label: '暂不开启',
+            bgColor: this.c().surfaceAlt,
+            fgColor: this.c().ink,
+            rimColor: this.c().cardBorder,
+            shadowColor: this.c().cardShadow,
+            primary: false,
+            btnHeight: 44,
+            btnRadius: T.radiusSm,
+            fontSize: 14,
+            btnWidth: '100%',
+            onTap: () => { this.dismissAlbumPermPrompt(); }
+          }).layoutWeight(1);
+          LiquidButton({
+            label: '授权并开启',
+            bgColor: this.c().accent,
+            fgColor: '#FFFFFF',
+            rimColor: this.c().cardBorder,
+            shadowColor: this.c().accentShadow,
+            primary: true,
+            alwaysGlow: true,
+            btnHeight: 44,
+            btnRadius: T.radiusSm,
+            fontSize: 14,
+            btnWidth: '100%',
+            onTap: () => { this.acceptAlbumPermPrompt(); }
+          }).layoutWeight(2);
+        }.width('100%');
+      }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
+        .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
+        .border({ width: 1, color: this.c().cardBorder })
+        .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
+        .borderRadius(T.radius)
+        .visualEffect(
+          new hdsEffect.HdsEffectBuilder()
+            .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+            .buildEffect()
+        );
+    }.width('100%').height('100%')
+  }
+
   @Builder clipPermModal() {
     Stack({ alignContent: Alignment.Center }) {
       Column().width('100%').height('100%').backgroundColor('#80000000')
@@ -3698,6 +3789,7 @@ struct Index {
       if (this.dyActive) { this.douyinProbe(); }
       if (this.clipOpen) { this.clipModal(); }
       if (this.clipPermOpen) { this.clipPermModal(); }
+      if (this.albumPermOpen) { this.albumPermModal(); }
       if (this.hwLoginConfirmOpen) { this.huaweiLoginConfirmModal(); }
       if (this.authPromptOpen) { this.authorizationPromptModal(); }
       if (this.announcementOpen) { this.announcementModal(); }

@@ -1,6 +1,7 @@
 import { http } from '@kit.NetworkKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { TransferSpec } from '../core/Models';
+import { pickQualityIndex } from '../core/MediaFormat';
 import { LinkInput } from '../core/ShareText';
 import { MediaSite, mediaSite, isShortVideoUrl, videoId, kuaishouResult, mediaHostAllowed, inlineObject } from '../core/VideoPage';
 import { resolveBilibili } from './BilibiliResolver';
@@ -24,6 +25,7 @@ import {
 const KUAISHOU_REFERER = 'https://v.kuaishou.com/';
 const TTWID_REGISTER_URL = 'https://ttwid.bytedance.com/ttwid/union/register/';
 const PLAY_RATIOS: string[] = ['1080p', '720p', '540p', '360p'];
+const PLAY_HEIGHTS: number[] = [1080, 720, 540, 360];
 export const videoQualityOptions: string[] = ['highest', '1080p', '720p', '540p', '360p'];
 let preferredVideoQuality: string = 'highest';
 
@@ -31,11 +33,16 @@ export function setVideoQualityPreference(value: string): void {
   preferredVideoQuality = videoQualityOptions.includes(value) ? value : 'highest';
 }
 
+export function getVideoQualityPreference(): string {
+  return preferredVideoQuality;
+}
+
 let cachedTtwid: string = '';
 
 class ProbedVideo {
   url: string = '';
   size: number = -1;
+  height: number = 0;
 }
 
 class TtwidRegisterBody {
@@ -263,34 +270,55 @@ async function probeDouyinPlay(videoUri: string): Promise<ProbedVideo | undefine
       'user-agent': DOUYIN_UA_MEDIA
     };
     const limit = preferredVideoQuality === 'highest' ? 0 : PLAY_RATIOS.indexOf(preferredVideoQuality);
-    const ratios = PLAY_RATIOS.slice(Math.max(0, limit));
-    const tasks: Promise<ProbedVideo | undefined>[] = ratios.map(async (ratio: string): Promise<ProbedVideo | undefined> => {
-      const playUrl = `https://aweme.snssdk.com/aweme/v1/play/?video_id=${encodeURIComponent(videoUri)}&ratio=${ratio}&line=0`;
-      try {
-        const reply = await session.fetch(new rcp.Request(playUrl, 'GET', headers));
-        if (reply.statusCode < 200 || reply.statusCode >= 300) return undefined;
-        const ctype = headerValue(reply.headers, 'content-type').toLowerCase();
-        if (ctype.includes('text/html') || ctype.includes('json')) return undefined;
-        const range = /\/([0-9]+)\s*$/.exec(headerValue(reply.headers, 'content-range'));
-        const rawLen = range ? range[1] : headerValue(reply.headers, 'content-length');
-        const size = Number(rawLen);
-        if (!rawLen || !Number.isSafeInteger(size) || size <= 1024) return undefined;
-        const finalUrl = normalizeMediaUrl(reply.effectiveUrl ? reply.effectiveUrl.toString() : playUrl);
-        if (!mediaHostAllowed(finalUrl, MediaSite.Douyin)) return undefined;
-        const item = new ProbedVideo();
-        item.url = finalUrl;
-        item.size = size;
-        return item;
-      } catch (_) {
-        return undefined;
+    const startIdx = Math.max(0, limit);
+    const probeBatch = async (indices: number[]): Promise<ProbedVideo[]> => {
+      const tasks: Promise<ProbedVideo | undefined>[] = indices.map(async (idx: number): Promise<ProbedVideo | undefined> => {
+        const ratio = PLAY_RATIOS[idx];
+        const playUrl = `https://aweme.snssdk.com/aweme/v1/play/?video_id=${encodeURIComponent(videoUri)}&ratio=${ratio}&line=0`;
+        try {
+          const reply = await session.fetch(new rcp.Request(playUrl, 'GET', headers));
+          if (reply.statusCode < 200 || reply.statusCode >= 300) return undefined;
+          const ctype = headerValue(reply.headers, 'content-type').toLowerCase();
+          if (ctype.includes('text/html') || ctype.includes('json')) return undefined;
+          const range = /\/([0-9]+)\s*$/.exec(headerValue(reply.headers, 'content-range'));
+          const rawLen = range ? range[1] : headerValue(reply.headers, 'content-length');
+          const size = Number(rawLen);
+          if (!rawLen || !Number.isSafeInteger(size) || size <= 1024) return undefined;
+          const finalUrl = normalizeMediaUrl(reply.effectiveUrl ? reply.effectiveUrl.toString() : playUrl);
+          if (!mediaHostAllowed(finalUrl, MediaSite.Douyin)) return undefined;
+          const item = new ProbedVideo();
+          item.url = finalUrl;
+          item.size = size;
+          item.height = PLAY_HEIGHTS[idx];
+          return item;
+        } catch (_) {
+          return undefined;
+        }
+      });
+      const out: ProbedVideo[] = [];
+      for (const item of await Promise.all(tasks)) {
+        if (item) out.push(item);
       }
-    });
-    const results = await Promise.all(tasks);
-    let best: ProbedVideo | undefined = undefined;
-    for (const item of results) {
-      if (item && (!best || item.size > best.size)) best = item;
+      return out;
+    };
+    const primaryIndices: number[] = [];
+    for (let i = startIdx; i < PLAY_RATIOS.length; i++) primaryIndices.push(i);
+    let available = await probeBatch(primaryIndices);
+    if (available.length === 0 && startIdx > 0) {
+      const fallbackIndices: number[] = [];
+      for (let i = 0; i < startIdx; i++) fallbackIndices.push(i);
+      available = await probeBatch(fallbackIndices);
     }
-    return best;
+    if (available.length === 0) return undefined;
+    if (preferredVideoQuality === 'highest') {
+      let best = available[0];
+      for (const item of available) {
+        if (item.size > best.size) best = item;
+      }
+      return best;
+    }
+    const picked = pickQualityIndex(available.map((v: ProbedVideo) => v.height), preferredVideoQuality);
+    return picked >= 0 ? available[picked] : available[0];
   } finally {
     session.close();
   }

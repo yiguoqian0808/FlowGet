@@ -54,7 +54,7 @@ export class DownloadService {
   private rangeEngine: RangeEngine = new RangeEngine();
   private live: LiveProgress;
   private settingsPref: preferences.Preferences | undefined = undefined;
-  private maxConcurrency: number = 3;
+  private maxConcurrency: number = 8;
   private speedSamples: Map<string, SpeedWindow> = new Map<string, SpeedWindow>();
   private tasks: DownloadTask[] = [];
   private historyRows: HistoryEntry[] = [];
@@ -74,7 +74,7 @@ export class DownloadService {
     await this.live.initialize();
     try {
       this.settingsPref = await preferences.getPreferences(context, SETTINGS_PREF);
-      const savedConc = await this.settingsPref.get('max_concurrency', 3);
+      const savedConc = await this.settingsPref.get('max_concurrency', 8);
       if (typeof savedConc === 'number' && Number.isSafeInteger(savedConc) && savedConc >= 1 && savedConc <= 512) {
         this.maxConcurrency = savedConc;
       }

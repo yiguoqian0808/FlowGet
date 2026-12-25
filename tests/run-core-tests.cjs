@@ -236,6 +236,17 @@ async function main(){
     assert.equal(MF.identifyMedia(strBytes('PK\x03\x04\x14\x00\x00\x00\x08\x00\x00\x00')),undefined);
     assert.equal(MF.identifyMedia(bytes([0xFF,0xD8,0xFF])),undefined);
   });
+  await test('video quality preference degrades downward to closest available height and falls back safely',()=>{
+    assert.equal(MF.pickQualityIndex([1080,540,360],'720p'),1);
+    assert.equal(MF.pickQualityIndex([1080,720,540,360],'720p'),1);
+    assert.equal(MF.pickQualityIndex([1080,540,360],'highest'),0);
+    assert.equal(MF.pickQualityIndex([1080,720],'360p'),1);
+    assert.equal(MF.pickQualityIndex([360,540,1080],'720p'),1);
+    assert.equal(MF.pickQualityIndex([],'720p'),-1);
+    assert.equal(MF.isLikelyAlbumMediaPath('资料/clip.MP4'),true);
+    assert.equal(MF.isLikelyAlbumMediaPath('资料/photo.webp'),true);
+    assert.equal(MF.isLikelyAlbumMediaPath('资料/archive.zip'),false);
+  });
   console.log('TOTAL '+count+' passed');
 }
 main().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>fs.rmSync(tmp,{recursive:true,force:true}));

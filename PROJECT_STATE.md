@@ -5,8 +5,13 @@
 - 新增 `entry/src/main/ets/core/MediaFormat.ets`：按真实文件头魔数识别 JPEG、PNG、GIF（动图）、静态/动态 WebP（`ANIM`）、BMP、AVIF/AVIS、HEIC/MSF1、MP4、MOV、WebM，不信任扩展名或链接 `mime_type` 参数；非媒体或未知格式保持在下载目录。
 - 新增 `entry/src/main/ets/platform/AlbumImporter.ets` 并在 `module.json5` / `string.json` 声明 `ohos.permission.WRITE_IMAGEVIDEO`：先查询设备 `getSupportedPhotoFormats`，不支持的静态图（如 WebP/AVIF）经 ImageKit 转为 PNG 再通过 `MediaAssetChangeRequest` 写入相册（动态 GIF/WebP 或不支持的视频保留原件）；非沙箱文件先拷贝至 `cacheDir/FlowGetAlbum` 校验后再导入。
 - `LocalStorage.ets`、`Models.ets`、`DownloadService.ets`：下载完成先走原有 `finish()` 与持久化，记录文件 `inode` 与 `albumPending` 后在服务锁外异步导入相册；确认 `asset.uri` 成功后写历史 `status='album'` 并按 `inode + 大小` 精确删除下载目录副本；失败或拒绝权限时保留原文件，停止重试风暴并支持手动点击「存相册」重试。
-- `VideoResolver.ets` 与 `Index.ets`：设置页新增「自动存入系统相册」开关（默认关闭，开启时请求权限，若系统未弹窗则兜底 `requestPermissionOnSetting`）及「视频清晰度」下拉选择（默认最高，可选 `highest/1080p/720p/540p/360p`，接入抖音 `probeDouyinPlay` 多档选择）；「已下载文件」列表自动排除已转存并清理副本的相册条目，下载页与历史页均标示「已存相册」并禁用已删副本的「另存/删除」。
-- 验证：核心纯逻辑测试 41 项通过（含 `MediaFormat` 签名回归），本地 Hvigor debug `assembleHap` 全量编译打包签名通过（48.9s，含既有警告）。尚未在真机验证 `WRITE_IMAGEVIDEO` 授权与发布签名、`WebP/HEVC MP4` 相册可见性及批量/重启恢复。
+- `VideoResolver.ets` 与 `Index.ets`：设置页新增「自动存入系统相册」开关（默认关闭，开启时请求权限，若系统未弹窗则兜底 `requestPermissionOnSetting`）及「视频清晰度」下拉选择（默认最高，可选 `highest/1080p/720p/540p/360p`，接入抖音 `probeDouyinPlay` 与 YouTube `selectYoutubeProgressive` 多档选择）；「已下载文件」列表自动排除已转存并清理副本的相册条目，下载页与历史页均标示「已存相册」并禁用已删副本的「另存/删除」。
+- 交互与默认配置优化：
+  - 首次解析到可存入相册的图片或视频且尚未开启相册保存时，先通过 FIFO 弹窗队列展示应用内说明弹窗（`albumPermModal`，持久化至 `flowget_onboarding.album_prompted` 仅提示一次），用户点击「授权并开启」后再拉起系统 `WRITE_IMAGEVIDEO` 权限请求。
+  - `MediaFormat.pickQualityIndex` 统一多清晰度自动向下逐级降级逻辑（如选 `720P` 而视频仅有 `1080P/540P/360P` 时自动降级至 `540P`；若全部档位均高于上限则保底取最低可用档位），接入 `VideoResolver.ets` 与 `YouTubeResolver.ets`。
+  - 首次安装默认分片并发线程数由 `3` 调整为 `8`（对齐设置页档位按钮组 `[1, 2, 4, 8, ...]`）。
+  - 精简首页「新建下载」卡片，移除标题下方的平台与目录说明文字并微调上下间距。
+- 验证：核心纯逻辑测试 42 项通过（含 `MediaFormat` 签名与清晰度降级回归），本地 Hvigor debug `assembleHap` 全量编译打包签名通过（14.9s，含既有警告）。尚未在真机验证 `WRITE_IMAGEVIDEO` 授权弹窗（AGC 已于 2026-12-25 审核通过）与相册可见性。
 
 ## 2026-12-23 授权引导、公告与历史用户修复
 

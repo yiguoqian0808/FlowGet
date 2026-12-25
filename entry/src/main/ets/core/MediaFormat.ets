@@ -40,3 +40,60 @@ export function identifyMedia(bytes: Uint8Array): MediaFormat | undefined {
     ascii(bytes, 0, bytes.length).toLowerCase().includes('webm')) return new MediaFormat('video', 'webm');
   return undefined;
 }
+
+const ALBUM_MEDIA_EXTENSIONS: string[] = [
+  'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif', 'heic', 'heif',
+  'mp4', 'mov', 'm4v', 'webm'
+];
+
+/** Quick path-extension heuristic used only to decide whether to show the first-time album permission guide. */
+export function isLikelyAlbumMediaPath(path: string): boolean {
+  const clean = path.split('?')[0].split('#')[0];
+  const dot = clean.lastIndexOf('.');
+  if (dot < 0 || dot >= clean.length - 1) return false;
+  const ext = clean.substring(dot + 1).toLowerCase();
+  return ALBUM_MEDIA_EXTENSIONS.includes(ext);
+}
+
+/**
+ * Select the best stream index for a preferred video quality cap (e.g. 'highest', '1080p', '720p', '540p', '360p').
+ * - 'highest': picks the highest available height.
+ * - Specific cap (e.g. '720p'): picks the highest available height <= cap (automatic downward degradation,
+ *   e.g. [1080, 540, 360] with '720p' -> 540).
+ * - Fallback: if every available stream is higher than the cap, picks the lowest available height so resolution succeeds.
+ */
+export function pickQualityIndex(heights: number[], preference: string): number {
+  if (heights.length === 0) return -1;
+  const match = /^([0-9]+)p$/i.exec((preference || '').trim());
+  if (!match) {
+    let bestIdx = -1;
+    let bestH = -1;
+    for (let i = 0; i < heights.length; i++) {
+      const h = heights[i];
+      if (h > 0 && h > bestH) {
+        bestH = h;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+  const cap = Number(match[1]);
+  let bestUnderIdx = -1;
+  let bestUnderH = -1;
+  let lowestOverIdx = -1;
+  let lowestOverH = Number.MAX_SAFE_INTEGER;
+  for (let i = 0; i < heights.length; i++) {
+    const h = heights[i];
+    if (h <= 0) continue;
+    if (h <= cap) {
+      if (h > bestUnderH) {
+        bestUnderH = h;
+        bestUnderIdx = i;
+      }
+    } else if (h < lowestOverH) {
+      lowestOverH = h;
+      lowestOverIdx = i;
+    }
+  }
+  return bestUnderIdx >= 0 ? bestUnderIdx : lowestOverIdx;
+}
