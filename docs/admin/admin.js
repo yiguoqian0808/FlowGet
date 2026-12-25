@@ -21,7 +21,43 @@ let token = '';
 let busy = false;
 let featureRevision = 0;
 let versionRevision = 0;
+let announcementRevision = 0;
+let announcements = [];
 const tell = message => { $('status').textContent = message; };
+
+function renderAnnouncements() {
+  const list = $('announcement-list');
+  list.replaceChildren();
+  for (const item of announcements) {
+    const row = document.createElement('div');
+    row.className = 'announcement-item';
+    const content = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = item.title;
+    const body = document.createElement('p');
+    body.textContent = item.body;
+    const detail = document.createElement('small');
+    detail.textContent = item.versionCodes.join('、') + ' · ' + (item.frequency === 'once' ? '只弹一次' : '每次打开');
+    content.append(title, body, detail);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '撤回';
+    remove.addEventListener('click', async () => {
+      if (!confirm('确认撤回这条公告？')) return;
+      try {
+        const result = await api('announcements', { revision: announcementRevision,
+          announcements: announcements.filter(entry => entry.id !== item.id) });
+        announcementRevision = result.revision;
+        announcements = result.config.announcements;
+        renderAnnouncements();
+        tell('公告已撤回');
+      } catch (error) { tell(error.message); }
+    });
+    row.append(content, remove);
+    list.append(row);
+  }
+  if (!announcements.length) list.textContent = '暂无公告';
+}
 
 function renderMetrics(data) {
   const today = data.days[data.days.length - 1] || { parses: 0, activeUsers: 0, newUsers: 0 };
@@ -115,10 +151,13 @@ $('login').addEventListener('submit', event => perform(event, async () => {
   token = $('token').value;
   $('token').value = '';
   try {
-    const [features, version] = await Promise.all([api('features'), api('version')]);
+    const [features, version, announcementData] = await Promise.all([api('features'), api('version'), api('announcements')]);
     featureRevision = features.revision;
     for (const [key, box] of controls) box.checked = features.config.disabled.includes(key);
     renderVersion(version);
+    announcementRevision = announcementData.revision;
+    announcements = announcementData.config.announcements;
+    renderAnnouncements();
     $('login').hidden = true;
     $('workspace').hidden = false;
     $('logout').hidden = false;
@@ -128,6 +167,24 @@ $('login').addEventListener('submit', event => perform(event, async () => {
 }));
 $('logout').addEventListener('click', () => { if (!busy) logout(); });
 $('metrics-refresh').addEventListener('click', () => { refreshMetrics(); });
+
+$('announcement-form').addEventListener('submit', event => perform(event, async () => {
+  const versionCodes = $('announcement-versions').value.split(/[,，\s]+/).filter(Boolean).map(Number);
+  if (!versionCodes.length || versionCodes.some(code => !Number.isSafeInteger(code) || code < 1)) {
+    throw new Error('请输入有效的内部版本号，多个版本用逗号分隔');
+  }
+  const item = { id: crypto.randomUUID(), title: $('announcement-title').value.trim(),
+    body: $('announcement-body').value.trim(), versionCodes,
+    frequency: $('announcement-frequency').value };
+  if (!confirm('确认向所选版本推送公告？')) return;
+  const result = await api('announcements', { revision: announcementRevision,
+    announcements: [...announcements, item] });
+  announcementRevision = result.revision;
+  announcements = result.config.announcements;
+  renderAnnouncements();
+  $('announcement-form').reset();
+  tell('公告已推送');
+}));
 
 $('features').addEventListener('submit', event => perform(event, async () => {
   const disabled = [...controls].filter(([, box]) => box.checked).map(([key]) => key);

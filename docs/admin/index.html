@@ -34,6 +34,18 @@
         <div class="table-wrap"><table><thead><tr><th>日期</th><th>解析</th><th>活跃</th><th>新增</th><th>累计</th></tr></thead>
           <tbody id="metrics-days"></tbody></table></div>
       </section>
+      <section class="card" aria-labelledby="announcements-title">
+        <h2 id="announcements-title">应用公告</h2>
+        <p class="muted">按内部版本号投放；只影响支持公告功能的新版客户端。</p>
+        <div id="announcement-list"></div>
+        <form id="announcement-form">
+          <label>标题<input id="announcement-title" required maxlength="100"></label>
+          <label>正文<textarea id="announcement-body" required rows="4" maxlength="2000"></textarea></label>
+          <label>目标内部版本号<input id="announcement-versions" required placeholder="1005002, 1005003"></label>
+          <label>展示频率<select id="announcement-frequency"><option value="once">只弹一次</option><option value="every_open">每次打开应用</option></select></label>
+          <button class="primary" type="submit">推送公告</button>
+        </form>
+      </section>
       <form id="features" class="card">
         <h2>暂停功能</h2>
         <p class="muted">勾选要暂停的功能，取消勾选即可恢复。</p>

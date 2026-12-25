@@ -89,7 +89,11 @@ async function dashboard(request, env) {
   if (!Number.isInteger(days) || days < 1 || days > 90) return respond({ error: '日期范围无效' }, 400);
   const [meta, users, parsed, active, added] = await Promise.all([
     env.DB.prepare("SELECT value FROM analytics_meta WHERE name = 'tracking_since'").first(),
-    env.DB.prepare('SELECT COUNT(*) AS total FROM analytics_users').first(),
+    env.DB.prepare(`SELECT COUNT(*) AS total FROM (
+      SELECT account_id FROM analytics_users
+      UNION SELECT account_id FROM account_sync WHERE account_id <> ''
+      UNION SELECT account_id FROM download_history WHERE account_id <> ''
+    )`).first(),
     env.DB.prepare('SELECT day, COUNT(*) AS total FROM analytics_parse_events GROUP BY day').all(),
     env.DB.prepare('SELECT day, COUNT(*) AS total FROM analytics_daily_active GROUP BY day').all(),
     env.DB.prepare('SELECT first_seen_day AS day, COUNT(*) AS total FROM analytics_users WHERE first_seen_day IS NOT NULL GROUP BY first_seen_day').all()

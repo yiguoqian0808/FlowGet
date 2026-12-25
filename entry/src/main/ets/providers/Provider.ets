@@ -90,6 +90,7 @@ export function platformLabel(url: string): string {
       if (/^https?:\/\/(?:[a-z0-9-]+\.)*(?:weibo\.com|weibo\.cn)(?:[/:?]|$)/i.test(url)) return '微博';
       if (/^https?:\/\/(?:[a-z0-9-]+\.)*acfun\.cn(?:[/:?]|$)/i.test(url)) return 'AcFun';
       if (/^https?:\/\/(?:[a-z0-9-]+\.)*pixiv\.net(?:[/:?]|$)/i.test(url)) return 'Pixiv';
+      if (/^https?:\/\/(?:[a-z0-9-]+\.)*(?:youtube\.com|youtu\.be)(?:[/:?]|$)/i.test(url)) return 'YouTube';
       return '视频平台';
     case LinkKind.Direct: return '直接下载';
     default: return '网盘';

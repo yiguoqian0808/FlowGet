@@ -10,7 +10,7 @@ export async function onRequest({ request }) {
     const options = { method: request.method, headers, redirect: 'error' };
     if (request.method === 'PUT') {
       const body = await request.text();
-      if (body.length > 12000) return new Response('配置内容过长', { status: 413 });
+      if (new TextEncoder().encode(body).length > 65536) return new Response('配置内容过长', { status: 413 });
       options.body = body;
     }
     const upstream = await fetch(UPSTREAM + new URL(request.url).search, options);

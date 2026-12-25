@@ -1,6 +1,7 @@
 import { displayBytes } from '../core/TransferSpeed';
 import { ErrorRow, Issue, issueTitle } from '../core/ErrorJournal';
 import { appLog } from '../platform/AppLog';
+import { AppAnnouncement, initAnnouncements, refreshAnnouncements, nextAnnouncement, resetAnnouncementOpen, acknowledgeAnnouncement } from '../platform/Announcements';
 import { initMetricsReporter, reportActiveUser, reportSuccessfulParse, stopMetricsReporter } from '../platform/MetricsReporter';
 import { FeatureUnavailableError } from '../core/FeaturePolicy';
 import { featureDisabled, initRemoteFeatures, refreshRemoteFeatures } from '../platform/RemoteFeatures';
@@ -128,6 +129,13 @@ struct Index {
   @State hwCloudReady: boolean = false;
   @State hwCloudHint: string = '';
   @State hwLoginConfirmOpen: boolean = false;
+  @State authPromptOpen: boolean = false;
+  @State authTargetKey: string = '';
+  @State authTargetLabel: string = '';
+  @State announcementOpen: boolean = false;
+  @State announcementTitle: string = '';
+  @State announcementBody: string = '';
+  private announcementItem: AppAnnouncement | undefined = undefined;
   @State clipOpen: boolean = false;
   @State clipPermOpen: boolean = false;
   @State clipText: string = '';
@@ -137,16 +145,13 @@ struct Index {
   @State labels: string[] = ['首页', '下载', '文件', '账号', '设置'];
   @State navHoverIndex: number = -1;
   @State accountVersion: number = 0;
+  @State authorizedAccountKeys: string[] = [];
   // 官方网页登录截取 Cookie 弹窗（仅用于账号登录，不用于浏览/网页下载）。
   @State loginOpen: boolean = false;
   @State loginKey: string = '';
   @State loginLabel: string = '';
   @State loginUrl: string = '';
   @State loginHint: string = '';
-  @State loginConfirmOpen: boolean = false;
-  @State loginCapturedCookie: string = '';
-  @State loginCapturedSummary: string = '';
-  @State loginCapturedComplete: boolean = false;
   @State contactOpen: boolean = false;
   @State qqWelcomeOpen: boolean = false;
   @State updateOpen: boolean = false;
@@ -171,6 +176,7 @@ struct Index {
   private loginBaselineCaptured: boolean = false;
   private loginLastCandidate: string = '';
   private loginStableCount: number = 0;
+  private loginSaving: boolean = false;
   private loginController: webview.WebviewController = new webview.WebviewController();
   private service: DownloadService | undefined = undefined;
   private hostContext: common.UIAbilityContext | undefined = undefined;
@@ -201,6 +207,7 @@ struct Index {
 
   onPageHide(): void {
     this.pageVisible = false;
+    resetAnnouncementOpen();
     appLog.listen();
     this.updateProgressTimer();
   }
@@ -214,6 +221,7 @@ struct Index {
     if (this.ready || this.updateRequired) this.refreshUpdatePolicy(this.updateRequired);
     if (this.ready) {
       this.refreshFeatures();
+      this.checkAnnouncements();
       reportActiveUser(getHuaweiAccount().unionId);
       this.checkClipboard();
       this.scheduleAutoSync(300, false);
@@ -282,6 +290,8 @@ struct Index {
     else if (id === 'update') this.updateOpen = open;
     else if (id === 'hwLogin') this.hwLoginConfirmOpen = open;
     else if (id === 'contact') this.contactOpen = open;
+    else if (id === 'authPrompt') this.authPromptOpen = open;
+    else if (id === 'announcement') this.announcementOpen = open;
   }
 
   private presentModal(id: string): void {
@@ -294,6 +304,8 @@ struct Index {
       this.updateOpen = id === 'update';
       this.hwLoginConfirmOpen = id === 'hwLogin';
       this.contactOpen = id === 'contact';
+      this.authPromptOpen = id === 'authPrompt';
+      this.announcementOpen = id === 'announcement';
     });
   }
 
@@ -565,11 +577,13 @@ struct Index {
       } catch (_) {}
       await initAccounts(context);
       await initHuaweiAccount(context);
+      await initAnnouncements(context);
       await initMetricsReporter(context, getHuaweiAccount().unionId);
       await initPasteboardWatcher(context);
       this.autoClipOn = isAutoClipboardEnabled();
       this.refreshHuaweiState();
       this.accountVersion++;
+      this.refreshAuthorizedAccounts();
       this.service = new DownloadService(context);
       await this.service.initialize(context);
       this.refreshHuaweiState();
@@ -580,6 +594,7 @@ struct Index {
       this.maxThreads = this.service.getMaxConcurrency();
       this.totalSpeed = this.service.totalSpeedBps();
       this.ready = true;
+      this.checkAnnouncements();
       reportActiveUser(getHuaweiAccount().unionId);
       this.checkAppUpdate(false);
       await this.refresh();
@@ -604,6 +619,32 @@ struct Index {
   private async refreshFeatures(): Promise<void> {
     this.featureServerBusy = !await refreshRemoteFeatures();
     if (featureDisabled('clipboard-auto')) this.closeModal('clip');
+  }
+
+  private async checkAnnouncements(): Promise<void> {
+    if (!this.pageVisible || !this.ready) return;
+    await refreshAnnouncements();
+    if (!this.pageVisible || this.announcementItem || this.modalQueue.includes('announcement')) return;
+    this.offerNextAnnouncement();
+  }
+
+  private offerNextAnnouncement(): void {
+    if (!this.pageVisible || this.announcementItem) return;
+    const item = nextAnnouncement();
+    if (!item) return;
+    this.announcementItem = item;
+    this.announcementTitle = item.title;
+    this.announcementBody = item.body;
+    this.enqueueModal('announcement');
+  }
+
+  private async confirmAnnouncement(): Promise<void> {
+    const item = this.announcementItem;
+    if (!item) return;
+    await acknowledgeAnnouncement(item);
+    this.announcementItem = undefined;
+    this.closeModal('announcement');
+    this.offerNextAnnouncement();
   }
 
   private updateProgressTimer(): void {
@@ -694,6 +735,7 @@ struct Index {
       const report = await this.service.syncHistoryWithAccount(uid);
       this.syncLocalLists();
       this.accountVersion++;
+      this.refreshAuthorizedAccounts();
       this.refreshHuaweiState();
       if (report.cloudSynced) {
         this.lastAutoSyncAt = Date.now();
@@ -804,6 +846,14 @@ struct Index {
       }
     } catch (e) {
       if (this.input !== submitted || this.extractCode.trim() !== submittedCode) return;
+      const message = (e as Error).message || '';
+      if (/需先登录|要求登录|需要登录|登录墙|登录态失效|会话已失效|请先登录|游客下载大小受限|Cookie.{0,8}失效/i.test(message)) {
+        const account = this.authorizationOptionForInput(submitted);
+        if (account) {
+          this.promptPlatformAuthorization(account);
+          return;
+        }
+      }
       if (!(e instanceof FeatureUnavailableError)) {
         appLog.report(checkingFiles ? Issue.Preflight : Issue.Resolve, e as Object);
       }
@@ -811,6 +861,32 @@ struct Index {
     } finally {
       this.busy = false;
     }
+  }
+
+  private authorizationOptionForInput(text: string): AccountOption | undefined {
+    try {
+      for (const entry of parseInputs(text)) {
+        const kind = classifyLink(entry.url);
+        if (kind === LinkKind.Quark) return findAccountOption('quark');
+        if (kind === LinkKind.UC) return findAccountOption('uc');
+        if (/\.douyin\.com\//i.test(entry.url)) return findAccountOption('douyin');
+        if (/\.xiaohongshu\.com\//i.test(entry.url)) return findAccountOption('xhs');
+        if (/\.bilibili\.com\//i.test(entry.url)) return findAccountOption('bilibili');
+      }
+    } catch (_) {}
+    return undefined;
+  }
+
+  private promptPlatformAuthorization(opt: AccountOption): void {
+    this.authTargetKey = opt.key;
+    this.authTargetLabel = opt.label;
+    this.enqueueModal('authPrompt');
+  }
+
+  private confirmPlatformAuthorization(): void {
+    const opt = findAccountOption(this.authTargetKey);
+    this.closeModal('authPrompt');
+    if (opt) this.openPlatformLogin(opt);
   }
 
   private specDir(path: string): string {
@@ -1066,6 +1142,7 @@ struct Index {
         const report = await this.service.syncHistoryWithAccount(profile.unionId);
         this.syncLocalLists();
         this.accountVersion++;
+        this.refreshAuthorizedAccounts();
         this.refreshHuaweiState();
         if (report.cloudSynced) {
           this.setNotice(`华为账号已登录（${displayName}），已从云端同步 ${report.total} 条记录`, false);
@@ -1096,6 +1173,7 @@ struct Index {
       const report = await this.service.syncHistoryWithAccount(uid);
       this.syncLocalLists();
       this.accountVersion++;
+      this.refreshAuthorizedAccounts();
       this.refreshHuaweiState();
       if (report.cloudSynced) {
         this.setNotice(`华为云同步完成（共 ${report.total} 条，上传 ${report.uploaded} / 拉取 ${report.downloaded}）`, false);
@@ -2155,10 +2233,6 @@ struct Index {
 
   private openPlatformLogin(opt: AccountOption): void {
     this.stopLoginPoll();
-    this.loginConfirmOpen = false;
-    this.loginCapturedCookie = '';
-    this.loginCapturedSummary = '';
-    this.loginCapturedComplete = false;
     this.loginUserAgent = opt.userAgent;
     this.loginVisitedUrls = [opt.loginUrl];
     this.loginGuestBaseline = '';
@@ -2168,10 +2242,10 @@ struct Index {
     this.loginKey = opt.key;
     this.loginLabel = opt.label;
     this.loginUrl = opt.loginUrl;
-    this.loginHint = '请在下方官方页面登录，完成后点击右上角「保存」查看并确认截取的 Cookie。';
+    this.loginHint = '请在下方官方页面完成登录，检测到完整授权后会自动保存。';
     this.loginController = new webview.WebviewController();
     this.loginOpen = true;
-    // 每 1.5 秒检测登录态：检测到完整凭证后在提示栏提醒用户点「保存」确认。
+    // 每 1.5 秒检测登录态，完整凭证自动保存。
     this.loginPollTimer = setInterval(() => {
       this.pollLoginCookie();
     }, 1500);
@@ -2181,10 +2255,6 @@ struct Index {
     this.stopLoginPoll();
     try { this.loginController.stop(); } catch (_) {}
     this.loginOpen = false;
-    this.loginConfirmOpen = false;
-    this.loginCapturedCookie = '';
-    this.loginCapturedSummary = '';
-    this.loginCapturedComplete = false;
     this.loginVisitedUrls = [];
     this.loginGuestBaseline = '';
     this.loginBaselineCaptured = false;
@@ -2283,7 +2353,7 @@ struct Index {
   }
 
   private async pollLoginCookie(): Promise<void> {
-    if (!this.loginOpen || !this.loginKey || this.loginConfirmOpen) return;
+    if (!this.loginOpen || !this.loginKey || this.loginSaving) return;
     const opt = findAccountOption(this.loginKey);
     if (!opt) return;
     try {
@@ -2305,7 +2375,7 @@ struct Index {
         this.loginStableCount = 1;
       }
       if (this.loginStableCount < opt.stableSamples) return;
-      this.loginHint = `已检测到 ${opt.label} 完整登录凭证，请点击右上角「保存」查看并确认。`;
+      await this.confirmCapturedCookie(sampled);
     } catch (_) {}
   }
 
@@ -2319,34 +2389,28 @@ struct Index {
         ? merged.split(';').map((s: string) => s.trim().split('=')[0]).filter((s: string) => s.length > 0)
         : [];
       const complete = isCookieComplete(opt, merged);
-      this.loginCapturedCookie = merged;
-      this.loginCapturedComplete = complete;
-      if (!merged) {
-        let curUrl = '';
-        try { curUrl = this.loginController.getUrl(); } catch (_) {}
-        this.loginCapturedSummary = `未截取到登录会话（当前页：${curUrl || '未就绪'}），请返回登录页完成登录后再点击「保存」。`;
-      } else if (complete) {
-        this.loginCapturedSummary = `已截取 ${keys.length} 项会话凭证，包含完整登录状态（${opt.requiredAllKeys.join(' + ') || '会话有效'}）。`;
-      } else {
-        this.loginCapturedSummary = `已截取 ${keys.length} 项会话凭证，暂未检测到完整凭证（${opt.requiredAllKeys.join(' + ')}），请返回页面确认登录完成。`;
-      }
-      this.loginConfirmOpen = true;
+      if (complete) await this.confirmCapturedCookie(merged);
+      else this.loginHint = `尚未检测到完整授权（已读取 ${keys.length} 项会话），请完成登录后重试。`;
     } catch (e) {
       this.loginHint = (e as Error).message || '读取 Cookie 失败，请重试';
     }
   }
 
-  private async confirmCapturedCookie(): Promise<void> {
+  private async confirmCapturedCookie(raw?: string): Promise<void> {
     const opt = findAccountOption(this.loginKey);
     if (!opt) { this.closePlatformLogin(); return; }
+    if (this.loginSaving) return;
+    this.loginSaving = true;
     try {
-      const cleaned = this.loginCapturedCookie.trim();
-      if (!cleaned) {
-        this.loginCapturedSummary = '尚未获取到登录凭证，请返回网页完成登录后重试。';
+      const cleaned = (raw || '').trim();
+      if (!isCookieComplete(opt, cleaned)) {
+        this.loginHint = '尚未获取到完整授权，请在官方页面完成登录。';
         return;
       }
+      const firstAuthorization = !ACCOUNT_OPTIONS.some((entry: AccountOption): boolean => hasAccountCookie(entry.key));
       await setAccountCookie(opt.key, cleaned);
       this.accountVersion++;
+      this.refreshAuthorizedAccounts();
       const label = opt.label;
       this.closePlatformLogin();
       const uid = getHuaweiAccount().unionId;
@@ -2357,9 +2421,12 @@ struct Index {
       } else {
         this.setNotice(`${label} 登录会话已保存（登录华为账号后可跨设备加密同步）`, false);
       }
+      if (firstAuthorization && !isHuaweiSignedIn()) this.enqueueModal('hwLogin');
     } catch (e) {
       appLog.report(Issue.Session, e as Object);
-      this.loginCapturedSummary = (e as Error).message || '保存会话失败，请重新登录';
+      this.loginHint = (e as Error).message || '保存会话失败，请重新登录';
+    } finally {
+      this.loginSaving = false;
     }
   }
 
@@ -2367,6 +2434,7 @@ struct Index {
     try {
       await clearAccountCookie(key);
       this.accountVersion++;
+      this.refreshAuthorizedAccounts();
       const uid = getHuaweiAccount().unionId;
       if (uid && this.service) {
         this.service.syncAccountCookies(uid, true).catch((e: Error) => { appLog.report(Issue.Sync, e); });
@@ -2379,28 +2447,41 @@ struct Index {
     }
   }
 
+  private maskedLoginDomain(opt: AccountOption): string {
+    const match = /^https?:\/\/(?:[^./]+\.)?([^./]+)\.([a-z]+)(?:\/|$)/i.exec(opt.loginUrl);
+    if (!match) return '****';
+    return match[1].substring(0, 1) + '*'.repeat(Math.max(2, match[1].length - 1)) + '.' + match[2];
+  }
+
+  private refreshAuthorizedAccounts(): void {
+    this.authorizedAccountKeys = ACCOUNT_OPTIONS.filter((opt: AccountOption): boolean => hasAccountCookie(opt.key))
+      .map((opt: AccountOption): string => opt.key);
+  }
+
   @Builder accounts() {
     Scroll() {
       Column({ space: T.gap }) {
         Text('账号').fontSize(30).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
-        Text('请通过官方网页登录获取会话（网盘链接解析需先登录对应网盘，抖音支持免登录）。已登录华为账号时，平台会话将经 AES-256-GCM 加密后通过云端跨设备同步（不占用户云空间）。')
+        Text('解析需要授权的链接时，会引导你前往对应官方页面。完成授权后自动保存会话；登录华为账号后可加密跨设备同步。')
           .fontSize(13).fontColor(this.c().muted).lineHeight(19);
-
-        ForEach(ACCOUNT_OPTIONS, (opt: AccountOption) => {
+        if (this.authorizedAccountKeys.length === 0) {
+          Text('暂无已授权平台').fontSize(14).fontColor(this.c().muted).padding(18);
+        }
+        ForEach(ACCOUNT_OPTIONS.filter((opt: AccountOption): boolean => this.authorizedAccountKeys.includes(opt.key)), (opt: AccountOption) => {
           Column({ space: 10 }) {
             Row({ space: 8 }) {
-              Text(opt.label).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink).layoutWeight(1);
-              Text(hasAccountCookie(opt.key) ? '已登录' : '未登录')
+              Text(this.maskedLoginDomain(opt)).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink).layoutWeight(1);
+              Text('已授权')
                 .fontSize(11).fontWeight(FontWeight.Medium)
-                .fontColor(hasAccountCookie(opt.key) ? this.c().success : this.c().muted)
+                .fontColor(this.c().success)
                 .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                .backgroundColor(hasAccountCookie(opt.key) ? this.c().successBg : this.c().surfaceAlt)
+                .backgroundColor(this.c().successBg)
                 .borderRadius(999);
             }.width('100%');
-            Text(opt.hint).fontSize(12).fontColor(this.c().muted);
+            Text('授权会话保存在本机').fontSize(12).fontColor(this.c().muted);
             Row({ space: 8 }) {
               LiquidButton({
-                label: hasAccountCookie(opt.key) ? '重新登录' : '官方网页登录',
+                label: '重新授权',
                 bgColor: this.c().primaryBtn,
                 fgColor: this.c().primaryBtnInk,
                 rimColor: this.c().cardBorder,
@@ -2850,65 +2931,35 @@ struct Index {
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 
-  @Builder cookieConfirmModal() {
+  @Builder authorizationPromptModal() {
     Stack({ alignContent: Alignment.Center }) {
-      Column().width('100%').height('100%').backgroundColor('#77000000')
-        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-        .onClick(() => { this.loginConfirmOpen = false; });
-      Column({ space: 14 }) {
-        Row({ space: 8 }) {
-          Text(`确认保存 ${this.loginLabel} Cookie`).fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
-          Text(this.loginCapturedComplete ? '凭证完整' : '待核对')
-            .fontSize(11).fontWeight(FontWeight.Medium)
-            .fontColor(this.loginCapturedComplete ? this.c().success : this.c().warning)
-            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-            .backgroundColor(this.loginCapturedComplete ? this.c().successBg : this.c().warningBg)
-            .borderRadius(999);
-        }.width('100%');
-        Text(this.loginCapturedSummary)
-          .fontSize(12)
-          .fontColor(this.loginCapturedComplete ? this.c().success : this.c().warning)
-          .lineHeight(18);
-        Column({ space: 6 }) {
-          Text(this.loginCapturedCookie ? '已通过官方网页自动采集登录会话（为保护隐私，不展示明文且不支持手动修改）' : '尚未采集到有效会话，请返回网页完成登录。')
-            .fontSize(12).fontColor(this.c().muted).lineHeight(18);
-        }.alignItems(HorizontalAlign.Start).padding(12).width('100%')
-          .backgroundColor(this.c().background).borderRadius(T.radiusSm)
-          .border({ width: 1, color: this.c().line });
+      Column().width('100%').height('100%').backgroundColor('#80000000');
+      Column({ space: 16 }) {
+        Text('该链接需用户授权').fontSize(19).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
+        Text(`确认后将打开 ${this.authTargetLabel} 官方登录页面，完成登录后自动保存授权会话。`)
+          .fontSize(14).fontColor(this.c().muted).lineHeight(20);
         Row({ space: 12 }) {
-          LiquidButton({
-            label: '返回登录页',
-            bgColor: this.c().surfaceAlt,
-            fgColor: this.c().ink,
-            rimColor: this.c().cardBorder,
-            shadowColor: this.c().cardShadow,
-            primary: false,
-            btnHeight: 44,
-            btnRadius: T.radiusSm,
-            fontSize: 14,
-            btnWidth: '100%',
-            onTap: () => { this.loginConfirmOpen = false; }
-          }).layoutWeight(1);
-          LiquidButton({
-            label: '确认保存',
-            bgColor: this.c().accent,
-            fgColor: '#FFFFFF',
-            rimColor: this.c().cardBorder,
-            shadowColor: this.c().accentShadow,
-            primary: true,
-            disabled: !this.loginCapturedCookie.trim(),
-            btnHeight: 44,
-            btnRadius: T.radiusSm,
-            fontSize: 14,
-            btnWidth: '100%',
-            onTap: () => { this.confirmCapturedCookie(); }
-          }).layoutWeight(2);
+          Button('取消').layoutWeight(1).height(44).onClick(() => { this.closeModal('authPrompt'); });
+          Button('确认').layoutWeight(1).height(44).backgroundColor(this.c().accent).fontColor(Color.White)
+            .onClick(() => { this.confirmPlatformAuthorization(); });
         }.width('100%');
-      }.alignItems(HorizontalAlign.Start).padding(22).width('90%').constraintSize({ maxWidth: 460 })
-        .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
-        .border({ width: 1, color: this.c().cardBorder })
-        .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
-        .borderRadius(T.radius);
+      }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
+        .backgroundColor(this.c().surface).borderRadius(T.radius);
+    }.width('100%').height('100%')
+  }
+
+  @Builder announcementModal() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column().width('100%').height('100%').backgroundColor('#80000000');
+      Column({ space: 16 }) {
+        Text(this.announcementTitle).fontSize(19).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
+        Scroll() {
+          Text(this.announcementBody).fontSize(14).fontColor(this.c().ink).lineHeight(21).width('100%');
+        }.constraintSize({ maxHeight: 320 }).width('100%');
+        Button('确认').height(44).width('100%').backgroundColor(this.c().accent).fontColor(Color.White)
+          .onClick(() => { this.confirmAnnouncement(); });
+      }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 440 })
+        .backgroundColor(this.c().surface).borderRadius(T.radius);
     }.width('100%').height('100%')
   }
 
@@ -3468,8 +3519,9 @@ struct Index {
       if (this.clipOpen) { this.clipModal(); }
       if (this.clipPermOpen) { this.clipPermModal(); }
       if (this.hwLoginConfirmOpen) { this.huaweiLoginConfirmModal(); }
+      if (this.authPromptOpen) { this.authorizationPromptModal(); }
+      if (this.announcementOpen) { this.announcementModal(); }
       if (this.loginOpen) { this.loginSheet(); }
-      if (this.loginConfirmOpen) { this.cookieConfirmModal(); }
       if (this.contactOpen) { this.contactModal(); }
       if (this.qqWelcomeOpen) { this.qqWelcomeModal(); }
       if (this.updateOpen) { this.updateModal(); }

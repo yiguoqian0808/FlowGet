@@ -1,5 +1,5 @@
 const ORIGIN = 'https://flowget.xn--6or.gay';
-const LIMIT = 12000;
+const LIMIT = 65536;
 const FEATURES = new Set(['download', 'direct', 'quark', 'uc', 'douyin', 'kuaishou', 'bilibili',
   'weibo', 'xhs', 'github-release', 'dropbox', 'peertube', 'cloud-sync', 'clipboard-auto']);
 
@@ -59,6 +59,26 @@ function normalize(kind, input, old, revision) {
       input.disabled.some(key => !FEATURES.has(key))) throw new Error('存在无法识别的功能');
     return { revision, disabled: [...new Set(input.disabled)].sort() };
   }
+  if (kind === 'announcements') {
+    if (!Array.isArray(input.announcements) || input.announcements.length > 20) {
+      throw new Error('公告最多保留 20 条');
+    }
+    const ids = new Set();
+    const announcements = input.announcements.map(item => {
+      if (!item || typeof item.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(item.id) || ids.has(item.id) ||
+        typeof item.title !== 'string' || !item.title.trim() || item.title.length > 100 ||
+        typeof item.body !== 'string' || !item.body.trim() || item.body.length > 2000 ||
+        !Array.isArray(item.versionCodes) || item.versionCodes.length < 1 || item.versionCodes.length > 30 ||
+        item.versionCodes.some(code => !Number.isSafeInteger(code) || code < 1 || code > 2147483647) ||
+        !['once', 'every_open'].includes(item.frequency)) {
+        throw new Error('请检查公告标题、正文、目标版本和展示频率');
+      }
+      ids.add(item.id);
+      return { id: item.id, title: item.title.trim(), body: item.body.trim(),
+        versionCodes: [...new Set(item.versionCodes)].sort((a, b) => a - b), frequency: item.frequency };
+    });
+    return { revision, announcements };
+  }
   const { versionCode, versionName, notes, forceUpdate } = input;
   const minimum = old?.minSupportedVersionCode ?? 0;
   if (!Number.isSafeInteger(versionCode) || versionCode <= 0 || versionCode > 2147483647 ||
@@ -79,13 +99,14 @@ function normalize(kind, input, old, revision) {
 
 function decode(row, kind) {
   if (row) return { revision: row.revision, config: JSON.parse(row.payload) };
-  return kind === 'features' ? { revision: 1, config: { revision: 1, disabled: [] } } :
-    { revision: 0, config: null };
+  if (kind === 'features') return { revision: 1, config: { revision: 1, disabled: [] } };
+  if (kind === 'announcements') return { revision: 0, config: { revision: 0, announcements: [] } };
+  return { revision: 0, config: null };
 }
 
 export async function handleControl(request, env) {
   const kind = new URL(request.url).searchParams.get('config');
-  if (kind !== 'features' && kind !== 'version') return respond({ error: '未知配置' }, 404);
+  if (kind !== 'features' && kind !== 'version' && kind !== 'announcements') return respond({ error: '未知配置' }, 404);
   const readPublic = request.method === 'GET' && new URL(request.url).searchParams.get('public') === '1';
   if (!readPublic) {
     if (request.method !== 'GET' && request.method !== 'PUT') return respond({ error: '不支持的操作' }, 405);

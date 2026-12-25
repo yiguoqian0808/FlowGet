@@ -69,4 +69,11 @@ assert.equal(data.days.at(-1).newUsers, 1);
 assert.equal(data.days.at(-1).activeUsers, 2);
 assert.equal(data.days.at(-1).parses, 1);
 assert.equal(data.days.at(-1).totalUsers, 2);
+// 旧版客户端只会写云同步表，统计上线后出现的历史账号也应进入累计并集。
+database.prepare('INSERT INTO account_sync (account_id, updated_at, payload) VALUES (?, ?, ?)')
+  .run('fake-late-legacy-user', 0, 'example-ciphertext');
+data = await dashboard();
+assert.equal(data.totalUsers, 3);
+assert.equal(data.days.at(-1).newUsers, 1);
+assert.equal(data.days.at(-1).totalUsers, 3);
 console.log('Metrics: baseline, daily new, active dedup, parse dedup and auth passed');

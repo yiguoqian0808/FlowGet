@@ -3,6 +3,7 @@ import { rcp } from '@kit.RemoteCommunicationKit';
 import { resolveGitHub } from './GitHubResolver';
 import { resolveQuark } from './QuarkResolver';
 import { resolveBilibili } from './BilibiliResolver';
+import { resolveYouTube, youtubeVideoId } from './YouTubeResolver';
 import { resolveLocalVideo } from './VideoResolver';
 import { hasAccountCookie } from './AccountStore';
 import { requireFeature } from './RemoteFeatures';
@@ -112,6 +113,8 @@ async function resolveSingleEntry(entry: LinkInput, index: number): Promise<Tran
       return [await resolvePeerTube(entry)];
     } else if (/^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\//i.test(entry.url)) {
       return [await resolveBilibili(entry)];
+    } else if (youtubeVideoId(entry.url)) {
+      return [await resolveYouTube(entry)];
     } else if (mediaSite(entry.url) !== MediaSite.Unknown) {
       return await resolveLocalVideo(entry);
     } else if (kind === LinkKind.VideoPage) {
@@ -122,7 +125,7 @@ async function resolveSingleEntry(entry: LinkInput, index: number): Promise<Tran
   } catch (e) {
     // 不将服务器异常、签名地址或提取码写入日志和用户提示。
     if (kindForError(entry.url) === LinkKind.Direct) throw new Error('第 ' + (index + 1).toString() + ' 个链接或文件路径无效，请检查输入');
-    if (e instanceof Error && (e.message.includes('尚未接入') || e.message.startsWith('夸克') || e.message.startsWith('UC 网盘') || e.message.startsWith('百度网盘') || e.message.startsWith('分享中没有文件') || e.message.startsWith('抖音') || e.message.startsWith('快手') || e.message.startsWith('微博') || e.message.startsWith('小红书'))) throw new Error('第 ' + (index + 1).toString() + ' 个链接：' + e.message);
+    if (e instanceof Error && (e.message.includes('尚未接入') || e.message.startsWith('夸克') || e.message.startsWith('UC 网盘') || e.message.startsWith('百度网盘') || e.message.startsWith('分享中没有文件') || e.message.startsWith('抖音') || e.message.startsWith('快手') || e.message.startsWith('微博') || e.message.startsWith('小红书') || e.message.startsWith('YouTube') || e.message.includes('完整单文件格式'))) throw new Error('第 ' + (index + 1).toString() + ' 个链接：' + e.message);
     throw new Error('第 ' + (index + 1).toString() + ' 个链接解析失败，请检查链接是否有效或需要登录');
   }
 }
