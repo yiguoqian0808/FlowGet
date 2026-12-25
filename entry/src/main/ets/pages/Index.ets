@@ -120,6 +120,8 @@ struct Index {
   @State liveLabel: string = '已开启';
   @State totalSpeed: number = 0;
   @State maxThreads: number = 3;
+  @State autoSaveAlbumOn: boolean = false;
+  @State videoQuality: string = 'highest';
   @State hwSignedIn: boolean = false;
   @State hwUserLabel: string = '';
   @State hwNickName: string = '';
@@ -592,6 +594,8 @@ struct Index {
       this.liveOn = this.service.liveProgressEnabled();
       this.liveLabel = this.service.liveProgressStatus();
       this.maxThreads = this.service.getMaxConcurrency();
+      this.autoSaveAlbumOn = this.service.autoSaveToAlbumEnabled();
+      this.videoQuality = this.service.videoQualityPreference();
       this.totalSpeed = this.service.totalSpeedBps();
       this.ready = true;
       this.checkAnnouncements();
@@ -687,6 +691,8 @@ struct Index {
     this.liveOn = this.service.liveProgressEnabled();
     this.liveLabel = this.service.liveProgressStatus();
     this.maxThreads = this.service.getMaxConcurrency();
+    this.autoSaveAlbumOn = this.service.autoSaveToAlbumEnabled();
+    this.videoQuality = this.service.videoQualityPreference();
     this.totalSpeed = this.service.totalSpeedBps();
   }
 
@@ -1446,9 +1452,105 @@ struct Index {
     return t.status === TaskState.Completed ? 100 : (t.total > 0 ? Math.max(0, Math.min(99, Math.floor(this.shownBytes(t) * 100 / t.total))) : 0);
   }
 
+  private qualityKeys(): string[] {
+    return ['highest', '1080p', '720p', '540p', '360p'];
+  }
+
+  private qualitySelectOptions(): SelectOption[] {
+    return [
+      { value: '最高清晰度（默认）' },
+      { value: '1080P' },
+      { value: '720P' },
+      { value: '540P' },
+      { value: '360P' }
+    ];
+  }
+
+  private qualityIndex(): number {
+    const idx = this.qualityKeys().indexOf(this.videoQuality);
+    return idx >= 0 ? idx : 0;
+  }
+
+  private qualityLabel(code: string): string {
+    switch (code) {
+      case '1080p': return '1080P';
+      case '720p': return '720P';
+      case '540p': return '540P';
+      case '360p': return '360P';
+      default: return '最高清晰度（默认）';
+    }
+  }
+
+  private async toggleAutoSaveAlbum(): Promise<void> {
+    if (!this.service || this.busy) return;
+    const next = !this.autoSaveAlbumOn;
+    this.busy = true;
+    try {
+      const ok = await this.service.setAutoSaveToAlbum(next);
+      this.autoSaveAlbumOn = this.service.autoSaveToAlbumEnabled();
+      if (next && !ok) {
+        this.setNotice('未获得系统相册写入权限，自动存入相册保持关闭（文件继续保留在下载目录）', true);
+      } else if (next) {
+        this.setNotice('已开启自动存入系统相册，图片与视频保存成功后将自动清理下载目录副本', false);
+      } else {
+        this.setNotice('已关闭自动存入系统相册', false);
+      }
+    } catch (e) {
+      appLog.report(Issue.Save, e as Object);
+      this.setNotice((e as Error).message || '切换相册保存设置失败', true);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async updateVideoQuality(index: number): Promise<void> {
+    if (!this.service) return;
+    const keys = this.qualityKeys();
+    const chosen = index >= 0 && index < keys.length ? keys[index] : 'highest';
+    try {
+      await this.service.setVideoQualityPreference(chosen);
+      this.videoQuality = this.service.videoQualityPreference();
+      this.setNotice(`已将视频清晰度偏好设为 ${this.qualityLabel(this.videoQuality)}`, false);
+    } catch (e) {
+      appLog.report(Issue.Save, e as Object);
+      this.setNotice((e as Error).message || '保存清晰度设置失败', true);
+    }
+  }
+
+  private async retryAlbumForTask(id: string): Promise<void> {
+    if (!this.service || this.busy) return;
+    this.busy = true;
+    try {
+      const ok = await this.service.retryAlbumSave(id);
+      this.syncLocalLists();
+      if (ok) {
+        this.setNotice('正在重新存入系统相册…', false);
+      } else {
+        this.setNotice('未获得相册权限或本地文件不可用，原文件已保留', true);
+      }
+    } catch (e) {
+      appLog.report(Issue.Save, e as Object);
+      this.setNotice((e as Error).message || '存入相册失败，原文件已保留', true);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private isSavedOnlyInAlbum(t: DownloadTask): boolean {
+    return t.status === TaskState.Completed && t.savedToAlbum && !t.albumCleanupPending;
+  }
+
+  private localFileCount(): number {
+    let count = 0;
+    for (const r of this.rows) {
+      if (r.status === TaskState.Completed && !this.isSavedOnlyInAlbum(r)) count++;
+    }
+    return count;
+  }
+
   private visible(): DownloadTask[] {
     return this.rows.filter((t: DownloadTask) => this.tab === 2
-      ? t.status === TaskState.Completed
+      ? (t.status === TaskState.Completed && !this.isSavedOnlyInAlbum(t))
       : (this.batch === '' || t.batchId === this.batch) && (
         this.filter === 0
         || (this.filter === 1 && t.status !== TaskState.Completed && t.status !== TaskState.Failed)
@@ -1464,7 +1566,7 @@ struct Index {
   private completedBytes(): number {
     let total = 0;
     for (const r of this.rows) {
-      if (r.status === TaskState.Completed && r.total > 0) total += r.total;
+      if (r.status === TaskState.Completed && !this.isSavedOnlyInAlbum(r) && r.total > 0) total += r.total;
     }
     return total;
   }
@@ -1953,13 +2055,31 @@ struct Index {
           }.alignItems(HorizontalAlign.Start).layoutWeight(1);
 
           if (t.status === TaskState.Completed) {
-            Row({ space: 6 }) {
-              Button('另存').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
-                .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
-                .onClick(() => { this.exportFile(t.id); });
-              Button('删除').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().errorBg).fontColor(this.c().error)
-                .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
-                .onClick(() => { this.deleteFile(t.id); });
+            if (this.isSavedOnlyInAlbum(t)) {
+              Text('已存相册')
+                .fontSize(12).fontWeight(FontWeight.Medium)
+                .fontColor(this.c().success)
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .backgroundColor(this.c().successBg)
+                .borderRadius(10);
+            } else {
+              Row({ space: 6 }) {
+                if (t.albumPending) {
+                  Text('存相册中…').fontSize(11).fontColor(this.c().accent)
+                    .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                    .backgroundColor(this.c().progress).borderRadius(8);
+                } else if (t.albumError && !t.savedToAlbum) {
+                  Button('存相册').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().progress).fontColor(this.c().accent)
+                    .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+                    .onClick(() => { this.retryAlbumForTask(t.id); });
+                }
+                Button('另存').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
+                  .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+                  .onClick(() => { this.exportFile(t.id); });
+                Button('删除').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().errorBg).fontColor(this.c().error)
+                  .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+                  .onClick(() => { this.deleteFile(t.id); });
+              }
             }
           } else if (t.status === TaskState.Failed) {
             Button('重试').fontSize(13).height(38).borderRadius(10).backgroundColor(this.c().error).fontColor(Color.White)
@@ -1983,6 +2103,8 @@ struct Index {
 
         if (t.error) {
           Text(t.error).fontSize(12).fontColor(this.c().error).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+        } else if (t.albumError) {
+          Text(t.albumError).fontSize(12).fontColor(this.c().warning).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
       }
       .padding({ left: 12, right: 14, top: 14, bottom: 14 })
@@ -1997,9 +2119,12 @@ struct Index {
       if (this.peekId === t.id) {
         Column({ space: 4 }) {
           Text(`来源：${t.provider}   ·   批次：${t.batchId.slice(0, 8)}`).fontSize(12).fontColor(this.c().muted);
-          Text(`位置：${this.storagePath}/${t.relativePath}`).fontSize(12).fontColor(this.c().muted);
+          Text(this.isSavedOnlyInAlbum(t) ? '位置：系统相册（下载目录副本已清理）' : `位置：${this.storagePath}/${t.relativePath}`)
+            .fontSize(12).fontColor(this.c().muted);
           if (t.error) {
             Text(`原因：${t.error}`).fontSize(12).fontColor(this.c().error);
+          } else if (t.albumError) {
+            Text(`相册提示：${t.albumError}`).fontSize(12).fontColor(this.c().warning);
           }
         }.alignItems(HorizontalAlign.Start).width('100%')
           .padding({ left: 20, right: 16, top: 10, bottom: 12 })
@@ -2059,7 +2184,7 @@ struct Index {
       Column({ space: 4 }) {
         Text(h.relativePath).fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.c().ink)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        Text(`${h.status === 'deleted' ? '文件已删' : '已完成'} · ${this.formatBytes(h.size)} · ${h.provider} · ${this.formatTime(h.finishedAt)}`)
+        Text(`${h.status === 'deleted' ? '文件已删' : (h.status === 'album' ? '已存相册' : '已完成')} · ${this.formatBytes(h.size)} · ${h.provider} · ${this.formatTime(h.finishedAt)}`)
           .fontSize(12).fontColor(this.c().muted).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.alignItems(HorizontalAlign.Start).layoutWeight(1);
       Button('移除').fontSize(12).height(34).borderRadius(8).backgroundColor(this.c().surfaceAlt).fontColor(this.c().muted)
@@ -2161,7 +2286,7 @@ struct Index {
             }
           }.width('100%');
           Row({ space: 8 }) {
-            Button(`已下载文件 (${this.stats.completed})`).fontSize(13).height(38).borderRadius(999).layoutWeight(1)
+            Button(`已下载文件 (${this.localFileCount()})`).fontSize(13).height(38).borderRadius(999).layoutWeight(1)
               .backgroundColor(this.fileSubTab === 0 ? this.c().primaryBtn : this.c().background)
               .fontColor(this.fileSubTab === 0 ? this.c().primaryBtnInk : this.c().ink)
               .lightBtn(this.fileSubTab === 0, this.c().cardBorder, this.c().cardShadow)
@@ -2217,7 +2342,7 @@ struct Index {
           ForEach(this.visible().slice(this.page * 50, (this.page + 1) * 50), (task: DownloadTask) => {
             ListItem() { this.taskRow(task); }
               .swipeAction({ end: this.taskSwipeDelete(task) })
-          }, (task: DownloadTask) => task.id + ':' + task.status + ':' + task.received.toString() + ':' + task.total.toString() + ':' + task.speedBps.toString() + ':' + task.error + ':' + (this.peekId === task.id ? '1' : '0'))
+          }, (task: DownloadTask) => task.id + ':' + task.status + ':' + task.received.toString() + ':' + task.total.toString() + ':' + task.speedBps.toString() + ':' + task.error + ':' + (task.savedToAlbum ? '1' : '0') + ':' + (task.albumPending ? '1' : '0') + ':' + (task.albumCleanupPending ? '1' : '0') + ':' + task.albumError + ':' + (this.peekId === task.id ? '1' : '0'))
         }.layoutWeight(1).width('100%').edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
         this.pagination(this.visible().length);
       }
@@ -2792,7 +2917,62 @@ struct Index {
         }.padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
           .border({ width: 1, color: this.c().cardBorder });
 
-        // 4.5 剪贴板自动识别开关（默认关闭，用户主动开启时才申请读取剪贴板权限）
+        // 4.5 自动存入系统相册开关（默认关闭，开启时申请 WRITE_IMAGEVIDEO 权限）
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Text('自动存入系统相册').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
+            Text(this.autoSaveAlbumOn ? '已开启' : '已关闭')
+              .fontSize(11).fontWeight(FontWeight.Medium)
+              .fontColor(this.autoSaveAlbumOn ? this.c().success : this.c().muted)
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .backgroundColor(this.autoSaveAlbumOn ? this.c().successBg : this.c().surfaceAlt)
+              .borderRadius(999);
+          }.width('100%');
+          Text('开启后，下载的图片与视频（含 WebP 自动兼容转换）将自动保存到系统相册，确认保存成功后自动清理下载目录副本；保存失败或未获授权时保留原文件。')
+            .fontSize(12).fontColor(this.c().muted).lineHeight(18);
+          LiquidButton({
+            label: this.autoSaveAlbumOn ? '关闭自动存相册' : '开启自动存相册',
+            bgColor: this.autoSaveAlbumOn ? this.c().surfaceAlt : this.c().primaryBtn,
+            fgColor: this.autoSaveAlbumOn ? this.c().ink : this.c().primaryBtnInk,
+            rimColor: this.c().cardBorder,
+            shadowColor: this.c().cardShadow,
+            primary: !this.autoSaveAlbumOn,
+            disabled: this.busy,
+            btnHeight: 38,
+            btnRadius: 10,
+            fontSize: 13,
+            onTap: () => { this.toggleAutoSaveAlbum(); }
+          });
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
+          .border({ width: 1, color: this.c().cardBorder })
+          .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
+
+        // 4.6 视频清晰度选择（下拉菜单，默认最高）
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Text('视频清晰度').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
+            Select(this.qualitySelectOptions())
+              .selected(this.qualityIndex())
+              .value(this.qualityLabel(this.videoQuality))
+              .font({ size: 13, weight: FontWeight.Medium })
+              .fontColor(this.c().ink)
+              .selectedOptionFont({ size: 13, weight: FontWeight.Medium })
+              .selectedOptionFontColor(this.c().accent)
+              .optionFont({ size: 13, weight: FontWeight.Regular })
+              .optionFontColor(this.c().ink)
+              .backgroundColor(this.c().surfaceAlt)
+              .borderRadius(10)
+              .onSelect((index: number) => {
+                this.updateVideoQuality(index);
+              });
+          }.width('100%').alignItems(VerticalAlign.Center);
+          Text('默认优先选择平台提供的最高可用清晰度；对提供多档清晰度的视频来源（如抖音）可按所选上限解析下载。')
+            .fontSize(12).fontColor(this.c().muted).lineHeight(18);
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
+          .border({ width: 1, color: this.c().cardBorder })
+          .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
+
+        // 4.7 剪贴板自动识别开关（默认关闭，用户主动开启时才申请读取剪贴板权限）
         Column({ space: 10 }) {
           Row({ space: 8 }) {
             Text('剪贴板自动识别').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);

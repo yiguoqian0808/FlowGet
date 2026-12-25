@@ -13,6 +13,11 @@ export class DownloadTask {
   status: TaskState = TaskState.Pending;
   engineId: string = '';
   error: string = '';
+  albumPending: boolean = false;
+  savedToAlbum: boolean = false;
+  albumCleanupPending: boolean = false;
+  albumSourceIno: string = '';
+  albumError: string = '';
   createdAt: number = 0;
   updatedAt: number = 0;
 }

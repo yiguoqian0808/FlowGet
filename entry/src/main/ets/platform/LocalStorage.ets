@@ -195,6 +195,33 @@ export class LocalStorage implements LocalInspector {
     return deleted;
   }
 
+  /** Identify the exact downloaded file so a later album cleanup cannot delete a new file at the same path. */
+  async fileInode(path: string): Promise<string> {
+    const target = this.target(path);
+    const stat = await fs.lstat(target);
+    return stat.isFile() ? stat.ino.toString() : '';
+  }
+
+  async findByInode(path: string, ino: string, expectedSize: number): Promise<string> {
+    if (!ino || expectedSize < 0) return '';
+    const clean = safeRelativePath(path);
+    const candidates = [this.root() + '/' + clean, this.sandboxRoot() + '/' + clean];
+    for (const candidate of candidates) {
+      try {
+        const stat = await fs.lstat(candidate);
+        if (stat.isFile() && stat.ino.toString() === ino && stat.size === expectedSize) return candidate;
+      } catch (_) {}
+    }
+    return '';
+  }
+
+  async removeByInode(path: string, ino: string, expectedSize: number): Promise<boolean> {
+    const source = await this.findByInode(path, ino, expectedSize);
+    if (!source) return false;
+    await fs.unlink(source);
+    return true;
+  }
+
   async clearTemp(id: string): Promise<void> {
     const p = this.temp(id);
     if (await fs.access(p)) await fs.unlink(p);

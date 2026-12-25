@@ -24,6 +24,12 @@ import {
 const KUAISHOU_REFERER = 'https://v.kuaishou.com/';
 const TTWID_REGISTER_URL = 'https://ttwid.bytedance.com/ttwid/union/register/';
 const PLAY_RATIOS: string[] = ['1080p', '720p', '540p', '360p'];
+export const videoQualityOptions: string[] = ['highest', '1080p', '720p', '540p', '360p'];
+let preferredVideoQuality: string = 'highest';
+
+export function setVideoQualityPreference(value: string): void {
+  preferredVideoQuality = videoQualityOptions.includes(value) ? value : 'highest';
+}
 
 let cachedTtwid: string = '';
 
@@ -256,7 +262,9 @@ async function probeDouyinPlay(videoUri: string): Promise<ProbedVideo | undefine
       'referer': IESDOUYIN_REFERER,
       'user-agent': DOUYIN_UA_MEDIA
     };
-    const tasks: Promise<ProbedVideo | undefined>[] = PLAY_RATIOS.map(async (ratio: string): Promise<ProbedVideo | undefined> => {
+    const limit = preferredVideoQuality === 'highest' ? 0 : PLAY_RATIOS.indexOf(preferredVideoQuality);
+    const ratios = PLAY_RATIOS.slice(Math.max(0, limit));
+    const tasks: Promise<ProbedVideo | undefined>[] = ratios.map(async (ratio: string): Promise<ProbedVideo | undefined> => {
       const playUrl = `https://aweme.snssdk.com/aweme/v1/play/?video_id=${encodeURIComponent(videoUri)}&ratio=${ratio}&line=0`;
       try {
         const reply = await session.fetch(new rcp.Request(playUrl, 'GET', headers));

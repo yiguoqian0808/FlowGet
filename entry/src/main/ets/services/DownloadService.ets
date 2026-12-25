@@ -7,6 +7,8 @@ import { nextTasks } from '../core/Scheduler';
 import { detachExpiredRange, planRecovery, RecoveryPlan } from '../core/Recovery';
 import { TaskStore } from '../platform/TaskStore';
 import { LocalStorage } from '../platform/LocalStorage';
+import { AlbumImporter } from '../platform/AlbumImporter';
+import { setVideoQualityPreference, videoQualityOptions } from '../platform/VideoResolver';
 import { AgentEngine } from '../platform/AgentEngine';
 import { RangeEngine } from '../platform/RangeEngine';
 import { LiveProgress } from '../platform/LiveProgress';
@@ -43,6 +45,11 @@ class SyncPayload {
 export class DownloadService {
   private store = new TaskStore();
   private files: LocalStorage;
+  private album: AlbumImporter | undefined = undefined;
+  private albumRunning: boolean = false;
+  private albumFailedThisRun: Set<string> = new Set<string>();
+  private autoSaveAlbum: boolean = false;
+  private videoQuality: string = 'highest';
   private engine: AgentEngine;
   private rangeEngine: RangeEngine = new RangeEngine();
   private live: LiveProgress;
@@ -56,6 +63,7 @@ export class DownloadService {
 
   constructor(context: common.UIAbilityContext) {
     this.files = new LocalStorage(context);
+    try { this.album = new AlbumImporter(context); } catch (_) {}
     this.engine = new AgentEngine(context);
     this.live = new LiveProgress(context, (id: string): number => this.receivedBytes(id));
   }
@@ -70,6 +78,10 @@ export class DownloadService {
       if (typeof savedConc === 'number' && Number.isSafeInteger(savedConc) && savedConc >= 1 && savedConc <= 512) {
         this.maxConcurrency = savedConc;
       }
+      this.autoSaveAlbum = await this.settingsPref.get('auto_save_album', false) === true;
+      const quality = await this.settingsPref.get('video_quality', 'highest');
+      if (typeof quality === 'string' && videoQualityOptions.includes(quality)) this.videoQuality = quality;
+      setVideoQualityPreference(this.videoQuality);
     } catch (_) {}
     await this.store.open(context);
     this.tasks = await this.store.load();
@@ -86,6 +98,7 @@ export class DownloadService {
       }
     }
     this.initialized = true;
+    this.kickAlbumQueue();
   }
 
   isSystemStorage(): boolean {
@@ -143,6 +156,103 @@ export class DownloadService {
         await this.settingsPref.put('max_concurrency', clamped);
         await this.settingsPref.flush();
       } catch (_) {}
+    }
+  }
+
+  autoSaveToAlbumEnabled(): boolean { return this.autoSaveAlbum; }
+
+  videoQualityPreference(): string { return this.videoQuality; }
+
+  async setVideoQualityPreference(value: string): Promise<void> {
+    if (!videoQualityOptions.includes(value)) throw new Error('无效的清晰度选项');
+    this.videoQuality = value;
+    setVideoQualityPreference(value);
+    if (this.settingsPref) {
+      await this.settingsPref.put('video_quality', value);
+      await this.settingsPref.flush();
+    }
+  }
+
+  async setAutoSaveToAlbum(on: boolean): Promise<boolean> {
+    if (on && (!this.album || !await this.album.requestPermission())) return false;
+    this.autoSaveAlbum = on;
+    if (this.settingsPref) {
+      await this.settingsPref.put('auto_save_album', on);
+      await this.settingsPref.flush();
+    }
+    return true;
+  }
+
+  async retryAlbumSave(id: string): Promise<boolean> {
+    const t = this.tasks.find((item: DownloadTask): boolean => item.id === id);
+    if (!t || t.status !== TaskState.Completed || t.savedToAlbum || !this.album) return false;
+    if (!await this.album.requestPermission()) return false;
+    const ino = await this.files.fileInode(t.relativePath);
+    if (!ino) return false;
+    t.albumSourceIno = ino;
+    t.albumError = '';
+    t.albumPending = true;
+    this.albumFailedThisRun.delete(id);
+    await this.save(t);
+    this.kickAlbumQueue();
+    return true;
+  }
+
+  private kickAlbumQueue(): void {
+    if (!this.initialized || !this.album || this.albumRunning) return;
+    if (!this.tasks.some((t: DownloadTask): boolean => !this.albumFailedThisRun.has(t.id) && t.status === TaskState.Completed &&
+      (t.albumPending || t.albumCleanupPending))) return;
+    this.albumRunning = true;
+    this.processAlbumQueue().then((): void => { this.albumRunning = false; }, (e: Error): void => {
+      this.albumRunning = false;
+      appLog.report(Issue.Save, e);
+    });
+  }
+
+  private async processAlbumQueue(): Promise<void> {
+    if (!this.album) return;
+    const pending = this.tasks.filter((t: DownloadTask): boolean => !this.albumFailedThisRun.has(t.id) && t.status === TaskState.Completed &&
+      (t.albumPending || t.albumCleanupPending));
+    for (const t of pending) {
+      if (t.albumPending && !t.savedToAlbum) {
+        try {
+          const source = await this.files.findByInode(t.relativePath, t.albumSourceIno, t.total);
+          if (!source) throw new Error('下载文件已移动，无法自动存入相册');
+          const result = await this.album.importFile(t.id, source, t.relativePath);
+          t.albumPending = false;
+          if (result.saved) {
+            t.savedToAlbum = true;
+            t.albumCleanupPending = true;
+            await this.save(t);
+          } else {
+            await this.save(t);
+            continue;
+          }
+        } catch (e) {
+          this.albumFailedThisRun.add(t.id);
+          appLog.report(Issue.Save, e as Object);
+          if (!t.savedToAlbum) {
+            t.albumPending = false;
+            t.albumError = (e as Error).message || '自动存入相册失败，原文件已保留';
+            await this.save(t);
+          }
+          continue;
+        }
+      }
+      if (t.albumCleanupPending && t.savedToAlbum) {
+        try {
+          await this.recordHistory(t, 'album', t.total);
+          await this.files.removeByInode(t.relativePath, t.albumSourceIno, t.total);
+          t.albumCleanupPending = false;
+          t.albumError = '';
+          await this.save(t);
+        } catch (e) {
+          this.albumFailedThisRun.add(t.id);
+          appLog.report(Issue.Save, e as Object);
+          t.albumError = '已存入相册，但清理下载副本失败';
+          await this.save(t);
+        }
+      }
     }
   }
 
@@ -276,6 +386,12 @@ export class DownloadService {
               const n = await this.files.finish(t.id, t.relativePath, t.expectedBytes >= 0 ? t.expectedBytes : p.total);
               t.received = n;
               t.total = n;
+              if (this.autoSaveAlbum && this.album) {
+                try {
+                  t.albumSourceIno = await this.files.fileInode(t.relativePath);
+                  t.albumPending = !!t.albumSourceIno;
+                } catch (_) { t.albumPending = false; }
+              }
               if (t.provider === 'quark-guest' || t.provider === 'uc-guest') releaseQuark(t.fileId);
               t.sourceUrl = '';
               t.fileId = '';
@@ -354,7 +470,7 @@ export class DownloadService {
         }
       }
       this.live.sync(this.tasks);
-    } finally { this.locked = false; }
+    } finally { this.locked = false; this.kickAlbumQueue(); }
   }
 
   async toggle(id: string): Promise<void> {

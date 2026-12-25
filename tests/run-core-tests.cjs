@@ -218,6 +218,24 @@ async function main(){
   await test('resolved file metadata retained and conflicting size rejected',()=>{const input=new I.LinkInput();const s=V.resolvedSpec(input,'https://example.test/a.mp4','peertube','a.mp4',123,'video-id');assert.equal(s.provider,'peertube');assert.equal(s.fileId,'video-id');assert.equal(s.size,123);input.size=10;assert.throws(()=>V.resolvedSpec(input,'https://example.test/a.mp4','peertube','a.mp4',123,'video-id'));});
   await test('all reference cloud hosts route without treating pages as files',()=>{const cases=[['https://pan.quark.cn/s/abc',V.LinkKind.Quark],['https://drive.uc.cn/s/abc',V.LinkKind.UC],['https://pan.baidu.com/s/1abc',V.LinkKind.Baidu],['https://pan.xunlei.com/s/abc',V.LinkKind.Xunlei],['https://yun.139.com/shareweb/#/w/i/abc',V.LinkKind.C139],['https://www.123865.com/s/ab-cd',V.LinkKind.Pan123],['https://abc.share.123pan.cn/123pan/ab-cd',V.LinkKind.Pan123],['https://115cdn.com/s/swabc',V.LinkKind.Pan115],['https://www.guangyapan.com/s/abc',V.LinkKind.Guangya],['https://www.ilanzou.com/s/abc',V.LinkKind.ILanzou],['https://abc.lanzn.com/iabc',V.LinkKind.Lanzou],['https://github.com/example/repo/releases/latest',V.LinkKind.GitHub]];for(const [url,kind] of cases){assert.equal(V.classifyLink(url),kind);assert.throws(()=>V.directSpec(url));}});
   await test('all reference media hosts recognized with exact domain boundaries',()=>{for(const url of ['https://v.douyin.com/abc','https://www.bilibili.com/video/BV123','https://v.kuaishou.com/abc','https://xhslink.com/a','https://weibo.cn/status/abc','https://www.acfun.cn/v/ac123','https://www.pixiv.net/artworks/123'])assert.equal(V.classifyLink(url),V.LinkKind.VideoPage);assert.equal(V.classifyLink('https://pan.quark.cn.example.test/a'),V.LinkKind.Direct);assert.equal(V.classifyLink('https://github.com/example/repo/releases/download/v1/a.zip'),V.LinkKind.Direct);});
+  const MF=require(path.join(tmp,'out/core/MediaFormat'));
+  const bytes=(arr)=>new Uint8Array(arr);
+  const strBytes=(s)=>Uint8Array.from([...s].map(c=>c.charCodeAt(0)));
+  const fmt=(k,e,a=false)=>new MF.MediaFormat(k,e,a);
+  await test('media signatures identify JPEG, PNG, GIF, static/animated WebP, AVIF, HEIC, MP4, MOV, WebM and reject unknown',()=>{
+    assert.deepEqual(MF.identifyMedia(bytes([0xFF,0xD8,0xFF,0xE0,0,0,0,0,0,0,0,0])),fmt('image','jpg'));
+    assert.deepEqual(MF.identifyMedia(bytes([0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,0,0,0,0])),fmt('image','png'));
+    assert.deepEqual(MF.identifyMedia(strBytes('GIF89a\x00\x00\x00\x00\x00\x00')),fmt('image','gif',true));
+    assert.deepEqual(MF.identifyMedia(strBytes('RIFF\x10\x00\x00\x00WEBPVP8 \x00\x00')),fmt('image','webp',false));
+    assert.deepEqual(MF.identifyMedia(strBytes('RIFF\x10\x00\x00\x00WEBPVP8X\x00\x00ANIM')),fmt('image','webp',true));
+    assert.deepEqual(MF.identifyMedia(strBytes('\x00\x00\x00\x18ftypavif\x00\x00\x00\x00')),fmt('image','avif',false));
+    assert.deepEqual(MF.identifyMedia(strBytes('\x00\x00\x00\x18ftypheic\x00\x00\x00\x00')),fmt('image','heic',false));
+    assert.deepEqual(MF.identifyMedia(strBytes('\x00\x00\x00\x18ftypisom\x00\x00\x00\x00')),fmt('video','mp4',false));
+    assert.deepEqual(MF.identifyMedia(strBytes('\x00\x00\x00\x18ftypqt  \x00\x00\x00\x00')),fmt('video','mov',false));
+    assert.deepEqual(MF.identifyMedia(bytes([0x1A,0x45,0xDF,0xA3,0x9F,0x42,0x82,0x84,0x77,0x65,0x62,0x6D])),fmt('video','webm',false));
+    assert.equal(MF.identifyMedia(strBytes('PK\x03\x04\x14\x00\x00\x00\x08\x00\x00\x00')),undefined);
+    assert.equal(MF.identifyMedia(bytes([0xFF,0xD8,0xFF])),undefined);
+  });
   console.log('TOTAL '+count+' passed');
 }
 main().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>fs.rmSync(tmp,{recursive:true,force:true}));
