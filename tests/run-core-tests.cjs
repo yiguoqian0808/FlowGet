@@ -200,6 +200,41 @@ async function main(){
   await test('concurrency bounded including preparing and unknown',()=>{const a=[task('1',M.TaskState.Running),task('2',M.TaskState.Unknown),task('3',M.TaskState.Preparing),task('4',M.TaskState.Pending)];assert.equal(S.nextTasks(a,3).length,0);assert.equal(S.nextTasks(a,4)[0].id,'4');});
   await test('range plans exactly cover file with no overlap',()=>{for(let n of [1,9,1048577,100000001,10000000001]){const seg=S.planSegments(n,32,1024);assert.equal(seg[0].start,0);assert.equal(seg.at(-1).end,n-1);assert.ok(seg.length<=32);for(let i=1;i<seg.length;i++)assert.equal(seg[i-1].end+1,seg[i].start);}assert.equal(S.planSegments(0,4).length,0);assert.throws(()=>S.planSegments(-1,4));});
   await test('strict Content-Range validation',()=>{assert.equal(S.validContentRange('bytes 0-99/100',0,99,100),true);assert.equal(S.validContentRange('bytes 0-99/100',0,98,100),false);assert.equal(S.validContentRange('bytes 0-99/99',0,99,99),false);});
+  await test('new downloads keep each identical request separate, while recovery remains strict',async()=>{
+    const file=spec('资料/a.mp4');
+    const plan=await R.planNewDownloads([file,file,file],[],missing);
+    assert.deepEqual(plan.candidates.map(f=>f.path),['资料/a.mp4','资料/a (1).mp4','资料/a (2).mp4']);
+    assert.equal(plan.renamed,2);
+    assert.ok(plan.candidates.every(f=>f.fileId===file.fileId && f.url===file.url));
+    const only=await R.planNewDownloads([plan.candidates[2]],[],missing);
+    assert.equal(only.candidates[0].path,'资料/a (2).mp4');
+    assert.equal(file.path,'资料/a.mp4');
+  });
+  await test('repeat download avoids active, unknown, on-disk and newly occupied destinations',async()=>{
+    const exists={inspect:async path=>({exists:path==='a.jpg',regular:true,size:3})};
+    const tasks=['running','unknown'].map((status,i)=>Object.assign(new M.DownloadTask(),{status,relativePath:'a ('+(i+1)+').jpg'}));
+    const plan=await R.planNewDownloads([spec('a.jpg'),spec('A.jpg')],tasks,exists);
+    assert.deepEqual(plan.candidates.map(x=>x.path),['a (3).jpg','A (4).jpg']);
+    const updated=await R.planNewDownloads(plan.candidates,tasks,{inspect:async p=>({exists:['a.jpg','a (3).jpg'].includes(p),regular:true,size:3})});
+    assert.equal(updated.candidates.length,2);
+    assert.equal(new Set(updated.candidates.map(x=>x.path.toLowerCase())).size,2);
+    assert.ok(updated.candidates.every(x=>x.path.toLowerCase()!=='a (3).jpg'));
+  });
+  await test('renamed Quark task restores only the original share path and size',()=>{
+    const file=Object.assign(spec('资料/file'),{provider:'quark-guest',fileId:'file'});
+    const task=Object.assign(new M.DownloadTask(),{provider:file.provider,fileId:file.fileId,expectedBytes:file.size,
+      sourcePath:file.path,relativePath:'资料/file (1)'});
+    assert.ok(R.sameShareFile(task,file));
+    assert.ok(!R.sameShareFile(task,{...file,path:task.relativePath}));
+    assert.ok(!R.sameShareFile(task,{...file,size:4}));
+  });
+  await test('numbering handles extensionless files and maximum length names without overwriting',async()=>{
+    const long='a'.repeat(116)+'.jpg';
+    const plan=await R.planNewDownloads([spec('note'),spec('note'),spec(long),spec(long)],[],missing);
+    assert.equal(plan.candidates[1].path,'note (1)');
+    assert.equal(plan.candidates[3].path,'a'.repeat(112)+' (1).jpg');
+    await assert.rejects(R.planNewDownloads([spec('资料/file')],[],{inspect:async p=>({exists:true,regular:true,size:1})}));
+  });
   await test('3825 unique, 3286 present, 539 missing with duplicate entries',async()=>{const specs=Array.from({length:3825},(_,i)=>spec('资料/'+i+'.jpg'));const p=await R.planRecovery([...specs,...specs.slice(0,100)],[],{inspect:async(p)=>({exists:parseInt(p.split('/')[1])<3286,regular:true,size:3})});assert.equal(p.scanned,3825);assert.equal(p.complete,3286);assert.equal(p.candidates.length,539);assert.equal(p.duplicates,100);assert.equal(p.conflicts.length,0);});
   await test('active and uncertain native tasks reserved',async()=>{const a=task('1',M.TaskState.Running);const b=task('2',M.TaskState.Failed,'other','资料/b.jpg');b.engineId='unconfirmed';const p=await R.planRecovery([spec('资料/a.jpg'),spec('资料/b.jpg')],[a,b],missing);assert.equal(p.active,2);assert.equal(p.candidates.length,0);});
   await test('unknown file size is not silently skipped; same-size zero valid',async()=>{const local={inspect:async()=>({exists:true,regular:true,size:0})};const p=await R.planRecovery([spec('a',-1),spec('b',0)],[],local);assert.equal(p.complete,1);assert.equal(p.conflicts.length,1);});
@@ -209,7 +244,7 @@ async function main(){
   const item=(id,name,directory=false)=>Object.assign(new V.CloudItem(),{id,name,directory,size:3});
   await test('cloud scan pagination, repeated entries, no download-link calls',async()=>{let links=0;const provider={listFiles:async(s,f,c)=>f==='root'?{entries:[item('d','folder',true),item('d','folder',true)],nextCursor:''}:c===''?{entries:[item('x','a')],nextCursor:'2'}:{entries:[item('x','a'),item('y','b')],nextCursor:''},resolveDownload:async()=>{links++;throw Error()}};const v=await C.scanCloud(provider,'s','root','资料',()=>false);assert.equal(v.length,2);assert.equal(links,0);});
   await test('cloud repeated cursor and cancellation fail closed',async()=>{const provider={listFiles:async()=>({entries:[],nextCursor:'again'}),resolveDownload:async()=>{throw Error()}};await assert.rejects(C.scanCloud(provider,'s','root','资料',()=>false));await assert.rejects(C.scanCloud(provider,'s','root','资料',()=>true));});
-  await test('cloud cycle and target collision fail closed',async()=>{const p={listFiles:async()=>({entries:[item('root','cycle',true)],nextCursor:''}),resolveDownload:async()=>{throw Error()}};await assert.rejects(C.scanCloud(p,'s','root','资料',()=>false));const q={...p,listFiles:async()=>({entries:[item('a','X'),item('b','x')],nextCursor:''})};await assert.rejects(C.scanCloud(q,'s','root','资料',()=>false));});
+  await test('cloud cycles fail while distinct same-name files retain their source identities',async()=>{const p={listFiles:async()=>({entries:[item('root','cycle',true)],nextCursor:''}),resolveDownload:async()=>{throw Error()}};await assert.rejects(C.scanCloud(p,'s','root','资料',()=>false));const q={...p,listFiles:async()=>({entries:[item('a','X'),item('b','x')],nextCursor:''})};assert.deepEqual((await C.scanCloud(q,'s','root','资料',()=>false)).map(f=>f.fileId),['a','b']);});
   const I=require(path.join(tmp,'out/core/ShareText'));
   await test('Chinese share text extracts URL and code',()=>{const v=I.parseInputs('分享资料：https://pan.quark.cn/s/abc，提取码：a1B2');assert.equal(v.length,1);assert.equal(v[0].url,'https://pan.quark.cn/s/abc');assert.equal(v[0].code,'a1B2');});
   await test('multiple links in one line preserve signed query',()=>{const v=I.parseInputs('资料：https://example.test/a?sig=a%2Fb%3D&x=1；另一个：https://example.test/b');assert.equal(v.length,2);assert.equal(v[0].url,'https://example.test/a?sig=a%2Fb%3D&x=1');assert.equal(v[1].url,'https://example.test/b');});

@@ -110,7 +110,7 @@ async function resolveTaskHeaders(task: DownloadTask, prepared?: QuarkLease): Pr
     const xc = getAccountCookie('xhs');
     if (xc) headers['Cookie'] = xc;
   } else if (task.provider === 'quark-guest' || task.provider === 'uc-guest') {
-    const lease = prepared || await quarkLease(task.fileId);
+    const lease = prepared || await quarkLease(task.fileId, task.quarkTempUsed, task.id);
     url = lease.url;
     const isUc = task.provider === 'uc-guest';
     headers['Referer'] = isUc ? 'https://drive.uc.cn/' : 'https://pan.quark.cn/';

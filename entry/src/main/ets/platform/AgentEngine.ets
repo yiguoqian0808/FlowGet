@@ -76,7 +76,7 @@ export class AgentEngine {
       config.headers = xHeaders;
     }
     if ((task.provider === 'quark-guest' || task.provider === 'uc-guest')) {
-      const lease = prepared || await quarkLease(task.fileId);
+      const lease = prepared || await quarkLease(task.fileId, task.quarkTempUsed, task.id);
       config.url = lease.url;
       config.redirect = true;
       const isUc = task.provider === 'uc-guest';

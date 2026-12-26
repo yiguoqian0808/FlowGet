@@ -56,7 +56,7 @@ export async function scanCloud(
           visited.set(item.id, path);
           queue.push(next);
         } else {
-          const key = targetKey(path);
+          const key = targetKey(path) + '\u0000' + item.id;
           const old = files.get(key);
           if (old !== undefined) {
             if (old.fileId !== item.id || old.path !== path || old.size !== item.size) {

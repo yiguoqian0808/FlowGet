@@ -99,13 +99,14 @@ struct Index {
   @State previewOpen: boolean = false;
   @State previewScanned: number = 0;
   @State previewReady: number = 0;
-  @State previewExisting: number = 0;
+  @State previewRenamed: number = 0;
   @State previewConflicts: number = 0;
   @State previewItems: TransferSpec[] = [];
   @State previewFolders: string[] = [];
   @State previewActiveFolder: string = '';
+  @State previewPage: number = 0;
   @State previewQuery: string = '';
-  @State selectedFileIds: string[] = [];
+  @State selectedPaths: string[] = [];
   @State inputCount: number = 0;
   @State inputTags: string[] = [];
   @State inputIsNetdisk: boolean = false;
@@ -860,10 +861,10 @@ struct Index {
       if (parsingAccount && getHuaweiAccount().unionId === parsingAccount) reportSuccessfulParse(parsingAccount);
       this.previewScanned = p.scanned;
       this.previewReady = p.candidates.length;
-      this.previewExisting = p.complete + p.active;
+      this.previewRenamed = p.renamed;
       this.previewConflicts = p.conflicts.length;
       this.previewItems = p.candidates.slice();
-      this.selectedFileIds = p.candidates.map((s: TransferSpec) => s.fileId);
+      this.selectedPaths = p.candidates.map((s: TransferSpec) => s.path);
       const folders: string[] = [];
       for (const s of p.candidates) {
         const dir = this.specDir(s.path);
@@ -882,6 +883,7 @@ struct Index {
       this.previewFolders = folders;
       this.previewActiveFolder = '';
       this.previewQuery = '';
+      this.previewPage = 0;
       animateTo({ duration: T.motion, curve: Curve.EaseOut }, () => {
         this.previewOpen = true;
       });
@@ -969,59 +971,61 @@ struct Index {
     });
   }
 
-  private isPreviewSelected(fileId: string): boolean {
-    return this.selectedFileIds.includes(fileId);
+  private isPreviewSelected(path: string): boolean {
+    return this.selectedPaths.includes(path);
   }
 
-  private togglePreviewItem(fileId: string): void {
-    const idx = this.selectedFileIds.indexOf(fileId);
+  private togglePreviewItem(path: string): void {
+    const idx = this.selectedPaths.indexOf(path);
     if (idx >= 0) {
-      const next = this.selectedFileIds.slice();
+      const next = this.selectedPaths.slice();
       next.splice(idx, 1);
-      this.selectedFileIds = next;
+      this.selectedPaths = next;
     } else {
-      const next = this.selectedFileIds.slice();
-      next.push(fileId);
-      this.selectedFileIds = next;
+      const next = this.selectedPaths.slice();
+      next.push(path);
+      this.selectedPaths = next;
     }
   }
 
   private selectVisiblePreview(selectAll: boolean): void {
     const visible = this.filteredPreviewItems();
-    const visibleIds = new Set<string>(visible.map((s: TransferSpec) => s.fileId));
+    const visibleIds = new Set<string>(visible.map((s: TransferSpec) => s.path));
     if (selectAll) {
-      const next = this.selectedFileIds.slice();
+      const next = this.selectedPaths.slice();
       visibleIds.forEach((id: string) => {
         if (!next.includes(id)) next.push(id);
       });
-      this.selectedFileIds = next;
+      this.selectedPaths = next;
     } else {
-      this.selectedFileIds = this.selectedFileIds.filter((id: string) => !visibleIds.has(id));
+      this.selectedPaths = this.selectedPaths.filter((id: string) => !visibleIds.has(id));
     }
   }
 
   private invertVisiblePreview(): void {
     const visible = this.filteredPreviewItems();
-    const next = this.selectedFileIds.slice();
+    const next = this.selectedPaths.slice();
     for (const s of visible) {
-      const idx = next.indexOf(s.fileId);
+      const idx = next.indexOf(s.path);
       if (idx >= 0) next.splice(idx, 1);
-      else next.push(s.fileId);
+      else next.push(s.path);
     }
-    this.selectedFileIds = next;
+    this.selectedPaths = next;
   }
 
   private selectedPreviewBytes(): number {
     let total = 0;
+    const selected = new Set<string>(this.selectedPaths);
     for (const s of this.previewItems) {
-      if (s.size > 0 && this.selectedFileIds.includes(s.fileId)) total += s.size;
+      if (s.size > 0 && selected.has(s.path)) total += s.size;
     }
     return total;
   }
 
   private async confirm(): Promise<void> {
     if (!this.service || this.busy || !this.previewOpen) return;
-    const chosen = this.previewItems.filter((s: TransferSpec) => this.selectedFileIds.includes(s.fileId));
+    const selected = new Set<string>(this.selectedPaths);
+    const chosen = this.previewItems.filter((s: TransferSpec) => selected.has(s.path));
     if (chosen.length === 0) {
       this.setNotice('请至少勾选 1 个需要下载的文件', true);
       return;
@@ -1035,7 +1039,8 @@ struct Index {
       this.previewFolders = [];
       this.previewActiveFolder = '';
       this.previewQuery = '';
-      this.selectedFileIds = [];
+      this.previewPage = 0;
+      this.selectedPaths = [];
       this.input = '';
       this.inputCount = 0;
       this.inputTags = [];
@@ -1883,8 +1888,8 @@ struct Index {
                   Text('解析总数').fontSize(11).fontColor(this.c().muted);
                 }.layoutWeight(1).alignItems(HorizontalAlign.Center);
                 Column({ space: 2 }) {
-                  Text(this.previewExisting.toString()).fontSize(20).fontWeight(FontWeight.Bold).fontColor(this.c().success);
-                  Text('已存在').fontSize(11).fontColor(this.c().muted);
+                  Text(this.previewRenamed.toString()).fontSize(20).fontWeight(FontWeight.Bold).fontColor(this.c().success);
+                  Text('同名改名').fontSize(11).fontColor(this.c().muted);
                 }.layoutWeight(1).alignItems(HorizontalAlign.Center);
                 Column({ space: 2 }) {
                   Text(this.previewConflicts.toString()).fontSize(20).fontWeight(FontWeight.Bold)
@@ -1896,7 +1901,7 @@ struct Index {
               if (this.previewItems.length > 0) {
                 Column({ space: 8 }) {
                   Row({ space: 8 }) {
-                    Text(`已选 ${this.selectedFileIds.length} / ${this.previewItems.length}` + (this.selectedPreviewBytes() > 0 ? ` · ${this.formatBytes(this.selectedPreviewBytes())}` : ''))
+                    Text(`已选 ${this.selectedPaths.length} / ${this.previewItems.length}` + (this.selectedPreviewBytes() > 0 ? ` · ${this.formatBytes(this.selectedPreviewBytes())}` : ''))
                       .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
                       .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
                     Text('全选').fontSize(12).fontColor(this.c().accent).padding({ left: 6, right: 6, top: 3, bottom: 3 })
@@ -1916,7 +1921,7 @@ struct Index {
                           .padding({ left: 10, right: 10, top: 5, bottom: 5 })
                           .backgroundColor(this.previewActiveFolder === '' ? this.c().accent : this.c().background)
                           .borderRadius(999).border({ width: 1, color: this.c().line })
-                          .onClick(() => { this.previewActiveFolder = ''; });
+                          .onClick(() => { this.previewActiveFolder = ''; this.previewPage = 0; });
                         ForEach(this.previewFolders, (folder: string) => {
                           Text(folder)
                             .fontSize(11).maxLines(1)
@@ -1924,7 +1929,7 @@ struct Index {
                             .padding({ left: 10, right: 10, top: 5, bottom: 5 })
                             .backgroundColor(this.previewActiveFolder === folder ? this.c().accent : this.c().background)
                             .borderRadius(999).border({ width: 1, color: this.c().line })
-                            .onClick(() => { this.previewActiveFolder = folder; });
+                            .onClick(() => { this.previewActiveFolder = folder; this.previewPage = 0; });
                         }, (folder: string) => folder)
                       }
                     }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
@@ -1936,20 +1941,20 @@ struct Index {
                       .width('100%').height(36).fontSize(12).fontColor(this.c().ink)
                       .placeholderColor(this.c().muted).backgroundColor(this.c().background)
                       .borderRadius(8).border({ width: 1, color: this.c().line })
-                      .onChange((v: string) => { this.previewQuery = v; });
+                      .onChange((v: string) => { this.previewQuery = v; this.previewPage = 0; });
                   }
 
                   Scroll() {
                     Column({ space: 6 }) {
-                      ForEach(this.filteredPreviewItems().slice(0, 200), (item: TransferSpec) => {
+                      ForEach(this.filteredPreviewItems().slice(this.previewPage * 200, (this.previewPage + 1) * 200), (item: TransferSpec) => {
                         Row({ space: 10 }) {
                           Stack({ alignContent: Alignment.Center }) {
-                            if (this.isPreviewSelected(item.fileId)) {
+                            if (this.isPreviewSelected(item.path)) {
                               Text('✓').fontSize(12).fontWeight(FontWeight.Bold).fontColor('#FFFFFF');
                             }
                           }.width(20).height(20).borderRadius(6)
-                            .backgroundColor(this.isPreviewSelected(item.fileId) ? this.c().accent : Color.Transparent)
-                            .border({ width: 1.5, color: this.isPreviewSelected(item.fileId) ? this.c().accent : this.c().muted });
+                            .backgroundColor(this.isPreviewSelected(item.path) ? this.c().accent : Color.Transparent)
+                            .border({ width: 1.5, color: this.isPreviewSelected(item.path) ? this.c().accent : this.c().muted });
                           Column({ space: 2 }) {
                             Text(this.specBaseName(item.path))
                               .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.c().ink)
@@ -1959,18 +1964,25 @@ struct Index {
                               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
                           }.alignItems(HorizontalAlign.Start).layoutWeight(1);
                         }.width('100%').padding({ left: 10, right: 10, top: 8, bottom: 8 })
-                          .backgroundColor(this.isPreviewSelected(item.fileId) ? this.c().progress : this.c().background)
+                          .backgroundColor(this.isPreviewSelected(item.path) ? this.c().progress : this.c().background)
                           .borderRadius(8)
-                          .border({ width: 1, color: this.isPreviewSelected(item.fileId) ? this.c().accent : this.c().line })
-                          .onClick(() => { this.togglePreviewItem(item.fileId); });
-                      }, (item: TransferSpec) => item.fileId + ':' + (this.isPreviewSelected(item.fileId) ? '1' : '0'))
-                      if (this.filteredPreviewItems().length > 200) {
-                        Text(`当前筛选共 ${this.filteredPreviewItems().length} 个文件，仅展示前 200 项，可按目录或关键词缩小范围。`)
-                          .fontSize(11).fontColor(this.c().muted).padding({ top: 4, bottom: 4 });
-                      }
+                          .border({ width: 1, color: this.isPreviewSelected(item.path) ? this.c().accent : this.c().line })
+                          .onClick(() => { this.togglePreviewItem(item.path); });
+                      }, (item: TransferSpec) => item.path + ':' + (this.isPreviewSelected(item.path) ? '1' : '0'))
                     }.width('100%')
                   }.width('100%').constraintSize({ maxHeight: 260 })
                     .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
+                  if (this.filteredPreviewItems().length > 200) {
+                    Row({ space: 12 }) {
+                      Button('上一页').fontSize(12).height(32).enabled(this.previewPage > 0)
+                        .onClick(() => { this.previewPage--; });
+                      Text(`${this.previewPage + 1} / ${Math.ceil(this.filteredPreviewItems().length / 200)}`)
+                        .fontSize(12).fontColor(this.c().muted);
+                      Button('下一页').fontSize(12).height(32)
+                        .enabled((this.previewPage + 1) * 200 < this.filteredPreviewItems().length)
+                        .onClick(() => { this.previewPage++; });
+                    }.width('100%').justifyContent(FlexAlign.Center);
+                  }
                 }.width('100%').padding(10).backgroundColor(this.c().surfaceAlt).borderRadius(T.radiusSm)
                   .border({ width: 1, color: this.c().cardBorder });
               }
@@ -1990,13 +2002,13 @@ struct Index {
                   onTap: () => { this.previewOpen = false; }
                 }).layoutWeight(1);
                 LiquidButton({
-                  label: `确认下载 (${this.selectedFileIds.length})`,
+                  label: `确认下载 (${this.selectedPaths.length})`,
                   bgColor: this.c().accent,
                   fgColor: '#FFFFFF',
                   rimColor: this.c().cardBorder,
                   shadowColor: this.c().accentShadow,
                   primary: true,
-                  disabled: this.busy || this.selectedFileIds.length <= 0 || this.previewConflicts > 0,
+                  disabled: this.busy || this.selectedPaths.length <= 0 || this.previewConflicts > 0,
                   btnHeight: 44,
                   btnRadius: T.radiusSm,
                   fontSize: 14,

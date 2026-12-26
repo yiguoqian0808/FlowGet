@@ -6,6 +6,7 @@ export class DownloadTask {
   fileId: string = '';
   sourceUrl: string = '';
   relativePath: string = '';
+  sourcePath: string = '';
   expectedBytes: number = -1;
   received: number = 0;
   total: number = -1;
@@ -24,6 +25,7 @@ export class DownloadTask {
   updatedAt: number = 0;
 }
 export class TransferSpec {
+  sourcePath: string = '';
   fileId: string = '';
   url: string = '';
   path: string = '';

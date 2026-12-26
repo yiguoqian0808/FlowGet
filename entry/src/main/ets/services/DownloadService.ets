@@ -1,10 +1,10 @@
 import { SpeedWindow } from '../core/TransferSpeed';
-import { canUseQuarkTemp, quarkLease, releaseQuark, restoreShareForRetry } from '../platform/QuarkResolver';
+import { markShareQueued, canUseQuarkTemp, quarkLease, releaseQuark, restoreShareForRetry } from '../platform/QuarkResolver';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { DownloadTask, HistoryEntry, TaskState, TransferSpec, isLive } from '../core/Models';
 import { quarkProtocolFailure, canFallbackQuark, nextTasks } from '../core/Scheduler';
-import { detachExpiredRange, planRecovery, RecoveryPlan } from '../core/Recovery';
+import { detachExpiredRange, planNewDownloads, planRecovery, RecoveryPlan } from '../core/Recovery';
 import { TaskStore } from '../platform/TaskStore';
 import { LocalStorage } from '../platform/LocalStorage';
 import { AlbumImporter } from '../platform/AlbumImporter';
@@ -338,7 +338,7 @@ export class DownloadService {
   async preview(specs: TransferSpec[]): Promise<RecoveryPlan> {
     if (!this.initialized) throw new Error('任务中心尚未初始化');
     // 预览只读取目标索引，不与启动时的同步争锁。入队时仍在锁内重新核查。
-    return await planRecovery(specs, this.tasks, this.files);
+    return await planNewDownloads(specs, this.tasks, this.files);
   }
 
   async enqueue(specs: TransferSpec[]): Promise<RecoveryPlan> {
@@ -346,7 +346,7 @@ export class DownloadService {
     for (const spec of specs) requireFeature(providerFeature(spec.provider), '该平台下载');
     await this.acquireForQueue();
     try {
-      const plan = await planRecovery(specs, this.tasks, this.files);
+      const plan = await planNewDownloads(specs, this.tasks, this.files);
       if (plan.conflicts.length > 0) throw new Error('存在同名或大小不符的文件，请修改目标名称；不会覆盖原文件');
       const batch = util.generateRandomUUID();
       const added: DownloadTask[] = [];
@@ -358,6 +358,7 @@ export class DownloadService {
         t.fileId = spec.fileId;
         t.sourceUrl = spec.url;
         t.relativePath = spec.path;
+        t.sourcePath = spec.sourcePath;
         t.expectedBytes = spec.size;
         t.total = spec.size;
         t.createdAt = Date.now();
@@ -365,7 +366,10 @@ export class DownloadService {
         added.push(t);
       }
       await this.store.addBatch(added);
-      for (const task of added) this.tasks.push(task);
+      for (const task of added) {
+        if (task.provider === 'quark-guest' || task.provider === 'uc-guest') markShareQueued(task.fileId);
+        this.tasks.push(task);
+      }
       return plan;
     } finally { this.releaseLock(); }
   }
@@ -437,7 +441,7 @@ export class DownloadService {
                   t.albumPending = !!t.albumSourceIno;
                 } catch (_) { t.albumPending = false; }
               }
-              if (t.provider === 'quark-guest' || t.provider === 'uc-guest') releaseQuark(t.fileId);
+              if (t.provider === 'quark-guest' || t.provider === 'uc-guest') releaseQuark(t.fileId, t.id, this.tasks.some((other: DownloadTask) => other.id !== t.id && other.fileId === t.fileId));
               t.sourceUrl = '';
               t.fileId = '';
               await this.save(t);
@@ -479,7 +483,7 @@ export class DownloadService {
         try {
           const path = await this.files.prepare(t.id);
           let rangeId = '';
-          const lease = t.provider === 'quark-guest' || t.provider === 'uc-guest' ? await quarkLease(t.fileId, t.quarkTempUsed) : undefined;
+          const lease = t.provider === 'quark-guest' || t.provider === 'uc-guest' ? await quarkLease(t.fileId, t.quarkTempUsed, t.id) : undefined;
           if (lease && lease.cleanupDirFid) t.quarkTempUsed = true;
           if (this.maxConcurrency > 1 && !t.singleConnection && !(lease && t.expectedBytes >= 0 && t.expectedBytes < 524288)) {
             rangeId = await this.rangeEngine.tryCreateAndStart(t, path, this.maxConcurrency, lease);
@@ -621,7 +625,7 @@ export class DownloadService {
       }
       if (t.status !== TaskState.Completed) {
         try { await this.files.clearTemp(t.id); } catch (_) {}
-        if (t.provider === 'quark-guest' || t.provider === 'uc-guest') releaseQuark(t.fileId);
+        if (t.provider === 'quark-guest' || t.provider === 'uc-guest') releaseQuark(t.fileId, t.id, this.tasks.some((other: DownloadTask) => other.id !== t.id && other.fileId === t.fileId));
       }
       this.speedSamples.delete(t.id);
       await this.store.deleteTask(t.id);

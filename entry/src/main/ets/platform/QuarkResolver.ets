@@ -36,7 +36,7 @@ class SaveShareBody { pwd_id: string = ''; stoken: string = ''; pdir_fid: string
 class DeleteBody { action_type: number = 2; filelist: string[] = []; exclude_fids: string[] = []; }
 class HttpText { text: string = ''; cookie: string = ''; }
 export class QuarkLease extends LinkLease { cookie: string = ''; cleanupDirFid: string = ''; }
-class GuestFile { session: GuestSession; entry: ShareEntry; constructor(session: GuestSession, entry: ShareEntry) { this.session = session; this.entry = entry; } }
+class GuestFile { queued: boolean = false; session: GuestSession; entry: ShareEntry; constructor(session: GuestSession, entry: ShareEntry) { this.session = session; this.entry = entry; } }
 const pending: Map<string, GuestFile> = new Map<string, GuestFile>();
 const cleanupDirs: Map<string, string[]> = new Map<string, string[]>();
 const QUARK_TEMP_DIR: string = 'FlowGet临时转存';
@@ -307,24 +307,31 @@ export async function restoreShareForRetry(task: DownloadTask): Promise<void> {
   input.url = task.sourceUrl;
   const matches = await resolveQuark(input, uc, task);
   if (matches.length !== 1) throw new Error('原分享文件已变化，请重新解析并确认文件');
+  markShareQueued(task.fileId);
 }
 
 export function canUseQuarkTemp(identity: string): boolean {
   return pending.has(identity) && !!getAccountCookie('quark');
 }
 
-export async function quarkLease(identity: string, useTemp: boolean = false): Promise<QuarkLease> {
+export async function quarkLease(identity: string, useTemp: boolean, taskId: string): Promise<QuarkLease> {
   const file = pending.get(identity);
   if (!file) throw new Error('夸克临时会话已结束，请重新解析原分享');
   const lease = await file.session.resolveDownload(file.session.id, file.entry.fid, useTemp);
-  if (lease.cleanupDirFid) cleanupDirs.set(identity, (cleanupDirs.get(identity) || []).concat([lease.cleanupDirFid]));
+  if (lease.cleanupDirFid) cleanupDirs.set(taskId, (cleanupDirs.get(taskId) || []).concat([lease.cleanupDirFid]));
   return lease;
 }
-export function releaseQuark(identity: string): void {
-  pending.delete(identity);
-  const dirFid = cleanupDirs.get(identity);
+// 同一分享再次预览时会产生新的会话；旧任务结束不能清除尚未入队的新预览。
+export function markShareQueued(identity: string): void {
+  const file = pending.get(identity);
+  if (file) file.queued = true;
+}
+
+export function releaseQuark(identity: string, taskId: string, shared: boolean): void {
+  if (!shared && pending.get(identity)?.queued) pending.delete(identity);
+  const dirFid = cleanupDirs.get(taskId);
   if (dirFid) {
-    cleanupDirs.delete(identity);
+    cleanupDirs.delete(taskId);
     const cookie = getAccountCookie('quark');
     if (cookie) { for (const fid of dirFid) deleteQuarkFolder(fid, cookie); }
   }
