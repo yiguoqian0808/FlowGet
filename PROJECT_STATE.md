@@ -3,9 +3,8 @@
 ## 2026-12-26 视频高码率选流修复（解决画质被压到 ~2MB 问题）
 
 - **抖音**（`DouyinWeb.ets`、`VideoResolver.ets`、`RangeEngine.ets`、`AgentEngine.ets`）：
-  - `DOUYIN_READY_JS` 在桌面页仅拿到单路预览流（`SSR` 无多码率或仅 `<video>` DOM）时额外等待最多 `3.2s`，避免抢在 `aweme/v1/web/aweme/detail` XHR 返回完整 `bit_rate[]` 之前提前结束。
-  - `DOUYIN_EXTRACT_JS` 为每个 `bit_rate` 档位及 `download_addr` 保留最多 2 个非 m3u8 镜像地址，避免首个 CDN 节点探测失败导致整档 1080P 丢失。
-  - `resolveDouyin` 当分享页先返回且仅含 `<=1` 路流时将等待桌面页的窗口由 `4.5s` 延长至 `10s`；复用单一 `rcp.Session` 并发探测最多 10 路流，对 `-web.douyinvod.com` 使用桌面 UA 并在 403/401 时自动切换 UA 重试，下载引擎（`RangeEngine` / `AgentEngine`）同步对齐桌面 UA，并回填 `qualityLabel`。
+  - `probeDouyinPlay` 的 `PLAY_RATIOS` 首位新增 `default`（原视频档），在「最高清晰度（默认）」下并发探测 `default / 1080p / 720p / 540p / 360p` 并取实测字节最大的一路（实测 `ratio=default` 可返回未二次压缩的原画高码率流，而 `ratio=1080p` 为二压小体积流）；选择固定上限档位（如 `1080p/720p`）时仍严格遵循上限并向下降级；命中 `default` 时标注 `原画`。
+  - `DOUYIN_READY_JS` 在桌面页仅拿到单路预览流时额外等待最多 `3.2s`；`DOUYIN_EXTRACT_JS` 为每个 `bit_rate` 档位保留最多 2 个镜像地址；`resolveDouyin` 复用共享 `rcp.Session` 并发探测最多 10 路流，对 `-web.douyinvod.com` 使用桌面 UA 并在 403/401 时切换 UA 重试，下载引擎同步对齐桌面 UA。
 - **B 站**（`BilibiliResolver.ets`、`BiliQuality.ets`）：并发请求 `fnval=1&fourk=1&platform=html5&high_quality=1` 与 `fnval=1&fourk=1`，优先取单文件 `quality` 更高、体积更大的流（未登录/部分视频 `html5+high_quality=1` 可达 720P/1080P，避免普通 `fnval=1` 被压到 360P/480P）。注：B 站 1080P+/4K 的 DASH 分离流（`fnval=16`）仍需音视频混流器，本版暂不合并分离流。
 - **小红书**（`XhsResolver.ets`）：由盲取 `group[0]` 改为汇总 `h265/h264/av1/h266` 全部流的宽高与字节大小/码率，按 `streamOrder` 选择最高清晰度或按偏好向下逐级降级，并回填真实 `size` 与 `qualityLabel`。
 - **微博**（`WeiboResolver.ets`）：补全 `page_info.media_info.playback_list` 与 `mp4_1080p_mp4` 解析，`resolveWeiboFid` 按分辨率标签（4K/2K/1080P/720P/480P/360P）与 `streamOrder` 选流，不再盲取 `urls` 首个键。

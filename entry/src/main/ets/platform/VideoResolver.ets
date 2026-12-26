@@ -24,8 +24,8 @@ import {
 
 const KUAISHOU_REFERER = 'https://v.kuaishou.com/';
 const TTWID_REGISTER_URL = 'https://ttwid.bytedance.com/ttwid/union/register/';
-const PLAY_RATIOS: string[] = ['1080p', '720p', '540p', '360p'];
-const PLAY_HEIGHTS: number[] = [1080, 720, 540, 360];
+const PLAY_RATIOS: string[] = ['default', '1080p', '720p', '540p', '360p'];
+const PLAY_HEIGHTS: number[] = [0, 1080, 720, 540, 360];
 export const videoQualityOptions: string[] = ['highest', '1080p', '720p', '540p', '360p'];
 let preferredVideoQuality: string = 'highest';
 
@@ -550,8 +550,8 @@ async function resolveDouyin(input: LinkInput): Promise<TransferSpec[]> {
             if (res.video) first.streams.push({url: res.video, height: 0, size: 0});
           }
           if (res.images.length || !fromShare || !pending) { finish(); return; }
-          // 分享页通常只有 540p 低码率预览流，多留出等待窗口让 www.douyin.com 详情接口返回 1080p 高码率 bit_rate
-          timer = setTimeout(finish, first.streams.length <= 1 ? 10000 : 4500);
+          // 分享页拿到 videoUri 后可通过 ratio=default 命中原视频，适当等待桌面页补全多码率即可
+          timer = setTimeout(finish, first.videoUri ? 3500 : 8000);
         }
         if (!pending) finish();
       };
@@ -633,7 +633,11 @@ async function resolveDouyin(input: LinkInput): Promise<TransferSpec[]> {
     verified.sort((a: DouyinStream, b: DouyinStream) => streamOrder(a, b, quality));
     const best = verified[0];
     const spec = resolvedSpec(input, best.url, 'douyin', base + '.mp4', best.size, 'douyin:' + id);
-    if (best.height > 0) spec.qualityLabel = best.height.toString() + 'P';
+    if (bestPlay && best.url === bestPlay.url && best.height === 0) {
+      spec.qualityLabel = '原画';
+    } else if (best.height > 0) {
+      spec.qualityLabel = best.height.toString() + 'P';
+    }
     return [spec];
   }
 
