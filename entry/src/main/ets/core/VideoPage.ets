@@ -111,8 +111,7 @@ export function mediaHostAllowed(url: string, site: MediaSite): boolean {
     return /^https:\/\/(?:[a-z0-9-]+\.)+(?:kwai\.net|ksapisrv\.com|kuaishou\.com|gifshow\.com|yximgs\.com|kwimgs\.com|kwaicdn\.com|ksyuncdn\.com)(?:[/?#]|$)/i.test(url);
   }
   if (site === MediaSite.Douyin) {
-    if (/^https:\/\/v[0-9]+-dy\.ixigua\.com\//i.test(url)) return true;
-    return /^https:\/\/(?:[a-z0-9-]+\.)+(?:douyinvod\.com|douyin\.com|iesdouyin\.com|douyinpic\.com|zjcdn\.com|amemv\.com|snssdk\.com|bytecdn\.cn|byteimg\.com|pstatp\.com|toutiaovod\.com|bdxiguavod\.com)(?:[/?#]|$)/i.test(url);
+    return /^https:\/\/(?:[a-z0-9-]+\.)+(?:douyinvod\.com|douyin\.com|iesdouyin\.com|douyinpic\.com|zjcdn\.com|amemv\.com|snssdk\.com|bytecdn\.cn|byteimg\.com|pstatp\.com|toutiaovod\.com|bdxiguavod\.com|ixigua\.com|bytevcloudcdn\.com|365yg\.com)(?:[/?#]|$)/i.test(url);
   }
   if (site === MediaSite.Weibo) {
     return /^https:\/\/(?:[a-z0-9-]+\.)+(?:sinaimg\.cn|weibocdn\.com|weibo\.com|weibo\.cn)(?:[/?#]|$)/i.test(url);

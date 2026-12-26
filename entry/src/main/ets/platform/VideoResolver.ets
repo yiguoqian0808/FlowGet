@@ -264,50 +264,75 @@ async function probeDouyinVideo(url: string, sharedSession?: rcp.Session): Promi
 }
 
 /**
- * 并发探测 aweme/v1/play 无水印直链（1080p / 720p / 540p / 360p 同步发出，复用单条 Session），
- * 选取体积最大的一路真实 CDN 地址与文件字节数；探测不可用时返回 undefined 由调用方退回 play_addr。
+ * 并发探测 aweme/v1/play 无水印直链（default 原画 / 1080p / 720p / 540p / 360p）：
+ * 先用 autoRedirect=false 拿 302 Location（零正文传输，避免跨站重定向丢失 Range 导致 30MB+ 超时），
+ * 再直连 CDN 发 HEAD / Range:0-1 读取真实字节数。
  */
 async function probeDouyinPlay(videoUri: string): Promise<DouyinStream | undefined> {
   if (!videoUri || !/^[A-Za-z0-9_-]{6,64}$/.test(videoUri)) return undefined;
-  const session = rcp.createSession({
+  const redirSession = rcp.createSession({
     requestConfiguration: {
-      transfer: { timeout: { connectMs: 3000, transferMs: 4000 } }
+      transfer: { autoRedirect: false, timeout: { connectMs: 4000, transferMs: 5000 } }
     }
   });
   try {
-    const headers: rcp.RequestHeaders = {
+    const baseHeaders: rcp.RequestHeaders = {
+      'referer': IESDOUYIN_REFERER,
+      'user-agent': DOUYIN_UA_MEDIA
+    };
+    const rangeHeaders: rcp.RequestHeaders = {
       'range': 'bytes=0-1',
       'referer': IESDOUYIN_REFERER,
       'user-agent': DOUYIN_UA_MEDIA
     };
     const limit = preferredVideoQuality === 'highest' ? 0 : PLAY_RATIOS.indexOf(preferredVideoQuality);
     const startIdx = Math.max(0, limit);
-    const probeBatch = async (indices: number[]): Promise<DouyinStream[]> => {
-      const tasks: Promise<DouyinStream | undefined>[] = indices.map(async (idx: number): Promise<DouyinStream | undefined> => {
-        const ratio = PLAY_RATIOS[idx];
-        const playUrl = `https://aweme.snssdk.com/aweme/v1/play/?video_id=${encodeURIComponent(videoUri)}&ratio=${ratio}&line=0`;
-        try {
-          const reply = await session.fetch(new rcp.Request(playUrl, 'GET', headers));
-          if (reply.statusCode < 200 || reply.statusCode >= 300) return undefined;
-          const ctype = headerValue(reply.headers, 'content-type').toLowerCase();
+    const probeOne = async (idx: number): Promise<DouyinStream | undefined> => {
+      const ratio = PLAY_RATIOS[idx];
+      let currentUrl = `https://aweme.snssdk.com/aweme/v1/play/?video_id=${encodeURIComponent(videoUri)}&ratio=${ratio}&line=0`;
+      try {
+        // 最多跟随 3 跳重定向，拿到最终 CDN 地址
+        for (let hop = 0; hop < 3; hop++) {
+          const hopReply = await redirSession.fetch(new rcp.Request(currentUrl, 'GET', rangeHeaders));
+          if (hopReply.statusCode >= 300 && hopReply.statusCode < 400) {
+            const loc = resolveRedirectLocation(currentUrl, headerValue(hopReply.headers, 'location'));
+            if (!loc) return undefined;
+            currentUrl = normalizeMediaUrl(loc);
+            continue;
+          }
+          if (hopReply.statusCode < 200 || hopReply.statusCode >= 300) return undefined;
+          const ctype = headerValue(hopReply.headers, 'content-type').toLowerCase();
           if (ctype.includes('text/html') || ctype.includes('json')) return undefined;
-          const range = /\/([0-9]+)\s*$/.exec(headerValue(reply.headers, 'content-range'));
-          const rawLen = range ? range[1] : headerValue(reply.headers, 'content-length');
+          const range = /\/([0-9]+)\s*$/.exec(headerValue(hopReply.headers, 'content-range'));
+          const rawLen = range ? range[1] : headerValue(hopReply.headers, 'content-length');
           const size = Number(rawLen);
           if (!rawLen || !Number.isSafeInteger(size) || size <= 1024) return undefined;
-          const finalUrl = normalizeMediaUrl(reply.effectiveUrl ? reply.effectiveUrl.toString() : playUrl);
-          if (!mediaHostAllowed(finalUrl, MediaSite.Douyin)) return undefined;
+          if (!mediaHostAllowed(currentUrl, MediaSite.Douyin)) return undefined;
           const item = new DouyinStream();
-          item.url = finalUrl;
+          item.url = currentUrl;
           item.size = size;
           item.height = PLAY_HEIGHTS[idx];
           return item;
-        } catch (_) {
-          return undefined;
         }
-      });
+        // 3 跳后直连最终 CDN 做一次 HEAD/Range 探测
+        if (!mediaHostAllowed(currentUrl, MediaSite.Douyin)) return undefined;
+        const headReply = await redirSession.fetch(new rcp.Request(currentUrl, 'HEAD', baseHeaders));
+        const headLen = Number(headerValue(headReply.headers, 'content-length'));
+        if (headReply.statusCode >= 200 && headReply.statusCode < 300 && Number.isSafeInteger(headLen) && headLen > 1024) {
+          const item = new DouyinStream();
+          item.url = currentUrl;
+          item.size = headLen;
+          item.height = PLAY_HEIGHTS[idx];
+          return item;
+        }
+        return undefined;
+      } catch (_) {
+        return undefined;
+      }
+    };
+    const probeBatch = async (indices: number[]): Promise<DouyinStream[]> => {
       const out: DouyinStream[] = [];
-      for (const item of await Promise.all(tasks)) {
+      for (const item of await Promise.all(indices.map((idx: number) => probeOne(idx)))) {
         if (item) out.push(item);
       }
       return out;
@@ -331,7 +356,7 @@ async function probeDouyinPlay(videoUri: string): Promise<DouyinStream | undefin
     const picked = pickQualityIndex(available.map((v: DouyinStream) => v.height), preferredVideoQuality);
     return picked >= 0 ? available[picked] : available[0];
   } finally {
-    session.close();
+    redirSession.close();
   }
 }
 

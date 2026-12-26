@@ -431,7 +431,9 @@ export const DOUYIN_EXTRACT_JS = `
     var streams = [];
     var videoUri = '';
     if (v) {
-      videoUri = extractUri(v.play_addr || v.playAddr) || (typeof v.vid === 'string' ? v.vid : '');
+      videoUri = (typeof v.vid === 'string' && v.vid.length > 4 && v.vid.indexOf('http') !== 0)
+        ? v.vid
+        : extractUri(v.play_addr || v.playAddr);
       video = firstUrl(v.play_addr) || firstUrl(v.playAddr) || firstUrl(v.playApi) || firstUrl(v.play_addr_h264) || firstUrl(v.downloadAddr) || firstUrl(v.download_addr);
       function allUrls(node) {
         var out = [];
