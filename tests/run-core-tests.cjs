@@ -11,12 +11,50 @@ async function main(){
   }
   fs.mkdirSync(path.join(tmp,'platform'));
   fs.copyFileSync(path.join(source,'platform/DouyinWeb.ets'),path.join(tmp,'platform/DouyinWeb.ts'));
-  const files=['platform','core','providers'].flatMap(d=>fs.readdirSync(path.join(tmp,d)).map(n=>path.join(tmp,d,n)));
+  fs.mkdirSync(path.join(tmp,'design'));
+  fs.copyFileSync(path.join(source,'design/Tokens.ets'),path.join(tmp,'design/Tokens.ts'));
+  const files=['platform','core','providers','design'].flatMap(d=>fs.readdirSync(path.join(tmp,d)).map(n=>path.join(tmp,d,n)));
   const args=['--strict','--target','ES2020','--module','commonjs','--outDir',path.join(tmp,'out'),...files];
   if(process.env.FLOWGET_TSC) cp.execFileSync(process.execPath,[process.env.FLOWGET_TSC,...args],{stdio:'inherit'});
   else cp.execFileSync(process.platform==='win32'?'tsc.cmd':'tsc',args,{stdio:'inherit',shell:process.platform==='win32'});
   const M=require(path.join(tmp,'out/core/Models')), P=require(path.join(tmp,'out/core/PathPolicy')), S=require(path.join(tmp,'out/core/Scheduler')), R=require(path.join(tmp,'out/core/Recovery')), V=require(path.join(tmp,'out/providers/Provider')), C=require(path.join(tmp,'out/providers/CloudScan'));
   let count=0; const test=async(name,fn)=>{await fn();console.log('PASS '+name);count++};
+  const {palette,transparentTint}=require(path.join(tmp,'out/design/Tokens'));
+  await test('light and dark controls keep text contrast at the edge and center of the glow',()=>{
+    // ArkUI uses #AARRGGBB. Composite the fill and highlight in sRGB before computing relative luminance.
+    const rgb=hex=>hex.slice(-6).match(/../g).map(x=>parseInt(x,16));
+    function blend(hex,base){
+      const a=hex.length===9?parseInt(hex.slice(1,3),16)/255:1;
+      return rgb(hex).map((x,i)=>x*a+base[i]*(1-a));
+    }
+    function luminance(channels){
+      const [r,g,b]=channels.map(x=>x/255).map(x=>x<=0.04045?x/12.92:((x+0.055)/1.055)**2.4);
+      return 0.2126*r+0.7152*g+0.0722*b;
+    }
+    for(const dark of [false,true]){
+      const c=palette(dark);
+      function check(fg,bg,...glows){
+        const fill=blend(c[bg],rgb(c.surface));
+        const ink=luminance(rgb(c[fg]));
+        for(const glow of [null,...glows]){
+          const surface=luminance(glow?blend(c[glow],fill):fill);
+          const ratio=(Math.max(ink,surface)+0.05)/(Math.min(ink,surface)+0.05);
+          assert.ok(ratio>=4.5,`${dark?'dark':'light'} ${fg}/${bg} ${glow||'idle'}: ${ratio.toFixed(2)}`);
+        }
+      }
+      check('accentInk','navFill','navGlow','controlGlow');
+      check('onSolid','accent','accentHover','accentPress');
+      check('onSolid','error');
+      check('primaryBtnInk','primaryBtn','restingGlow','navGlow','controlGlow');
+      check('ink',dark?'background':'threadFill','navGlow','controlGlow');
+      check('accentInk','surfaceAlt','navGlow','controlGlow');
+      check('controlMuted','surfaceAlt','navGlow','controlGlow');
+      check('errorInk','errorBg','navGlow','controlGlow');
+      for(const color of [c.sideGlow,c.navGlow,c.controlGlow,c.accentPress]){
+        assert.equal(transparentTint(color),'#00'+color.slice(-6));
+      }
+    }
+  });
   const {VersionManifest,parseVersionManifest,mergeUpdatePolicy}=require(path.join(tmp,'out/core/UpdatePolicy'));
   const update=(versionCode, forceUpdate=false, minSupportedVersionCode=0) => parseVersionManifest(JSON.stringify({
     versionCode, forceUpdate, minSupportedVersionCode,

@@ -16,8 +16,22 @@ export class ThemePalette {
   errorBg: string = '#FEE2E2';
   primaryBtn: string = '#18181B';
   primaryBtnInk: string = '#FFFFFF';
-  glowTop: string = '#E6F0FF';
-  glowMid: string = '#F6FAFF';
+  // 顶部环境光、导航选中态与交互光分开，避开文字的前景层。
+  skyGlow: string = '#D8E9FF';
+  sideGlow: string = '#E7E5FF';
+  navFill: string = '#EAF2FF';
+  navEdge: string = '#BCD4FC';
+  accentInk: string = '#164EBB';
+  controlMuted: string = '#556277';
+  navGlow: string = '#23508FFF';
+  controlGlow: string = '#3272B3FF';
+  focusGlow: string = '#382563EB';
+  accentPress: string = '#350E328A';
+  accentHover: string = '#20113388';
+  restingGlow: string = '#204E90FF';
+  // 蓝色和警示色实底共用前景，浅底上有光晕的文字另用加深的色值。
+  onSolid: string = '#FFFFFF';
+  errorInk: string = '#A22018';
   threadFill: string = '#F1F5FC';
   threadRim: string = '#CEDAF0';
   threadSelectedRim: string = '#1D4ED8';
@@ -47,8 +61,20 @@ function buildDarkPalette(): ThemePalette {
   p.errorBg = '#28B42318';
   p.primaryBtn = '#F4F4F5';
   p.primaryBtnInk = '#101114';
-  p.glowTop = '#302563EB';
-  p.glowMid = '#103B82F6';
+  p.skyGlow = '#193360';
+  p.sideGlow = '#272447';
+  p.navFill = '#182943';
+  p.navEdge = '#345789';
+  p.accentInk = '#A1CEFF';
+  p.controlMuted = '#B0BDD0';
+  p.navGlow = '#365EAAFF';
+  p.controlGlow = '#455AA9FF';
+  p.focusGlow = '#465193FF';
+  p.accentPress = '#45DDFAFF';
+  p.accentHover = '#28DDFAFF';
+  p.restingGlow = '#1C6BB2FF';
+  p.onSolid = '#071932';
+  p.errorInk = '#FFAAA4';
   p.cardBorder = '#22FFFFFF';
   p.cardShadow = '#52000000';
   p.accentShadow = '#4460A5FA';
@@ -59,6 +85,11 @@ const DARK_PALETTE: ThemePalette = buildDarkPalette();
 
 export function palette(dark: boolean): ThemePalette {
   return dark ? DARK_PALETTE : LIGHT_PALETTE;
+}
+
+// 主题色均为 #RRGGBB 或 #AARRGGBB。渐变终点保留色相并完全透明，避免边缘偏色。
+export function transparentTint(color: string): string {
+  return '#00' + color.slice(-6);
 }
 
 export class Tokens {

@@ -20,7 +20,7 @@ import { isLikelyAlbumMediaPath } from '../core/MediaFormat';
 import { resolveInputBatch } from '../platform/LinkResolver';
 import { parseInputs } from '../core/ShareText';
 import { RecoveryPlan } from '../core/Recovery';
-import { Tokens as T, ThemePalette, palette } from '../design/Tokens';
+import { Tokens as T, ThemePalette, palette, transparentTint } from '../design/Tokens';
 import { LiquidButton } from '../design/LiquidButton';
 import { setDouyinExtractor, pollStatus, DOUYIN_HOOK_JS, DOUYIN_READY_JS, DOUYIN_EXTRACT_JS, DOUYIN_DIAG_JS, DOUYIN_TIMEOUT_MS, DOUYIN_SWITCH_MOBILE_MS } from '../platform/DouyinWeb';
 import { ACCOUNT_OPTIONS, AccountOption, findAccountOption, mergeCookieStrings, isCookieComplete, hasCookieKey, initAccounts, getAccountCookie, hasAccountCookie, setAccountCookie, clearAccountCookie } from '../platform/AccountStore';
@@ -48,10 +48,10 @@ import {
 } from '../platform/UpdateChecker';
 
 @Extend(Button)
-function lightBtn(primary: boolean, borderColor: string, shadowColor: string, boost: boolean = false) {
-  .border({ width: 1, color: primary ? borderColor : '#12FFFFFF' })
+function lightBtn(primary: boolean, borderColor: string, shadowColor: string) {
+  .border({ width: 1, color: borderColor })
   .shadow(primary
-    ? { radius: boost ? 18 : 12, color: shadowColor, offsetX: 0, offsetY: boost ? 6 : 4 }
+    ? { radius: 9, color: shadowColor, offsetX: 0, offsetY: 3 }
     : { radius: 0, color: '#00000000', offsetX: 0, offsetY: 0 })
   .hoverEffect(HoverEffect.Highlight)
   .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
@@ -59,7 +59,7 @@ function lightBtn(primary: boolean, borderColor: string, shadowColor: string, bo
   .visualEffect(
     new hdsEffect.HdsEffectBuilder()
       .pointLight({
-        sourceType: boost ? hdsEffect.PointLightSourceType.SOFT : hdsEffect.PointLightSourceType.NONE,
+        sourceType: hdsEffect.PointLightSourceType.NONE,
         illuminatedType: primary
           ? hdsEffect.PointLightIlluminatedType.BORDER
           : hdsEffect.PointLightIlluminatedType.NONE
@@ -160,6 +160,8 @@ struct Index {
   @State autoClipOn: boolean = false;
   @State labels: string[] = ['首页', '下载', '文件', '账号', '设置'];
   @State navHoverIndex: number = -1;
+  @State navPressedIndex: number = -1;
+  @State inputFocused: boolean = false;
   @State accountVersion: number = 0;
   @State authorizedAccountKeys: string[] = [];
   // 官方网页登录截取 Cookie 弹窗（仅用于账号登录，不用于浏览/网页下载）。
@@ -223,6 +225,7 @@ struct Index {
 
   onPageHide(): void {
     this.pageVisible = false;
+    this.resetNavLight();
     resetAnnouncementOpen();
     appLog.listen();
     this.updateProgressTimer();
@@ -1636,11 +1639,89 @@ struct Index {
     };
   }
 
-  private navLightSource(index: number): hdsEffect.PointLightSourceType {
-    if (this.tab === index || this.navHoverIndex === index) {
-      return hdsEffect.PointLightSourceType.SOFT;
+  private resetNavLight(): void {
+    this.navPressedIndex = -1;
+    this.navHoverIndex = -1;
+  }
+
+  private navActive(index: number): boolean {
+    return this.navPressedIndex === index || this.navHoverIndex === index;
+  }
+
+  private navGradient(index: number): RadialGradientOptions {
+    const tint = this.navPressedIndex === index ? this.c().controlGlow : this.c().navGlow;
+    const clear = transparentTint(tint);
+    return {
+      center: this.wide ? ['0%', '50%'] : ['50%', '100%'],
+      radius: this.wide ? 108 : 64,
+      colors: [[this.tab === index || this.navActive(index) ? tint : clear, 0], [clear, 1]]
+    };
+  }
+
+  // 侧栏和底栏共用选中、触摸、鼠标与键盘反馈，只改变指示条与光源方向。
+  @Builder navItem(label: string, index: number) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Flex({
+        direction: this.wide ? FlexDirection.Row : FlexDirection.Column,
+        alignItems: ItemAlign.Center,
+        justifyContent: this.wide ? FlexAlign.Start : FlexAlign.Center
+      }) {
+        if (this.wide) {
+          Row().width(3).height(18).borderRadius(2).margin({ right: 10 })
+            .backgroundColor(this.tab === index ? this.c().accent : Color.Transparent);
+        }
+        Text(label)
+          .fontSize(this.wide ? 15 : 13)
+          .minFontSize(10)
+          .maxFontSize(this.wide ? 15 : 13)
+          .fontWeight(this.tab === index ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor(this.tab === index || this.navActive(index) ? this.c().accentInk : this.c().controlMuted)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis });
+        if (!this.wide) {
+          Row().width(this.tab === index ? 18 : 0).height(3).borderRadius(2).margin({ top: 4 })
+            .backgroundColor(this.c().accent);
+        }
+      }
+      .width('100%').height('100%')
     }
-    return hdsEffect.PointLightSourceType.NONE;
+    .accessibilityText(label)
+    .accessibilitySelected(this.tab === index)
+    .hoverEffect(HoverEffect.None)
+    .backgroundColor(this.tab === index ? this.c().navFill : transparentTint(this.c().navFill))
+    .radialGradient(this.navGradient(index))
+    .border({ width: 1, color: this.tab === index ? this.c().navEdge : transparentTint(this.c().navEdge) })
+    .animation({ duration: this.navPressedIndex === index ? 90 : T.motionFast, curve: Curve.EaseOut })
+    .width(this.wide ? '100%' : 'auto')
+    .layoutWeight(this.wide ? 0 : 1)
+    .height(T.touchMin)
+    .padding({ left: this.wide ? 12 : 0, right: this.wide ? 12 : 0, top: 0, bottom: 0 })
+    .borderRadius(this.wide ? T.radiusSm : T.radiusMd)
+    .visualEffect(
+      new hdsEffect.HdsEffectBuilder()
+        .pointLight({
+          sourceType: this.navActive(index) ? hdsEffect.PointLightSourceType.SOFT : hdsEffect.PointLightSourceType.NONE,
+          illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER,
+          options: { color: this.c().accent, intensity: 0.35, height: 24, bloom: 0 }
+        })
+        .buildEffect()
+    )
+    .focusOnTouch(false)
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) this.navPressedIndex = index;
+      if ((event.type === TouchType.Up || event.type === TouchType.Cancel) && this.navPressedIndex === index) {
+        this.navPressedIndex = -1;
+      }
+    })
+    .onHover((hover: boolean) => {
+      if (hover) this.navHoverIndex = index;
+      else if (this.navHoverIndex === index) this.navHoverIndex = -1;
+    })
+    .onClick(() => {
+      this.tab = index;
+      this.page = 0;
+      this.batch = '';
+    });
   }
 
   @Builder nav() {
@@ -1648,7 +1729,7 @@ struct Index {
       Column({ space: 8 }) {
         Column({ space: 4 }) {
           Text('FlowGet').fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
-          Text(this.displayVersion).fontSize(11).fontColor(this.c().accent)
+          Text(this.displayVersion).fontSize(11).fontColor(this.c().accentInk)
             .padding({ left: 8, right: 8, top: 2, bottom: 2 })
             .backgroundColor(this.c().progress).borderRadius(999);
         }.alignItems(HorizontalAlign.Start).width('100%').padding({ left: 12, top: 12, bottom: 16 })
@@ -1660,42 +1741,7 @@ struct Index {
           );
 
         ForEach(this.labels, (label: string, index: number) => {
-          Row({ space: 10 }) {
-            Row()
-              .width(3)
-              .height(18)
-              .borderRadius(2)
-              .backgroundColor(this.tab === index ? this.c().accent : Color.Transparent);
-            Text(label)
-              .fontSize(15)
-              .fontWeight(this.tab === index ? FontWeight.Medium : FontWeight.Normal)
-              .fontColor(this.tab === index ? this.c().accent : this.c().muted)
-              .layoutWeight(1);
-          }
-          .width('100%')
-          .height(T.touchMin)
-          .padding({ left: 12, right: 12 })
-          .borderRadius(T.radiusSm)
-          .backgroundColor(this.tab === index ? this.c().progress : (this.navHoverIndex === index ? this.c().surfaceAlt : Color.Transparent))
-          .border({ width: 1, color: this.tab === index ? this.c().cardBorder : Color.Transparent })
-          .alignItems(VerticalAlign.Center)
-          .hoverEffect(HoverEffect.Highlight)
-          .visualEffect(
-            new hdsEffect.HdsEffectBuilder()
-              .pointLight({
-                sourceType: this.navLightSource(index),
-                illuminatedType: this.tab === index ? hdsEffect.PointLightIlluminatedType.BORDER : hdsEffect.PointLightIlluminatedType.NONE
-              })
-              .buildEffect()
-          )
-          .onHover((isHover: boolean) => {
-            this.navHoverIndex = isHover ? index : (this.navHoverIndex === index ? -1 : this.navHoverIndex);
-          })
-          .onClick(() => {
-            this.tab = index;
-            this.page = 0;
-            this.batch = '';
-          });
+          this.navItem(label, index);
         }, (label: string) => label)
 
         Blank()
@@ -1709,45 +1755,7 @@ struct Index {
     } else {
       Row({ space: 4 }) {
         ForEach(this.labels, (label: string, index: number) => {
-          Column({ space: 4 }) {
-            Text(label)
-              .fontSize(13)
-              .minFontSize(10)
-              .maxFontSize(13)
-              .fontWeight(this.tab === index ? FontWeight.Medium : FontWeight.Normal)
-              .fontColor(this.tab === index ? this.c().accent : this.c().muted)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis });
-            Row()
-              .width(this.tab === index ? 18 : 0)
-              .height(3)
-              .borderRadius(2)
-              .backgroundColor(this.c().accent);
-          }
-          .layoutWeight(1)
-          .height(T.touchMin)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
-          .borderRadius(T.radiusMd)
-          .backgroundColor(this.tab === index ? this.c().progress : Color.Transparent)
-          .border({ width: 1, color: this.tab === index ? this.c().cardBorder : Color.Transparent })
-          .hoverEffect(HoverEffect.Highlight)
-          .visualEffect(
-            new hdsEffect.HdsEffectBuilder()
-              .pointLight({
-                sourceType: this.navLightSource(index),
-                illuminatedType: this.tab === index ? hdsEffect.PointLightIlluminatedType.BORDER : hdsEffect.PointLightIlluminatedType.NONE
-              })
-              .buildEffect()
-          )
-          .onHover((isHover: boolean) => {
-            this.navHoverIndex = isHover ? index : (this.navHoverIndex === index ? -1 : this.navHoverIndex);
-          })
-          .onClick(() => {
-            this.tab = index;
-            this.page = 0;
-            this.batch = '';
-          });
+          this.navItem(label, index);
         }, (label: string) => label)
       }.padding({ left: 10, right: 10, top: 8, bottom: 8 + this.safeBottom() })
         .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, this.blurOptions())
@@ -1776,14 +1784,14 @@ struct Index {
           Text('FlowGet').fontSize(32).minFontSize(22).maxFontSize(32).maxLines(1)
             .fontWeight(FontWeight.Bold).fontColor(this.c().ink);
           Text(this.displayVersion).fontSize(12).minFontSize(10).maxFontSize(12).maxLines(1)
-            .fontWeight(FontWeight.Medium).fontColor(this.c().accent)
+            .fontWeight(FontWeight.Medium).fontColor(this.c().accentInk)
             .padding({ left: 9, right: 9, top: 4, bottom: 4 })
             .backgroundColor(this.c().progress).borderRadius(999);
           Blank()
           if (this.totalSpeed > 0) {
             Text(`↓ ${this.formatSpeed(this.totalSpeed)}`)
               .fontSize(12).minFontSize(10).maxFontSize(12).maxLines(1)
-              .fontWeight(FontWeight.Medium).fontColor(this.c().accent)
+              .fontWeight(FontWeight.Medium).fontColor(this.c().accentInk)
               .padding({ left: 9, right: 9, top: 4, bottom: 4 })
               .backgroundColor(this.c().progress).borderRadius(999);
           } else {
@@ -1811,7 +1819,10 @@ struct Index {
           TextArea({ placeholder: '粘贴分享文案或下载链接…', text: this.input })
             .height(112).backgroundColor(this.c().background).borderRadius(T.radiusSm)
             .fontSize(14).fontColor(this.c().ink).placeholderColor(this.c().muted)
-            .border({ width: 1, color: this.c().line })
+            .border({ width: 1, color: this.inputFocused ? this.c().accent : this.c().line })
+            .shadow({ radius: this.inputFocused ? 10 : 0, color: this.inputFocused ? this.c().focusGlow : '#00000000' })
+            .onFocus(() => { this.inputFocused = true; })
+            .onBlur(() => { this.inputFocused = false; })
             .onPaste(() => { this.pastedTextPending = true; })
             .onChange((value: string) => {
               this.inputChanged(value);
@@ -1827,7 +1838,7 @@ struct Index {
               .fontColor(this.inputCount > 0 ? this.c().accent : this.c().muted)
               .margin({ right: 8, bottom: 4 });
             ForEach(this.inputTags, (tag: string) => {
-              Text(tag).fontSize(11).fontColor(this.c().accent).maxLines(1)
+              Text(tag).fontSize(11).fontColor(this.c().accentInk).maxLines(1)
                 .padding({ left: 8, right: 8, top: 2, bottom: 2 })
                 .backgroundColor(this.c().progress).borderRadius(999)
                 .margin({ right: 6, bottom: 4 });
@@ -1928,7 +1939,7 @@ struct Index {
                       Row({ space: 6 }) {
                         Text(`全部目录 (${this.previewItems.length})`)
                           .fontSize(11).maxLines(1)
-                          .fontColor(this.previewActiveFolder === '' ? '#FFFFFF' : this.c().muted)
+                          .fontColor(this.previewActiveFolder === '' ? this.c().onSolid : this.c().muted)
                           .padding({ left: 10, right: 10, top: 5, bottom: 5 })
                           .backgroundColor(this.previewActiveFolder === '' ? this.c().accent : this.c().background)
                           .borderRadius(999).border({ width: 1, color: this.c().line })
@@ -1936,7 +1947,7 @@ struct Index {
                         ForEach(this.previewFolders, (folder: string) => {
                           Text(folder)
                             .fontSize(11).maxLines(1)
-                            .fontColor(this.previewActiveFolder === folder ? '#FFFFFF' : this.c().ink)
+                            .fontColor(this.previewActiveFolder === folder ? this.c().onSolid : this.c().ink)
                             .padding({ left: 10, right: 10, top: 5, bottom: 5 })
                             .backgroundColor(this.previewActiveFolder === folder ? this.c().accent : this.c().background)
                             .borderRadius(999).border({ width: 1, color: this.c().line })
@@ -1961,7 +1972,7 @@ struct Index {
                         Row({ space: 10 }) {
                           Stack({ alignContent: Alignment.Center }) {
                             if (this.isPreviewSelected(item.path)) {
-                              Text('✓').fontSize(12).fontWeight(FontWeight.Bold).fontColor('#FFFFFF');
+                              Text('✓').fontSize(12).fontWeight(FontWeight.Bold).fontColor(this.c().onSolid);
                             }
                           }.width(20).height(20).borderRadius(6)
                             .backgroundColor(this.isPreviewSelected(item.path) ? this.c().accent : Color.Transparent)
@@ -2015,7 +2026,7 @@ struct Index {
                 LiquidButton({
                   label: `确认下载 (${this.selectedPaths.length})`,
                   bgColor: this.c().accent,
-                  fgColor: '#FFFFFF',
+                  fgColor: this.c().onSolid,
                   rimColor: this.c().cardBorder,
                   shadowColor: this.c().accentShadow,
                   primary: true,
@@ -2101,7 +2112,7 @@ struct Index {
       Button('删除')
         .fontSize(13)
         .fontWeight(FontWeight.Medium)
-        .fontColor(Color.White)
+        .fontColor(this.c().onSolid)
         .backgroundColor(this.c().error)
         .width(76)
         .height('100%')
@@ -2139,11 +2150,11 @@ struct Index {
             } else {
               Row({ space: 6 }) {
                 if (t.albumPending) {
-                  Text('存相册中…').fontSize(11).fontColor(this.c().accent)
+                  Text('存相册中…').fontSize(11).fontColor(this.c().accentInk)
                     .padding({ left: 8, right: 8, top: 4, bottom: 4 })
                     .backgroundColor(this.c().progress).borderRadius(8);
                 } else if (t.albumError && !t.savedToAlbum) {
-                  Button('存相册').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().progress).fontColor(this.c().accent)
+                  Button('存相册').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().progress).fontColor(this.c().accentInk)
                     .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
                     .onClick(() => { this.retryAlbumForTask(t.id); });
                 }
@@ -2156,13 +2167,13 @@ struct Index {
               }
             }
           } else if (t.status === TaskState.Failed) {
-            Button('重试').fontSize(13).height(38).borderRadius(10).backgroundColor(this.c().error).fontColor(Color.White)
+            Button('重试').fontSize(13).height(38).borderRadius(10).backgroundColor(this.c().error).fontColor(this.c().onSolid)
               .lightBtn(true, this.c().cardBorder, this.c().cardShadow)
               .onClick(() => { this.retry(t.id); });
           } else if (t.status === TaskState.Pending || t.status === TaskState.Paused || t.status === TaskState.Running || t.status === TaskState.Waiting) {
             Button(t.status === TaskState.Paused ? '继续' : '暂停').fontSize(13).height(38).borderRadius(10)
               .backgroundColor(t.status === TaskState.Paused ? this.c().accent : this.c().surfaceAlt)
-              .fontColor(t.status === TaskState.Paused ? Color.White : this.c().ink)
+              .fontColor(t.status === TaskState.Paused ? this.c().onSolid : this.c().ink)
               .lightBtn(t.status === TaskState.Paused, this.c().cardBorder, this.c().accentShadow)
               .onClick(() => { this.toggle(t.id); });
           }
@@ -2217,7 +2228,7 @@ struct Index {
   @Builder fileRow(t: DownloadTask) {
     Column({ space: 10 }) {
       Row({ space: 12 }) {
-        Text(this.fileExt(t.relativePath)).fontSize(11).fontWeight(FontWeight.Bold).fontColor(this.c().accent)
+        Text(this.fileExt(t.relativePath)).fontSize(11).fontWeight(FontWeight.Bold).fontColor(this.c().accentInk)
           .width(46).height(46).textAlign(TextAlign.Center).backgroundColor(this.c().progress).borderRadius(T.radiusSm);
         Column({ space: 4 }) {
           Text(t.relativePath).fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.c().ink)
@@ -2239,7 +2250,7 @@ struct Index {
           Button('取消').fontSize(12).height(32).borderRadius(8).backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
             .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
             .onClick(() => { this.confirmDeleteId = ''; });
-          Button('确认删除').fontSize(12).height(32).borderRadius(8).backgroundColor(this.c().error).fontColor(Color.White)
+          Button('确认删除').fontSize(12).height(32).borderRadius(8).backgroundColor(this.c().error).fontColor(this.c().onSolid)
             .lightBtn(true, this.c().cardBorder, this.c().cardShadow)
             .onClick(() => { this.deleteFile(t.id); });
         }.width('100%').padding(10).backgroundColor(this.c().errorBg).borderRadius(10);
@@ -2318,7 +2329,7 @@ struct Index {
             }, (label: string) => label);
             Blank();
             if (this.stats.active > 0) {
-              Text(`↓ ${this.formatSpeed(this.totalSpeed)}`).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
+              Text(`↓ ${this.formatSpeed(this.totalSpeed)}`).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.c().accentInk)
                 .padding({ left: 8, right: 8, top: 3, bottom: 3 }).backgroundColor(this.c().progress).borderRadius(999);
             }
             Text(`${this.stats.completed}/${this.stats.total} 完成 · ${this.stats.active} 进行中 · ${this.stats.failed} 失败`)
@@ -2330,12 +2341,12 @@ struct Index {
               Row({ space: 6 }) {
                 Button('全部批次').fontSize(11).height(28).borderRadius(999)
                   .backgroundColor(this.batch === '' ? this.c().accent : this.c().background)
-                  .fontColor(this.batch === '' ? Color.White : this.c().muted)
+                  .fontColor(this.batch === '' ? this.c().onSolid : this.c().muted)
                   .onClick(() => { this.batch = ''; this.page = 0; });
                 ForEach(this.batches.slice(0, 15), (b: BatchSummary) => {
                   Button(`${b.title} (${b.stats.total})`).fontSize(11).height(28).borderRadius(999)
                     .backgroundColor(this.batch === b.id ? this.c().accent : this.c().background)
-                    .fontColor(this.batch === b.id ? Color.White : this.c().muted)
+                    .fontColor(this.batch === b.id ? this.c().onSolid : this.c().muted)
                     .onClick(() => { this.batch = b.id; this.page = 0; });
                 }, (b: BatchSummary) => b.id + ':' + b.stats.total.toString());
               }
@@ -2354,7 +2365,7 @@ struct Index {
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
             if (!this.systemDirReady) {
               Button('授权系统下载目录').fontSize(11).height(30).borderRadius(8)
-                .backgroundColor(this.c().accent).fontColor(Color.White)
+                .backgroundColor(this.c().accent).fontColor(this.c().onSolid)
                 .lightBtn(true, this.c().cardBorder, this.c().accentShadow)
                 .onClick(() => { this.requestDownloadDir(); });
             }
@@ -2700,7 +2711,7 @@ struct Index {
                 LiquidButton({
                   label: '退出',
                   bgColor: this.c().errorBg,
-                  fgColor: this.c().error,
+                  fgColor: this.c().errorInk,
                   rimColor: this.c().cardBorder,
                   shadowColor: this.c().cardShadow,
                   primary: false,
@@ -2724,7 +2735,6 @@ struct Index {
       ForEach(options, (n: number) => {
         LiquidButton({
           label: n.toString(),
-          lightSurface: !this.darkMode,
           bgColor: this.darkMode
             ? (this.maxThreads === n ? this.c().primaryBtn : this.c().background)
             : (this.maxThreads === n ? this.c().accent : this.c().threadFill),
@@ -2773,7 +2783,7 @@ struct Index {
               } else {
                 Stack({ alignContent: Alignment.Center }) {
                   Text(this.hwNickName ? this.hwNickName.substring(0, 1) : '华')
-                    .fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().accent);
+                    .fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().accentInk);
                 }.width(48).height(48).borderRadius(24)
                   .backgroundColor(this.c().progress)
                   .border({ width: 1, color: this.c().cardBorder });
@@ -2796,7 +2806,7 @@ struct Index {
               LiquidButton({
                 label: '授权获取头像与昵称',
                 bgColor: this.c().surfaceAlt,
-                fgColor: this.c().accent,
+                fgColor: this.c().accentInk,
                 rimColor: this.c().cardBorder,
                 shadowColor: this.c().cardShadow,
                 primary: false,
@@ -2812,7 +2822,7 @@ struct Index {
               LiquidButton({
                 label: '立即同步',
                 bgColor: this.c().accent,
-                fgColor: '#FFFFFF',
+                fgColor: this.c().onSolid,
                 rimColor: this.c().cardBorder,
                 shadowColor: this.c().accentShadow,
                 primary: true,
@@ -2838,7 +2848,7 @@ struct Index {
               LiquidButton({
                 label: '退出',
                 bgColor: this.c().errorBg,
-                fgColor: this.c().error,
+                fgColor: this.c().errorInk,
                 rimColor: this.c().cardBorder,
                 shadowColor: this.c().cardShadow,
                 primary: false,
@@ -2854,7 +2864,7 @@ struct Index {
             LiquidButton({
               label: '华为账号登录',
               bgColor: this.c().accent,
-              fgColor: '#FFFFFF',
+              fgColor: this.c().onSolid,
               rimColor: this.c().cardBorder,
               shadowColor: this.c().accentShadow,
               primary: true,
@@ -2909,7 +2919,7 @@ struct Index {
           Text(this.storagePath).fontSize(12).fontColor(this.c().muted);
           if (!this.systemDirReady) {
             Button('授权系统下载目录').fontSize(13).height(38).borderRadius(10)
-              .backgroundColor(this.c().accent).fontColor(Color.White)
+              .backgroundColor(this.c().accent).fontColor(this.c().onSolid)
               .lightBtn(true, this.c().cardBorder, this.c().accentShadow)
               .onClick(() => { this.requestDownloadDir(); });
           }
@@ -2946,7 +2956,7 @@ struct Index {
               LiquidButton({
                 label: '检查实况窗',
                 bgColor: this.c().accent,
-                fgColor: '#FFFFFF',
+                fgColor: this.c().onSolid,
                 rimColor: this.c().cardBorder,
                 shadowColor: this.c().accentShadow,
                 primary: true,
@@ -2990,7 +3000,7 @@ struct Index {
             Text('仅在本机保留最近 100 条记录').fontSize(12).fontColor(this.c().muted);
           }.alignItems(HorizontalAlign.Start).layoutWeight(1);
           Button('查看日志').fontSize(13).height(38).borderRadius(10)
-            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().accent)
+            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().accentInk)
             .onClick(() => { this.showErrorHistory(); });
         }.padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
           .border({ width: 1, color: this.c().cardBorder });
@@ -3092,7 +3102,7 @@ struct Index {
           LiquidButton({
             label: this.updateChecking ? '正在检查更新…' : '检查新版本',
             bgColor: this.c().surfaceAlt,
-            fgColor: this.c().accent,
+            fgColor: this.c().accentInk,
             rimColor: this.c().cardBorder,
             shadowColor: this.c().cardShadow,
             primary: false,
@@ -3139,14 +3149,14 @@ struct Index {
         Text(`登录 ${this.loginLabel}`).fontSize(15).minFontSize(11).maxFontSize(15).fontWeight(FontWeight.Bold).fontColor(this.c().ink)
           .layoutWeight(1).textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         Button('保存').fontSize(12).height(34).borderRadius(10).padding({ left: 10, right: 10 })
-          .backgroundColor(this.c().accent).fontColor(Color.White)
+          .backgroundColor(this.c().accent).fontColor(this.c().onSolid)
           .lightBtn(true, this.c().cardBorder, this.c().accentShadow)
           .onClick(() => { this.capturePlatformCookie(); });
       }.width('100%').padding({ left: 10, right: 10, top: 10 + this.safeTop(), bottom: 10 })
         .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, this.blurOptions())
         .border({ width: { bottom: 1 }, color: this.c().line });
 
-      Text(this.loginHint).fontSize(12).fontColor(this.c().accent).width('100%')
+      Text(this.loginHint).fontSize(12).fontColor(this.c().accentInk).width('100%')
         .padding({ left: 16, right: 16, top: 8, bottom: 8 }).backgroundColor(this.c().progress);
 
       Web({ src: this.loginUrl, controller: this.loginController })
@@ -3206,7 +3216,7 @@ struct Index {
               this.preview();
             }
           });
-          Button('确认').layoutWeight(1).height(44).backgroundColor(this.c().accent).fontColor(Color.White)
+          Button('确认').layoutWeight(1).height(44).backgroundColor(this.c().accent).fontColor(this.c().onSolid)
             .onClick(() => { this.confirmPlatformAuthorization(); });
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
@@ -3222,7 +3232,7 @@ struct Index {
         Scroll() {
           Text(this.announcementBody).fontSize(14).fontColor(this.c().ink).lineHeight(21).width('100%');
         }.constraintSize({ maxHeight: 320 }).width('100%');
-        Button('确认').height(44).width('100%').backgroundColor(this.c().accent).fontColor(Color.White)
+        Button('确认').height(44).width('100%').backgroundColor(this.c().accent).fontColor(this.c().onSolid)
           .onClick(() => { this.confirmAnnouncement(); });
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 440 })
         .backgroundColor(this.c().surface).borderRadius(T.radius);
@@ -3238,7 +3248,7 @@ struct Index {
         Row({ space: 8 }) {
           Text('欢迎使用 FlowGet').fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
           Text('官方交流群')
-            .fontSize(11).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
+            .fontSize(11).fontWeight(FontWeight.Medium).fontColor(this.c().accentInk)
             .padding({ left: 9, right: 9, top: 3, bottom: 3 })
             .backgroundColor(this.c().progress).borderRadius(999);
         }.width('100%');
@@ -3267,7 +3277,7 @@ struct Index {
           LiquidButton({
             label: '复制群号',
             bgColor: this.c().accent,
-            fgColor: '#FFFFFF',
+            fgColor: this.c().onSolid,
             rimColor: this.c().cardBorder,
             shadowColor: this.c().accentShadow,
             primary: true,
@@ -3307,7 +3317,7 @@ struct Index {
             Text('1140143559').fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.c().accent);
           }.alignItems(HorizontalAlign.Start).layoutWeight(1);
           Button('复制').fontSize(12).height(32).borderRadius(8)
-            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().accent)
+            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().accentInk)
             .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
             .onClick(() => { this.copyContact('1140143559', '官方交流 QQ 群'); });
         }.width('100%').padding(12).backgroundColor(this.c().background).borderRadius(T.radiusSm)
@@ -3319,7 +3329,7 @@ struct Index {
             Text('ygq8@outlook.com').fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
           }.alignItems(HorizontalAlign.Start).layoutWeight(1);
           Button('复制').fontSize(12).height(32).borderRadius(8)
-            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().accent)
+            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().accentInk)
             .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
             .onClick(() => { this.copyContact('ygq8@outlook.com', '邮箱'); });
         }.width('100%').padding(12).backgroundColor(this.c().background).borderRadius(T.radiusSm)
@@ -3331,7 +3341,7 @@ struct Index {
             Text('2710920337').fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
           }.alignItems(HorizontalAlign.Start).layoutWeight(1);
           Button('复制').fontSize(12).height(32).borderRadius(8)
-            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().accent)
+            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().accentInk)
             .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
             .onClick(() => { this.copyContact('2710920337', 'QQ'); });
         }.width('100%').padding(12).backgroundColor(this.c().background).borderRadius(T.radiusSm)
@@ -3340,7 +3350,7 @@ struct Index {
         LiquidButton({
           label: '关闭',
           bgColor: this.c().accent,
-          fgColor: '#FFFFFF',
+          fgColor: this.c().onSolid,
           rimColor: this.c().cardBorder,
           shadowColor: this.c().accentShadow,
           primary: true,
@@ -3388,7 +3398,7 @@ struct Index {
           Text('发现新版本').fontSize(18).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
           Text(this.updateLatestName)
             .fontSize(11).fontWeight(FontWeight.Medium)
-            .fontColor(this.c().accent)
+            .fontColor(this.c().accentInk)
             .padding({ left: 9, right: 9, top: 3, bottom: 3 })
             .backgroundColor(this.c().progress)
             .borderRadius(999);
@@ -3405,7 +3415,7 @@ struct Index {
         LiquidButton({
           label: '立即更新',
           bgColor: this.c().accent,
-          fgColor: '#FFFFFF',
+          fgColor: this.c().onSolid,
           rimColor: this.c().cardBorder,
           shadowColor: this.c().accentShadow,
           primary: true,
@@ -3420,7 +3430,7 @@ struct Index {
           LiquidButton({
             label: '三天内不提醒',
             bgColor: this.c().surfaceAlt,
-            fgColor: this.c().muted,
+            fgColor: this.c().controlMuted,
             rimColor: this.c().cardBorder,
             shadowColor: this.c().cardShadow,
             primary: false,
@@ -3493,7 +3503,7 @@ struct Index {
           LiquidButton({
             label: '授权并开启',
             bgColor: this.c().accent,
-            fgColor: '#FFFFFF',
+            fgColor: this.c().onSolid,
             rimColor: this.c().cardBorder,
             shadowColor: this.c().accentShadow,
             primary: true,
@@ -3552,7 +3562,7 @@ struct Index {
           LiquidButton({
             label: '同意并开启',
             bgColor: this.c().accent,
-            fgColor: '#FFFFFF',
+            fgColor: this.c().onSolid,
             rimColor: this.c().cardBorder,
             shadowColor: this.c().accentShadow,
             primary: true,
@@ -3587,7 +3597,7 @@ struct Index {
         Row({ space: 8 }) {
           Text(`共 ${this.clipCount} 个链接`).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.c().accent);
           ForEach(this.clipTags, (tag: string) => {
-            Text(tag).fontSize(11).fontColor(this.c().accent)
+            Text(tag).fontSize(11).fontColor(this.c().accentInk)
               .padding({ left: 8, right: 8, top: 2, bottom: 2 })
               .backgroundColor(this.c().progress).borderRadius(999);
           }, (tag: string) => tag)
@@ -3612,7 +3622,7 @@ struct Index {
           LiquidButton({
             label: '立即解析下载',
             bgColor: this.c().accent,
-            fgColor: '#FFFFFF',
+            fgColor: this.c().onSolid,
             rimColor: this.c().cardBorder,
             shadowColor: this.c().accentShadow,
             primary: true,
@@ -3687,7 +3697,7 @@ struct Index {
               });
           }
           Button(this.errorHistory ? '关闭' : '知道了').fontSize(14).height(42).layoutWeight(1)
-            .borderRadius(T.radiusSm).backgroundColor(this.c().accent).fontColor(Color.White)
+            .borderRadius(T.radiusSm).backgroundColor(this.c().accent).fontColor(this.c().onSolid)
             .onClick(() => { this.closeErrors(); });
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(20).width('90%').constraintSize({ maxWidth: 440 })
@@ -3731,7 +3741,7 @@ struct Index {
           LiquidButton({
             label: '确认授权并登录',
             bgColor: this.c().accent,
-            fgColor: '#FFFFFF',
+            fgColor: this.c().onSolid,
             rimColor: this.c().cardBorder,
             shadowColor: this.c().accentShadow,
             primary: true,
@@ -3767,9 +3777,9 @@ struct Index {
       if (this.notice) {
         Row({ space: 8 }) {
           Text(this.notice).fontSize(13)
-            .fontColor(this.noticeError ? this.c().error : this.c().accent).layoutWeight(1)
+            .fontColor(this.noticeError ? this.c().errorInk : this.c().accentInk).layoutWeight(1)
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
-          Text('关闭').fontSize(12).fontColor(this.c().muted).padding({ left: 8, top: 4, bottom: 4 })
+          Text('关闭').fontSize(12).fontColor(this.c().controlMuted).padding({ left: 8, top: 4, bottom: 4 })
             .onClick(() => { this.notice = ''; });
         }.width('100%').padding({ left: 16, right: 16, top: 10, bottom: 10 })
           .backgroundColor(this.noticeError ? this.c().errorBg : this.c().progress)
@@ -3823,16 +3833,29 @@ struct Index {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      // 沉浸式底色与顶部克制漫射光感层（延伸至状态栏与导航条）
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor(this.c().background)
-        .linearGradient({
-          angle: 180,
-          colors: [[this.c().glowTop, 0.0], [this.c().glowMid, 0.22], [this.c().background, 0.55]]
-        })
-        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+      // 两处光源只覆盖窗口顶部。透明端与底色衔接，避免混合不同透明度时出现横向亮带。
+      Stack({ alignContent: Alignment.TopStart }) {
+        Column()
+          .width('100%').height('100%')
+          .radialGradient({
+            center: [this.wide ? '25%' : '16%', 0],
+            radius: this.wide ? 340 : 260,
+            colors: [[this.c().skyGlow, 0], [this.c().background, 1]]
+          })
+          .scale({ x: this.wide ? 1.75 : 1.1, y: 1, centerX: this.wide ? '25%' : '16%', centerY: 0 })
+        Column()
+          .width('100%').height('100%')
+          .radialGradient({
+            center: ['94%', 0],
+            radius: this.wide ? 280 : 190,
+            colors: [[this.c().sideGlow, 0], [transparentTint(this.c().sideGlow), 1]]
+          })
+          .scale({ x: this.wide ? 1.9 : 1.2, y: 1, centerX: '94%', centerY: 0 })
+      }
+      .width('100%').height(this.wide ? 340 : 260)
+      .clip(true)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
+      .hitTestBehavior(HitTestMode.None)
       if (this.updateRequired) {
         this.requiredUpdatePage();
       } else {
@@ -3841,7 +3864,13 @@ struct Index {
         this.body();
         if (!this.wide) { this.nav(); }
       }.width('100%').height('100%')
-        .onAreaChange((oldArea: Area, newArea: Area) => { this.wide = Number(newArea.width) >= 720; })
+        .onAreaChange((_oldArea: Area, newArea: Area) => {
+          const wide = Number(newArea.width) >= 720;
+          if (this.wide !== wide) {
+            this.resetNavLight();
+            this.wide = wide;
+          }
+        })
       if (this.dyActive) { this.douyinProbe(); }
       if (this.clipOpen) { this.clipModal(); }
       if (this.clipPermOpen) { this.clipPermModal(); }
