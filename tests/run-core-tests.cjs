@@ -383,6 +383,73 @@ async function main(){
     assert.equal(VP.kuaishouResult(html,'ks1','highest').video,'https://v1.kwimgs.com/1080.mp4');
     assert.equal(VP.kuaishouResult(html,'ks1','720p').video,'https://v1.kwimgs.com/540.mp4');
     assert.equal(VP.kuaishouResult(html,'ks1','highest').height,1080);
+    const html2='window.INIT_STATE = {"p1":{"photo":{"photoId":"ks2","caption":"测试2","mainMvUrls":[{"url":"https://v1.kwimgs.com/orig.mp4"}],"manifestH265":{"adaptationSet":[{"representation":[{"url":"https://v1.kwimgs.com/hevc1080.mp4","width":1080,"height":1920,"fileSize":32000000}]}]}}}}';
+    const r2=VP.kuaishouResult(html2,'ks2','highest');
+    assert.equal(r2.streams.length,2);
+    assert.equal(r2.video,'https://v1.kwimgs.com/hevc1080.mp4');
+  });
+  await test('Bilibili DASH selector picks highest/capped quality and prefers H.264/HEVC',()=>{
+    const BQ=require(path.join(tmp,'out/core/BiliQuality'));
+    const mk=(id,bw,cc,url)=>Object.assign(new BQ.BiliDashTrack(),{id,bandwidth:bw,codecid:cc,url});
+    const tracks=[
+      mk(120,9000000,12,'https://xy.bilivideo.com/4k.m4s'),
+      mk(80,3000000,13,'https://xy.bilivideo.com/1080av1.m4s'),
+      mk(80,2800000,7,'https://xy.bilivideo.com/1080h264.m4s'),
+      mk(64,1500000,7,'https://xy.bilivideo.com/720.m4s')
+    ];
+    assert.equal(BQ.pickBiliDashVideo(tracks,'highest').id,120);
+    assert.equal(BQ.pickBiliDashVideo(tracks,'1080p').codecid,7);
+    assert.equal(BQ.pickBiliDashVideo(tracks,'720p').id,64);
+    assert.equal(BQ.pickBiliDashVideo(tracks,'360p').id,64);
+    const audios=[mk(30216,64000,0,'https://xy.bilivideo.com/a64.m4s'),mk(30280,192000,0,'https://xy.bilivideo.com/a192.m4s')];
+    assert.equal(BQ.pickBiliDashAudio(audios).id,30280);
+  });
+  await test('Fmp4Muxer merges video and audio fMP4 tracks into valid two-track MP4',()=>{
+    const MX=require(path.join(tmp,'out/core/Fmp4Muxer'));
+    const box=(type,body)=>{
+      const b=new Uint8Array(8+body.length);
+      const dv=new DataView(b.buffer);
+      dv.setUint32(0,b.length);
+      for(let i=0;i<4;i++) b[4+i]=type.charCodeAt(i);
+      b.set(body,8);
+      return b;
+    };
+    const cat=(...arrs)=>{const n=arrs.reduce((s,a)=>s+a.length,0);const o=new Uint8Array(n);let p=0;for(const a of arrs){o.set(a,p);p+=a.length;}return o;};
+    const mkTrack=(payloadByte)=>{
+      const mvhd=new Uint8Array(100); new DataView(mvhd.buffer).setUint32(96,2);
+      const tkhd=new Uint8Array(84); new DataView(tkhd.buffer).setUint32(12,1);
+      const trex=new Uint8Array(24); new DataView(trex.buffer).setUint32(4,1);
+      const moov=box('moov',cat(box('mvhd',mvhd),box('trak',box('tkhd',tkhd)),box('mvex',box('trex',trex))));
+      const mfhd=new Uint8Array(8); new DataView(mfhd.buffer).setUint32(4,1);
+      const tfhd=new Uint8Array(8); new DataView(tfhd.buffer).setUint32(4,1);
+      const moof=box('moof',cat(box('mfhd',mfhd),box('traf',box('tfhd',tfhd))));
+      const mdat=box('mdat',new Uint8Array([payloadByte,payloadByte,payloadByte,payloadByte]));
+      return cat(box('ftyp',new Uint8Array(12)),moov,moof,mdat);
+    };
+    const memSrc=(buf)=>({size:buf.length,read:(off,len)=>buf.subarray(off,off+len)});
+    const chunks=[];
+    MX.muxFmp4(memSrc(mkTrack(0xAA)),memSrc(mkTrack(0xBB)),{write:(c)=>chunks.push(new Uint8Array(c))});
+    const out=cat(...chunks);
+    const MF2=require(path.join(tmp,'out/core/MediaFormat'));
+    assert.deepEqual(MF2.identifyMedia(out.subarray(0,32)),new MF2.MediaFormat('video','mp4',false));
+    const dv=new DataView(out.buffer);
+    let pos=0, moovCount=0, moofCount=0, mdatCount=0, audioTrackFound=false;
+    while(pos+8<=out.length){
+      const sz=dv.getUint32(pos);
+      const t=String.fromCharCode(out[pos+4],out[pos+5],out[pos+6],out[pos+7]);
+      if(t==='moov') moovCount++;
+      if(t==='moof'){
+        moofCount++;
+        // Check second moof has track_ID === 2 in tfhd
+        if(moofCount===2 && dv.getUint32(pos+8+16+8+12)===2) audioTrackFound=true;
+      }
+      if(t==='mdat') mdatCount++;
+      pos+=sz;
+    }
+    assert.equal(moovCount,1);
+    assert.equal(moofCount,2);
+    assert.equal(mdatCount,2);
+    assert.equal(audioTrackFound,true);
   });
   console.log('TOTAL '+count+' passed');
 }

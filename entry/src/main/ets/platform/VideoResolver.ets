@@ -683,21 +683,58 @@ async function resolveKuaishou(input: LinkInput): Promise<TransferSpec[]> {
   const parsed = kuaishouResult(html, id, preferredVideoQuality);
   const base = safeTitle(parsed.caption, 'kuaishou_' + id);
   const out: TransferSpec[] = [];
-  if (parsed.video) {
-    const cleanUrl = normalizeMediaUrl(parsed.video);
-    let size = -1;
-    const session = rcp.createSession();
+  const rawCandidates: DouyinStream[] = parsed.streams.length > 0
+    ? parsed.streams.slice(0, 8)
+    : (parsed.video ? [{ url: parsed.video, height: parsed.height, size: 0 }] : []);
+  if (rawCandidates.length > 0) {
+    const session = rcp.createSession({
+      requestConfiguration: {
+        transfer: { autoRedirect: true, timeout: { connectMs: 4000, transferMs: 5000 } }
+      }
+    });
+    const verified: DouyinStream[] = [];
     try {
       const headHeaders: rcp.RequestHeaders = { 'user-agent': DOUYIN_UA_MEDIA, 'referer': KUAISHOU_REFERER };
-      const reply = await session.fetch(new rcp.Request(cleanUrl, 'HEAD', headHeaders));
-      const rawSize = headerValue(reply.headers, 'content-length');
-      const n = Number(rawSize);
-      if (reply.statusCode >= 200 && reply.statusCode < 300 && rawSize && Number.isSafeInteger(n) && n > 0) size = n;
-    } catch (_) { size = -1; }
-    finally { session.close(); }
-    const spec = resolvedSpec(input, cleanUrl, 'kuaishou', base + '.mp4', size, 'kuaishou:' + id);
-    if (parsed.height > 0) spec.qualityLabel = parsed.height.toString() + 'P';
-    out.push(spec);
+      const rangeHeaders: rcp.RequestHeaders = { 'range': 'bytes=0-1', 'user-agent': DOUYIN_UA_MEDIA, 'referer': KUAISHOU_REFERER };
+      const probes = rawCandidates.map(async (cand: DouyinStream): Promise<DouyinStream | undefined> => {
+        const cleanUrl = normalizeMediaUrl(cand.url);
+        if (!mediaHostAllowed(cleanUrl, MediaSite.Kuaishou)) return undefined;
+        try {
+          const reply = await session.fetch(new rcp.Request(cleanUrl, 'HEAD', headHeaders));
+          let rawSize = headerValue(reply.headers, 'content-length');
+          let n = Number(rawSize);
+          if (!(reply.statusCode >= 200 && reply.statusCode < 300 && rawSize && Number.isSafeInteger(n) && n > 1024)) {
+            const r2 = await session.fetch(new rcp.Request(cleanUrl, 'GET', rangeHeaders));
+            if (r2.statusCode >= 200 && r2.statusCode < 300) {
+              const range = /\/([0-9]+)\s*$/.exec(headerValue(r2.headers, 'content-range'));
+              rawSize = range ? range[1] : headerValue(r2.headers, 'content-length');
+              n = Number(rawSize);
+            }
+          }
+          if (rawSize && Number.isSafeInteger(n) && n > 1024) {
+            return { url: cleanUrl, height: cand.height, size: n };
+          }
+        } catch (_) {}
+        return undefined;
+      });
+      for (const item of await Promise.all(probes)) {
+        if (item) verified.push(item);
+      }
+    } finally {
+      session.close();
+    }
+    if (verified.length > 0) {
+      verified.sort((a: DouyinStream, b: DouyinStream) => streamOrder(a, b, preferredVideoQuality));
+      const best = verified[0];
+      const spec = resolvedSpec(input, best.url, 'kuaishou', base + '.mp4', best.size, 'kuaishou:' + id);
+      spec.qualityLabel = best.height > 0 ? (best.height.toString() + 'P') : '原画';
+      out.push(spec);
+    } else if (parsed.video) {
+      const cleanUrl = normalizeMediaUrl(parsed.video);
+      const spec = resolvedSpec(input, cleanUrl, 'kuaishou', base + '.mp4', -1, 'kuaishou:' + id);
+      spec.qualityLabel = parsed.height > 0 ? (parsed.height.toString() + 'P') : '原画';
+      out.push(spec);
+    }
   }
   if (parsed.images.length > 0) {
     let n = 0;

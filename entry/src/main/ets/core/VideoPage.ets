@@ -69,6 +69,7 @@ export function inlineObject(html: string, marker: string): string {
 class AddressEntry { url: string = ''; src: string = ''; }
 class KRep {
   url: string = '';
+  backupUrl?: string[];
   width?: number;
   height?: number;
   fileSize?: number;
@@ -85,6 +86,7 @@ class KPhoto {
   caption: string = '';
   mainMvUrls: AddressEntry[] = [];
   manifest?: KManifest;
+  manifestH265?: KManifest;
   ext_params: KExtParams | undefined = undefined;
 }
 class KNode { photo: KPhoto | undefined = undefined; }
@@ -103,6 +105,7 @@ export class KuaishouParsed {
   caption: string = '';
   video: string = '';
   height: number = 0;
+  streams: DouyinStream[] = [];
   images: string[] = [];
 }
 
@@ -152,25 +155,46 @@ export function kuaishouResult(html: string, id: string, preference: string = 'h
   if (!photo) return out;
   out.caption = typeof photo.caption === 'string' ? photo.caption : '';
   const candidates: DouyinStream[] = [];
-  const adaptSets = photo.manifest?.adaptationSet;
-  if (Array.isArray(adaptSets)) {
+  const seen = new Set<string>();
+  const addCand = (rawUrl: string | undefined, height: number, size: number): void => {
+    if (!rawUrl || typeof rawUrl !== 'string') return;
+    if (!mediaHostAllowed(rawUrl, MediaSite.Kuaishou) || seen.has(rawUrl)) return;
+    seen.add(rawUrl);
+    const s = new DouyinStream();
+    s.url = rawUrl;
+    s.height = height;
+    s.size = size;
+    candidates.push(s);
+  };
+  const collectManifest = (manifest: KManifest | undefined): void => {
+    const adaptSets = manifest?.adaptationSet;
+    if (!Array.isArray(adaptSets)) return;
     for (const aset of adaptSets) {
       const reps = aset?.representation;
       if (!Array.isArray(reps)) continue;
       for (const rep of reps) {
-        if (!rep || typeof rep.url !== 'string' || !mediaHostAllowed(rep.url, MediaSite.Kuaishou)) continue;
+        if (!rep) continue;
         const w = Number(rep.width || 0);
         const h = Number(rep.height || 0);
-        const s = new DouyinStream();
-        s.url = rep.url;
-        s.height = (w > 0 && h > 0) ? Math.min(w, h) : (h || w || 0);
-        s.size = Number(rep.fileSize || rep.maxBitrate || rep.avgBitrate || 0);
-        candidates.push(s);
+        const shortSide = (w > 0 && h > 0) ? Math.min(w, h) : (h || w || 0);
+        const sz = Number(rep.fileSize || rep.maxBitrate || rep.avgBitrate || 0);
+        addCand(rep.url, shortSide, sz);
+        if (Array.isArray(rep.backupUrl) && rep.backupUrl.length > 0) {
+          addCand(rep.backupUrl[0], shortSide, sz);
+        }
       }
+    }
+  };
+  collectManifest(photo.manifest);
+  collectManifest(photo.manifestH265);
+  if (Array.isArray(photo.mainMvUrls)) {
+    for (const entry of photo.mainMvUrls) {
+      if (entry) addCand(entry.url || entry.src, 0, 0);
     }
   }
   if (candidates.length > 0) {
     candidates.sort((a: DouyinStream, b: DouyinStream) => streamOrder(a, b, preference));
+    out.streams = candidates;
     out.video = candidates[0].url;
     out.height = candidates[0].height;
   } else {

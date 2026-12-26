@@ -1,9 +1,18 @@
 import { PlatformAuthError } from '../core/PlatformAuth';
 import { http } from '@kit.NetworkKit';
+import { rcp } from '@kit.RemoteCommunicationKit';
 import { TransferSpec } from '../core/Models';
 import { LinkInput } from '../core/ShareText';
 import { resolvedSpec } from '../providers/Provider';
-import { biliMediaUrl, biliPart, biliQn, biliQualityLabel } from '../core/BiliQuality';
+import {
+  BiliDashTrack,
+  biliMediaUrl,
+  biliPart,
+  biliQn,
+  biliQualityLabel,
+  pickBiliDashAudio,
+  pickBiliDashVideo
+} from '../core/BiliQuality';
 import { getAccountCookie, UA_DESKTOP_CHROME } from './AccountStore';
 
 // Independent implementation using the public Web metadata and playback interfaces.
@@ -25,10 +34,24 @@ class StreamFile {
   url: string = '';
   size: number = -1;
 }
+class DashItem {
+  id: number = 0;
+  baseUrl?: string;
+  base_url?: string;
+  backupUrl?: string[];
+  backup_url?: string[];
+  bandwidth: number = 0;
+  codecid: number = 0;
+}
+class DashInfo {
+  video?: DashItem[];
+  audio?: DashItem[];
+}
 class StreamInfo {
   quality: number = 0;
   format: string = '';
   durl: StreamFile[] = [];
+  dash?: DashInfo;
 }
 class StreamReply {
   code: number = -1;
@@ -86,6 +109,69 @@ export async function refreshBiliStream(identity: string, preference: string): P
   return await biliStream(new LinkInput(), pair[1], pair[2], preference);
 }
 
+function toDashTracks(items: DashItem[] | undefined): BiliDashTrack[] {
+  const out: BiliDashTrack[] = [];
+  if (!Array.isArray(items)) return out;
+  for (const item of items) {
+    if (!item) continue;
+    const candidates: string[] = [];
+    if (item.baseUrl) candidates.push(item.baseUrl);
+    if (item.base_url) candidates.push(item.base_url);
+    const backups = item.backupUrl || item.backup_url;
+    if (Array.isArray(backups)) {
+      for (const b of backups) if (b) candidates.push(b);
+    }
+    let chosen = '';
+    for (const u of candidates) {
+      if (biliMediaUrl(u)) { chosen = u; break; }
+    }
+    if (!chosen) continue;
+    const t = new BiliDashTrack();
+    t.id = Number(item.id || 0);
+    t.url = chosen;
+    t.bandwidth = Number(item.bandwidth || 0);
+    t.codecid = Number(item.codecid || 0);
+    out.push(t);
+  }
+  return out;
+}
+
+async function probeBiliSize(url: string): Promise<number> {
+  const session = rcp.createSession({
+    requestConfiguration: {
+      transfer: { autoRedirect: true, timeout: { connectMs: 4000, transferMs: 5000 } }
+    }
+  });
+  try {
+    const h = biliHeaders();
+    const reqHeaders: rcp.RequestHeaders = { 'Range': 'bytes=0-1', 'Referer': h['Referer'], 'User-Agent': h['User-Agent'] };
+    const ck = getAccountCookie('bilibili');
+    if (ck) reqHeaders['Cookie'] = ck;
+    const reply = await session.fetch(new rcp.Request(url, 'GET', reqHeaders));
+    if (reply.statusCode < 200 || reply.statusCode >= 300) return -1;
+    const cr = reply.headers ? (reply.headers['content-range'] || reply.headers['Content-Range']) : undefined;
+    const rawCr = Array.isArray(cr) ? String(cr[0] || '') : String(cr || '');
+    const m = /\/([0-9]+)\s*$/.exec(rawCr);
+    const rawLen = m ? m[1] : String((reply.headers && (reply.headers['content-length'] || reply.headers['Content-Length'])) || '');
+    const n = Number(rawLen);
+    return rawLen && Number.isSafeInteger(n) && n > 1024 ? n : -1;
+  } catch (_) {
+    return -1;
+  } finally {
+    session.close();
+  }
+}
+
+async function fetchBiliDash(query: string): Promise<StreamReply | undefined> {
+  try {
+    const reply = JSON.parse(await fetchText('https://api.bilibili.com/x/player/playurl?' + query)) as StreamReply;
+    if (reply.code === 0 && reply.data && reply.data.dash) return reply;
+  } catch (e) {
+    if (e instanceof PlatformAuthError) throw e;
+  }
+  return undefined;
+}
+
 async function fetchBiliSingle(query: string): Promise<StreamReply | undefined> {
   try {
     const reply = JSON.parse(await fetchText('https://api.bilibili.com/x/player/playurl?' + query)) as StreamReply;
@@ -101,33 +187,50 @@ async function fetchBiliSingle(query: string): Promise<StreamReply | undefined> 
 
 async function biliStream(input: LinkInput, bvid: string, cid: string, preference: string): Promise<TransferSpec> {
   const qn = biliQn(preference).toString();
-  const base = 'bvid=' + bvid + '&cid=' + cid + '&qn=' + qn + '&fnver=0&fnval=1&fourk=1';
-  // 同时请求 pc 单流与 html5 高画质单流（未登录/部分视频 html5+high_quality=1 可达 720P/1080P，而普通 fnval=1 常被压到 360P/480P）
-  const results = await Promise.all([
-    fetchBiliSingle(base + '&platform=html5&high_quality=1'),
-    fetchBiliSingle(base)
+  const dashQuery = 'bvid=' + bvid + '&cid=' + cid + '&qn=' + qn + '&fnver=0&fnval=4048&fourk=1&try_look=1';
+  const singleBase = 'bvid=' + bvid + '&cid=' + cid + '&qn=' + qn + '&fnver=0&fnval=1&fourk=1';
+  const settled = await Promise.all([
+    fetchBiliDash(dashQuery),
+    fetchBiliSingle(singleBase + '&platform=html5&high_quality=1'),
+    fetchBiliSingle(singleBase)
   ]);
-  let reply: StreamReply | undefined = undefined;
-  for (const cand of results) {
+  const dashReply = settled[0];
+  let singleReply: StreamReply | undefined = undefined;
+  for (let i = 1; i < settled.length; i++) {
+    const cand = settled[i];
     if (!cand) continue;
-    if (!reply) {
-      reply = cand;
+    if (!singleReply) {
+      singleReply = cand;
     } else {
       const candSize = cand.data.durl[0]?.size || 0;
-      const curSize = reply.data.durl[0]?.size || 0;
-      if (cand.data.quality > reply.data.quality || (cand.data.quality === reply.data.quality && candSize > curSize)) {
-        reply = cand;
+      const curSize = singleReply.data.durl[0]?.size || 0;
+      if (cand.data.quality > singleReply.data.quality || (cand.data.quality === singleReply.data.quality && candSize > curSize)) {
+        singleReply = cand;
       }
     }
   }
-  if (!reply) {
-    throw new Error('B 站未提供可下载的完整单文件，暂不合并分离流');
+
+  const dashVideo = dashReply?.data?.dash ? pickBiliDashVideo(toDashTracks(dashReply.data.dash.video), preference) : undefined;
+  const dashAudio = dashReply?.data?.dash ? pickBiliDashAudio(toDashTracks(dashReply.data.dash.audio)) : undefined;
+  const singleQn = singleReply ? singleReply.data.quality : 0;
+
+  // 若 DASH 音视频双轨可用且画质高于单文件流（如 1080P / 1080P+ / 1080P60 / 4K / 8K），优先使用 DASH 并下载完成后无损混流为 MP4
+  if (dashVideo && dashAudio && (!singleReply || dashVideo.id > singleQn)) {
+    const vSize = await probeBiliSize(dashVideo.url);
+    const spec = resolvedSpec(input, dashVideo.url, 'bilibili', bvid + '-' + cid + '.mp4', vSize, bvid + ':' + cid);
+    spec.audioUrl = dashAudio.url;
+    spec.qualityLabel = biliQualityLabel(dashVideo.id) || '原画';
+    return spec;
   }
-  const file = reply.data.durl[0];
-  const ext = /mp4/i.test(reply.data.format) ? 'mp4' : (/flv/i.test(reply.data.format) ? 'flv' : '');
+
+  if (!singleReply) {
+    throw new Error('B 站未提供可下载的视频流，请稍后重试或登录 B 站账号');
+  }
+  const file = singleReply.data.durl[0];
+  const ext = /mp4/i.test(singleReply.data.format) ? 'mp4' : (/flv/i.test(singleReply.data.format) ? 'flv' : '');
   if (!ext) throw new Error('未知视频容器');
   const size = Number.isSafeInteger(file.size) && file.size > 0 ? file.size : -1;
   const spec = resolvedSpec(input, file.url, 'bilibili', bvid + '-' + cid + '.' + ext, size, bvid + ':' + cid);
-  spec.qualityLabel = biliQualityLabel(reply.data.quality);
+  spec.qualityLabel = biliQualityLabel(singleReply.data.quality);
   return spec;
 }

@@ -1,4 +1,5 @@
 import { refreshBiliStream } from '../platform/BilibiliResolver';
+import { muxDashAudioIntoVideo } from '../platform/DashMuxer';
 import { SpeedWindow } from '../core/TransferSpeed';
 import { markShareQueued, canUseQuarkTemp, quarkLease, releaseQuark, restoreShareForRetry } from '../platform/QuarkResolver';
 import { common } from '@kit.AbilityKit';
@@ -359,6 +360,7 @@ export class DownloadService {
         t.qualityLabel = spec.qualityLabel;
         t.fileId = spec.fileId;
         t.sourceUrl = spec.url;
+        t.audioUrl = spec.audioUrl;
         t.relativePath = spec.path;
         t.sourcePath = spec.sourcePath;
         t.expectedBytes = spec.size;
@@ -434,7 +436,12 @@ export class DownloadService {
           if (p.status === TaskState.Completed) {
             try {
               const sourceRoot = this.files.root();
-              const n = await this.files.finish(t.id, t.relativePath, t.expectedBytes >= 0 ? t.expectedBytes : p.total);
+              let finalExpected = t.expectedBytes >= 0 ? t.expectedBytes : p.total;
+              if (t.audioUrl) {
+                finalExpected = await muxDashAudioIntoVideo(this.files.temp(t.id), t.audioUrl, t.provider);
+                t.expectedBytes = finalExpected;
+              }
+              const n = await this.files.finish(t.id, t.relativePath, finalExpected);
               t.received = n;
               t.total = n;
               if (this.autoSaveAlbum && this.album) {
@@ -445,14 +452,17 @@ export class DownloadService {
               }
               if (t.provider === 'quark-guest' || t.provider === 'uc-guest') releaseQuark(t.fileId, t.id, this.tasks.some((other: DownloadTask) => other.id !== t.id && other.fileId === t.fileId));
               t.sourceUrl = '';
+              t.audioUrl = '';
               t.fileId = '';
               await this.save(t);
               await this.recordHistory(t, 'completed', n);
               this.live.notifyFileCompleted(t.relativePath, n);
             } catch (e) {
               appLog.report(Issue.Save, e as Object);
-              t.status = TaskState.Unknown;
-              t.error = '下载结束但文件保存未确认，请检查存储；不会覆盖已有文件';
+              t.status = t.audioUrl ? TaskState.Failed : TaskState.Unknown;
+              t.error = t.audioUrl
+                ? ('音视频合并失败：' + ((e as Error).message || '请重试'))
+                : '下载结束但文件保存未确认，请检查存储；不会覆盖已有文件';
               await this.save(t);
               continue;
             }
@@ -607,6 +617,7 @@ export class DownloadService {
       await this.files.clearTemp(t.id);
       if (refreshed) {
         t.sourceUrl = refreshed.url;
+        t.audioUrl = refreshed.audioUrl;
         t.expectedBytes = refreshed.size;
         t.qualityLabel = refreshed.qualityLabel;
       }

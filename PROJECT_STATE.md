@@ -5,11 +5,13 @@
 - **抖音**（`DouyinWeb.ets`、`VideoResolver.ets`、`RangeEngine.ets`、`AgentEngine.ets`）：
   - `probeDouyinPlay` 的 `PLAY_RATIOS` 首位新增 `default`（原视频档），在「最高清晰度（默认）」下并发探测 `default / 1080p / 720p / 540p / 360p` 并取实测字节最大的一路（实测 `ratio=default` 可返回未二次压缩的原画高码率流，而 `ratio=1080p` 为二压小体积流）；选择固定上限档位（如 `1080p/720p`）时仍严格遵循上限并向下降级；命中 `default` 时标注 `原画`。
   - `DOUYIN_READY_JS` 在桌面页仅拿到单路预览流时额外等待最多 `3.2s`；`DOUYIN_EXTRACT_JS` 为每个 `bit_rate` 档位保留最多 2 个镜像地址；`resolveDouyin` 复用共享 `rcp.Session` 并发探测最多 10 路流，对 `-web.douyinvod.com` 使用桌面 UA 并在 403/401 时切换 UA 重试，下载引擎同步对齐桌面 UA。
-- **B 站**（`BilibiliResolver.ets`、`BiliQuality.ets`）：并发请求 `fnval=1&fourk=1&platform=html5&high_quality=1` 与 `fnval=1&fourk=1`，优先取单文件 `quality` 更高、体积更大的流（未登录/部分视频 `html5+high_quality=1` 可达 720P/1080P，避免普通 `fnval=1` 被压到 360P/480P）。注：B 站 1080P+/4K 的 DASH 分离流（`fnval=16`）仍需音视频混流器，本版暂不合并分离流。
+- **B 站原画（DASH 双轨无损混流）**（`Fmp4Muxer.ets`、`DashMuxer.ets`、`BiliQuality.ets`、`BilibiliResolver.ets`、`DownloadService.ets`、`Models.ets`）：
+  - 新增纯 ArkTS 流式 ISO BMFF fMP4 混流器 `Fmp4Muxer.ets`（256 KiB 分块流式写出、无需 C++/NDK、零重编码、不整文件载入内存）及平台层 `DashMuxer.ets`。
+  - `BilibiliResolver.ets` 并发请求 `fnval=4048&fourk=1&try_look=1`（DASH）与 `fnval=1&fourk=1&platform=html5&high_quality=1`（单文件），当 DASH 提供更高清晰度（如 `1080P / 1080P+ / 1080P 60帧 / 4K / HDR / 杜比视界 / 8K`）时优先选择 DASH 视频轨（同档优先 H.264/HEVC 兼容性）与最高码率伴音轨，视频主轨下载完成后自动拉取伴音并无损混流为标准 `.mp4`，并支持失败重试刷新 `audioUrl`。
 - **小红书**（`XhsResolver.ets`）：由盲取 `group[0]` 改为汇总 `h265/h264/av1/h266` 全部流的宽高与字节大小/码率，按 `streamOrder` 选择最高清晰度或按偏好向下逐级降级，并回填真实 `size` 与 `qualityLabel`。
 - **微博**（`WeiboResolver.ets`）：补全 `page_info.media_info.playback_list` 与 `mp4_1080p_mp4` 解析，`resolveWeiboFid` 按分辨率标签（4K/2K/1080P/720P/480P/360P）与 `streamOrder` 选流，不再盲取 `urls` 首个键。
-- **快手**（`VideoPage.ets`、`VideoResolver.ets`）：优先解析 `photo.manifest.adaptationSet[].representation[]` 多码率清单并按 `streamOrder` 选流，缺失时回退 `mainMvUrls`。
-- **验证**：核心纯逻辑测试 **56 / 56 通过**（`node tests/run-core-tests.cjs`）；本地 Hvigor Debug `assembleHap` 全量构建通过（43.5s，0 errors）；已通过 `hdc install -r` 安装并拉起至真机（`59GYD26318200361`）。待真机实测各平台具体高码率视频样本的文件大小与画质标签。
+- **快手原画**（`VideoPage.ets`、`VideoResolver.ets`）：同时采集 `photo.manifest`、`photo.manifestH265`（含 `backupUrl`）与 `photo.mainMvUrls` 全部候选，复用共享 `rcp.Session` 并发 `HEAD` / `Range:0-1` 探测真实字节大小并按 `streamOrder` 选出最大原画/偏好档位，标注 `原画` 或实际分辨率。
+- **验证**：核心纯逻辑测试 **58 / 58 通过**（含 `Fmp4Muxer`、`pickBiliDashVideo/Audio` 与快手 `manifestH265` 回归）；本地 Hvigor Debug `assembleHap` 全量构建通过（12.3s，0 errors）；已通过 `hdc install -r` 覆盖安装并拉起至真机（`59GYD26318200361`）。待真机实测 B 站 DASH 1080P+/4K 混流后在系统相册与播放器中的音画同步播放，以及快手原画实测体积。
 
 ## 2026-12-26 授权提示与允许重复下载
 

@@ -6,6 +6,7 @@ export class DownloadTask {
   qualityLabel: string = '';
   fileId: string = '';
   sourceUrl: string = '';
+  audioUrl: string = '';
   relativePath: string = '';
   sourcePath: string = '';
   expectedBytes: number = -1;
@@ -29,6 +30,7 @@ export class TransferSpec {
   sourcePath: string = '';
   fileId: string = '';
   url: string = '';
+  audioUrl: string = '';
   path: string = '';
   size: number = -1;
   provider: string = 'direct';
