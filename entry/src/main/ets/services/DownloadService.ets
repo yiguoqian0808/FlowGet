@@ -187,9 +187,10 @@ export class DownloadService {
     const t = this.tasks.find((item: DownloadTask): boolean => item.id === id);
     if (!t || t.status !== TaskState.Completed || t.savedToAlbum || !this.album) return false;
     if (!await this.album.requestPermission()) return false;
-    const ino = await this.files.fileInode(t.relativePath);
-    if (!ino) return false;
-    t.albumSourceIno = ino;
+    if (!await this.files.findByInode(t.relativePath, t.albumSourceIno, t.total)) {
+      throw new Error('无法核实原下载文件，已停止导入');
+    }
+    if (t.albumPending || t.savedToAlbum || !this.tasks.includes(t)) return false;
     t.albumError = '';
     t.albumPending = true;
     this.albumFailedThisRun.delete(id);
@@ -241,8 +242,14 @@ export class DownloadService {
       }
       if (t.albumCleanupPending && t.savedToAlbum) {
         try {
-          await this.recordHistory(t, 'album', t.total);
-          await this.files.removeByInode(t.relativePath, t.albumSourceIno, t.total);
+          const history = this.historyRows.find((row: HistoryEntry) => row.id === t.id);
+          if (history && history.status === 'completed') {
+            history.status = 'album';
+            await this.store.saveHistory(history);
+          }
+          if (!await this.files.removeByInode(t.relativePath, t.albumSourceIno, t.total)) {
+            throw new Error('无法确认本地副本身份，未执行删除');
+          }
           t.albumCleanupPending = false;
           t.albumError = '';
           await this.save(t);
@@ -408,12 +415,13 @@ export class DownloadService {
           }
           if (p.status === TaskState.Completed) {
             try {
+              const sourceRoot = this.files.root();
               const n = await this.files.finish(t.id, t.relativePath, t.expectedBytes >= 0 ? t.expectedBytes : p.total);
               t.received = n;
               t.total = n;
               if (this.autoSaveAlbum && this.album) {
                 try {
-                  t.albumSourceIno = await this.files.fileInode(t.relativePath);
+                  t.albumSourceIno = await this.files.fileInode(t.relativePath, sourceRoot);
                   t.albumPending = !!t.albumSourceIno;
                 } catch (_) { t.albumPending = false; }
               }
@@ -587,6 +595,7 @@ export class DownloadService {
       const idx = this.tasks.findIndex((x: DownloadTask) => x.id === id);
       if (idx < 0) return;
       const t = this.tasks[idx];
+      if (t.albumPending || (t.albumCleanupPending && !t.albumError)) throw new Error('相册正在处理，请稍后再试');
       if (t.engineId) {
         try {
           if (this.rangeEngine.isRangeId(t.engineId)) {
@@ -615,6 +624,7 @@ export class DownloadService {
       if (idx < 0) return;
       const t = this.tasks[idx];
       if (t.status !== TaskState.Completed) throw new Error('仅支持删除已完成的文件');
+      if (t.savedToAlbum || t.albumPending) throw new Error('相册正在处理或已保存，未删除本地文件');
       await this.files.remove(t.relativePath);
       await this.recordHistory(t, 'deleted', t.total);
       await this.store.deleteTask(t.id);
@@ -722,6 +732,7 @@ export class DownloadService {
   async export(id: string): Promise<boolean> {
     const t = this.tasks.find((x: DownloadTask) => x.id === id);
     if (!t || t.status !== TaskState.Completed) throw new Error('文件尚未完成');
+    if (t.savedToAlbum || t.albumPending) throw new Error('相册正在处理或已保存，请在相册中查看');
     return this.files.export(t.relativePath);
   }
 }

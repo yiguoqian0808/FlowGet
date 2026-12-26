@@ -262,6 +262,8 @@ async function main(){
     assert.deepEqual(MF.identifyMedia(bytes([0xFF,0xD8,0xFF,0xE0,0,0,0,0,0,0,0,0])),fmt('image','jpg'));
     assert.deepEqual(MF.identifyMedia(bytes([0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,0,0,0,0])),fmt('image','png'));
     assert.deepEqual(MF.identifyMedia(strBytes('GIF89a\x00\x00\x00\x00\x00\x00')),fmt('image','gif',true));
+    assert.deepEqual(MF.identifyMedia(strBytes('RIFF\x80\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x02')),fmt('image','webp',true));
+
     assert.deepEqual(MF.identifyMedia(strBytes('RIFF\x10\x00\x00\x00WEBPVP8 \x00\x00')),fmt('image','webp',false));
     assert.deepEqual(MF.identifyMedia(strBytes('RIFF\x10\x00\x00\x00WEBPVP8X\x00\x00ANIM')),fmt('image','webp',true));
     assert.deepEqual(MF.identifyMedia(strBytes('\x00\x00\x00\x18ftypavif\x00\x00\x00\x00')),fmt('image','avif',false));

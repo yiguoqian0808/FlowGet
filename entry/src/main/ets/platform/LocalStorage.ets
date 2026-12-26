@@ -196,10 +196,14 @@ export class LocalStorage implements LocalInspector {
   }
 
   /** Identify the exact downloaded file so a later album cleanup cannot delete a new file at the same path. */
-  async fileInode(path: string): Promise<string> {
-    const target = this.target(path);
+  private fingerprint(target: string, stat: fs.Stat): string {
+    return JSON.stringify([target, stat.ino.toString(), stat.mtime.toString(), stat.ctime.toString()]);
+  }
+
+  async fileInode(path: string, root: string): Promise<string> {
+    const target = root + '/' + safeRelativePath(path);
     const stat = await fs.lstat(target);
-    return stat.isFile() ? stat.ino.toString() : '';
+    return stat.isFile() ? this.fingerprint(target, stat) : '';
   }
 
   async findByInode(path: string, ino: string, expectedSize: number): Promise<string> {
@@ -209,7 +213,7 @@ export class LocalStorage implements LocalInspector {
     for (const candidate of candidates) {
       try {
         const stat = await fs.lstat(candidate);
-        if (stat.isFile() && stat.ino.toString() === ino && stat.size === expectedSize) return candidate;
+        if (stat.isFile() && this.fingerprint(candidate, stat) === ino && stat.size === expectedSize) return candidate;
       } catch (_) {}
     }
     return '';

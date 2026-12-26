@@ -24,7 +24,8 @@ export function identifyMedia(bytes: Uint8Array): MediaFormat | undefined {
   if (ascii(bytes, 0, 6) === 'GIF87a' || ascii(bytes, 0, 6) === 'GIF89a') return new MediaFormat('image', 'gif', true);
   if (ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 4) === 'WEBP') {
     const header = ascii(bytes, 12, Math.min(116, bytes.length - 12));
-    return new MediaFormat('image', 'webp', header.includes('ANIM'));
+    return new MediaFormat('image', 'webp', header.includes('ANIM') ||
+      (header.startsWith('VP8X') && bytes.length > 20 && (bytes[20] & 2) !== 0));
   }
   if (ascii(bytes, 0, 2) === 'BM') return new MediaFormat('image', 'bmp');
   if (ascii(bytes, 4, 4) === 'ftyp') {

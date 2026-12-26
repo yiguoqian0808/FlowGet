@@ -76,6 +76,7 @@ export class AlbumImporter {
     const packer = image.createImagePacker();
     const dest = await fs.open(output, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
     try {
+      if (await imageSource.getFrameCount() !== 1) throw new Error('多帧图片无法无损转为静态图，已保留原文件');
       await packer.packToFile(imageSource, dest.fd, { format: 'image/png', quality: 100 });
     } finally {
       await fs.close(dest);
@@ -119,7 +120,7 @@ export class AlbumImporter {
         chosen = new MediaFormat('image', 'png');
         stage = stageDir + '/' + taskId + '.png';
         await this.toPng(source, stage);
-      } else if (source.startsWith(this.context.filesDir + '/')) {
+      } else if (source.startsWith(this.context.filesDir + '/') && source.toLowerCase().endsWith('.' + format.extension)) {
         stage = source;
       } else {
         stage = stageDir + '/' + taskId + '.' + format.extension;
