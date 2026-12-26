@@ -29,3 +29,8 @@ export function canFallbackQuark(t: DownloadTask): boolean {
   return t.provider === 'quark-guest' && t.status === TaskState.Failed && !t.singleConnection &&
     t.engineId === 'rcp:' + t.id && t.received === 0 && t.error.startsWith('分片下载失败');
 }
+
+export function quarkProtocolFailure(t: DownloadTask): boolean {
+  return t.provider === 'quark-guest' && t.status === TaskState.Failed && t.received === 0 &&
+    !!t.engineId && !t.engineId.startsWith('rcp:') && /http protocol error/i.test(t.error);
+}

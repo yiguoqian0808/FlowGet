@@ -1,9 +1,9 @@
 import { SpeedWindow } from '../core/TransferSpeed';
-import { quarkLease, releaseQuark, restoreShareForRetry } from '../platform/QuarkResolver';
+import { canUseQuarkTemp, quarkLease, releaseQuark, restoreShareForRetry } from '../platform/QuarkResolver';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { DownloadTask, HistoryEntry, TaskState, TransferSpec, isLive } from '../core/Models';
-import { canFallbackQuark, nextTasks } from '../core/Scheduler';
+import { quarkProtocolFailure, canFallbackQuark, nextTasks } from '../core/Scheduler';
 import { detachExpiredRange, planRecovery, RecoveryPlan } from '../core/Recovery';
 import { TaskStore } from '../platform/TaskStore';
 import { LocalStorage } from '../platform/LocalStorage';
@@ -389,6 +389,18 @@ export class DownloadService {
           t.total = p.total >= 0 ? p.total : t.expectedBytes;
           t.status = p.status;
           t.error = p.error;
+          // 系统任务已经明确失败且未接收数据，切换到登录用户的个人盘取链一次。
+          if (quarkProtocolFailure(t) && !t.quarkTempUsed && canUseQuarkTemp(t.fileId)) {
+            await this.engine.remove(t.engineId);
+            t.engineId = '';
+            t.quarkTempUsed = true;
+            t.status = TaskState.Pending;
+            t.error = '';
+            t.speedBps = 0;
+            this.speedSamples.delete(t.id);
+            await this.save(t);
+            continue;
+          }
           if (canFallbackQuark(t)) {
             await this.rangeEngine.remove(t.engineId);
             t.engineId = '';
@@ -467,7 +479,8 @@ export class DownloadService {
         try {
           const path = await this.files.prepare(t.id);
           let rangeId = '';
-          const lease = t.provider === 'quark-guest' || t.provider === 'uc-guest' ? await quarkLease(t.fileId) : undefined;
+          const lease = t.provider === 'quark-guest' || t.provider === 'uc-guest' ? await quarkLease(t.fileId, t.quarkTempUsed) : undefined;
+          if (lease && lease.cleanupDirFid) t.quarkTempUsed = true;
           if (this.maxConcurrency > 1 && !t.singleConnection && !(lease && t.expectedBytes >= 0 && t.expectedBytes < 524288)) {
             rangeId = await this.rangeEngine.tryCreateAndStart(t, path, this.maxConcurrency, lease);
           }
@@ -548,7 +561,7 @@ export class DownloadService {
     requireFeature('download', '下载');
     const original = this.tasks.find((x: DownloadTask) => x.id === id);
     if (original) requireFeature(providerFeature(original.provider), '该平台下载');
-    if (original && original.status === TaskState.Failed && !original.engineId &&
+    if (original && original.status === TaskState.Failed &&
       (original.provider === 'quark-guest' || original.provider === 'uc-guest')) {
       // 网络请求不得占用任务锁。重新定位原文件成功之后才允许清理旧临时文件。
       await restoreShareForRetry(original);
@@ -566,6 +579,7 @@ export class DownloadService {
       spec.size = t.expectedBytes;
       const p = await planRecovery([spec], other, this.files);
       if (p.candidates.length !== 1 || p.conflicts.length > 0) throw new Error('目标已存在或由其他任务占用');
+      if (quarkProtocolFailure(t) && canUseQuarkTemp(t.fileId)) t.quarkTempUsed = true;
       if (t.engineId) {
         if (this.rangeEngine.isRangeId(t.engineId)) {
           if (t.provider === 'quark-guest') t.singleConnection = true;

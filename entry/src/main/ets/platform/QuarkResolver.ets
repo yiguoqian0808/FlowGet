@@ -203,6 +203,10 @@ class GuestSession implements CloudProvider {
       if (!Array.isArray(dlReply.data) || dlReply.data.length === 0 || !dlReply.data[0]?.download_url) {
         throw new Error('夸克转存后未返回下载地址');
       }
+      const saved = dlReply.data[0];
+      if (saved.fid !== savedFid || (Number(file.size) >= 0 && Number(saved.size) >= 0 && Number(saved.size) !== Number(file.size))) {
+        throw new Error('夸克转存文件身份或大小不符');
+      }
       const url = validateDirectUrl(dlReply.data[0].download_url);
       if (!/^https:\/\/(?:[a-z0-9-]+\.)+quark\.cn(?:\/|\?|$)/i.test(url)) throw new Error('未确认夸克下载域名');
       const lease = new QuarkLease();
@@ -217,10 +221,15 @@ class GuestSession implements CloudProvider {
     }
   }
 
-  async resolveDownload(sessionId: string, fileId: string): Promise<QuarkLease> {
+  async resolveDownload(sessionId: string, fileId: string, useTemp: boolean = false): Promise<QuarkLease> {
     if (sessionId !== this.id || !this.token) throw new Error('夸克分享会话已失效');
     const file = this.entries.get(fileId);
     if (!file) throw new Error('请重新解析夸克分享');
+    if (useTemp && !this.uc) {
+      const cookie = getAccountCookie('quark');
+      if (!cookie) throw new Error('夸克直链下载失败，请重新授权后重试');
+      return await this.resolveViaTempSave(file, cookie);
+    }
     let payload: string = '';
     if (this.uc) {
       const body = new UCDownloadBody(); body.pwd_id = this.id; body.stoken = this.token;
@@ -306,10 +315,14 @@ export async function restoreShareForRetry(task: DownloadTask): Promise<void> {
   if (matches.length !== 1) throw new Error('原分享文件已变化，请重新解析并确认文件');
 }
 
-export async function quarkLease(identity: string): Promise<QuarkLease> {
+export function canUseQuarkTemp(identity: string): boolean {
+  return pending.has(identity) && !!getAccountCookie('quark');
+}
+
+export async function quarkLease(identity: string, useTemp: boolean = false): Promise<QuarkLease> {
   const file = pending.get(identity);
   if (!file) throw new Error('夸克临时会话已结束，请重新解析原分享');
-  const lease = await file.session.resolveDownload(file.session.id, file.entry.fid);
+  const lease = await file.session.resolveDownload(file.session.id, file.entry.fid, useTemp);
   if (lease.cleanupDirFid) cleanupDirs.set(identity, (cleanupDirs.get(identity) || []).concat([lease.cleanupDirFid]));
   return lease;
 }

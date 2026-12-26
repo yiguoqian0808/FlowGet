@@ -242,6 +242,14 @@ async function main(){
     quarks[1].status=M.TaskState.Unknown;
     assert.deepEqual(S.nextTasks([...quarks,normal],8),[normal]);
   });
+  await test('Quark native HTTP protocol failure requires a known empty terminal task',()=>{
+    const task=Object.assign(new M.DownloadTask(),{provider:'quark-guest',id:'q',engineId:'123',
+      status:M.TaskState.Failed,error:'系统下载未完成（Http protocol error）'});
+    assert.ok(S.quarkProtocolFailure(task));
+    for(const change of [{status:M.TaskState.Unknown},{received:1},{engineId:'rcp:q'},{provider:'direct'},{error:'timeout'}]){
+      assert.ok(!S.quarkProtocolFailure({...task,...change}));
+    }
+  });
   await test('Quark fallback only once on a confirmed empty failed range task',()=>{
     const task=Object.assign(new M.DownloadTask(),{provider:'quark-guest',id:'a',engineId:'rcp:a',
       status:M.TaskState.Failed,error:'分片下载失败（HTTP 403）'});

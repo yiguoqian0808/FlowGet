@@ -13,6 +13,7 @@ export class DownloadTask {
   status: TaskState = TaskState.Pending;
   engineId: string = '';
   singleConnection: boolean = false;
+  quarkTempUsed: boolean = false;
   error: string = '';
   albumPending: boolean = false;
   savedToAlbum: boolean = false;
