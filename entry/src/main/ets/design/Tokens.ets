@@ -1,5 +1,5 @@
 export class ThemePalette {
-  background: string = '#F5F6F8';
+  background: string = '#FFFFFF';
   surface: string = '#FFFFFF';
   glassSurface: string = '#CCFFFFFF';
   surfaceAlt: string = '#EFEFF2';
@@ -16,9 +16,9 @@ export class ThemePalette {
   errorBg: string = '#FEE2E2';
   primaryBtn: string = '#18181B';
   primaryBtnInk: string = '#FFFFFF';
-  glowTop: string = '#222563EB';
-  glowMid: string = '#083B82F6';
-  cardBorder: string = '#E8FFFFFF';
+  glowTop: string = '#FFFFFF';
+  glowMid: string = '#FFFFFF';
+  cardBorder: string = '#E4E4E7';
   cardShadow: string = '#1218181B';
   accentShadow: string = '#362563EB';
 }

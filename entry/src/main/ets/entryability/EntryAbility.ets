@@ -2,6 +2,14 @@ import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want 
 import { window } from '@kit.ArkUI';
 import { appLog } from '../platform/AppLog';
 
+import { preferences } from '@kit.ArkData';
+
+let activeAbility: EntryAbility | undefined = undefined;
+
+export function selectAppearance(index: number): void {
+  activeAbility?.changeAppearance(index);
+}
+
 export default class EntryAbility extends UIAbility {
   private mainWin: window.Window | undefined = undefined;
 
@@ -17,15 +25,37 @@ export default class EntryAbility extends UIAbility {
     } catch (_) {}
   }
 
-  private applySystemBarDark(): void {
-    AppStorage.setOrCreate('darkMode', true);
+  private appearance: number = 0;
+
+  changeAppearance(index: number): void {
+    if (index < 0 || index > 2) return;
+    this.appearance = index;
+    AppStorage.setOrCreate('appearance', index);
+    this.applyMode();
+    try {
+      const prefs = preferences.getPreferencesSync(this.context, { name: 'appearance' });
+      prefs.putSync('mode', index);
+      prefs.flush().catch(() => {});
+    } catch (_) {}
+  }
+
+  private applyMode(): void {
+    const mode = this.appearance === 2 ? ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET :
+      (this.appearance === 1 ? ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT : ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
+    try { this.context.getApplicationContext().setColorMode(mode); } catch (_) {}
+    this.applyBars(this.context.config);
+  }
+
+  private applyBars(config: Configuration): void {
+    const dark = this.appearance === 2 ? config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK : this.appearance === 0;
+    AppStorage.setOrCreate('darkMode', dark);
     if (this.mainWin) {
       try {
         this.mainWin.setWindowSystemBarProperties({
           statusBarColor: '#00000000',
           navigationBarColor: '#00000000',
-          statusBarContentColor: '#F4F4F5',
-          navigationBarContentColor: '#F4F4F5'
+          statusBarContentColor: dark ? '#F4F4F5' : '#18181B',
+          navigationBarContentColor: dark ? '#F4F4F5' : '#18181B'
         });
       } catch (_) {}
     }
@@ -42,10 +72,13 @@ export default class EntryAbility extends UIAbility {
 
   onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     appLog.initialize(this.context);
-    AppStorage.setOrCreate('darkMode', true);
+    activeAbility = this;
     try {
-      this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
+      const mode = preferences.getPreferencesSync(this.context, { name: 'appearance' }).getSync('mode', 0);
+      if (mode === 1 || mode === 2) this.appearance = mode;
     } catch (_) {}
+    AppStorage.setOrCreate('appearance', this.appearance);
+    this.applyBars(this.context.config);
     this.applyWant(want);
   }
 
@@ -58,6 +91,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    if (activeAbility === this) activeAbility = undefined;
     appLog.dispose();
   }
 
@@ -66,7 +100,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onConfigurationUpdate(_newConfig: Configuration): void {
-    this.applySystemBarDark();
+    this.applyBars(_newConfig);
   }
 
   onWindowStageCreate(stage: window.WindowStage): void {
@@ -75,7 +109,7 @@ export default class EntryAbility extends UIAbility {
         const win = stage.getMainWindowSync();
         this.mainWin = win;
         win.setWindowLayoutFullScreen(true);
-        this.applySystemBarDark();
+        this.applyMode();
         this.updateAvoidAreas(win);
         win.on('avoidAreaChange', () => {
           this.updateAvoidAreas(win);

@@ -1,3 +1,4 @@
+import { selectAppearance } from '../entryability/EntryAbility';
 import { displayBytes } from '../core/TransferSpeed';
 import { ErrorRow, Issue, issueTitle } from '../core/ErrorJournal';
 import { appLog } from '../platform/AppLog';
@@ -69,6 +70,7 @@ function lightBtn(primary: boolean, borderColor: string, shadowColor: string, bo
 @Entry
 @Component
 struct Index {
+  @StorageProp('appearance') appearance: number = 0;
   @StorageProp('darkMode') darkMode: boolean = true;
   @StorageProp('safeTopPx') safeTopPx: number = 0;
   @StorageProp('safeBottomPx') safeBottomPx: number = 0;
@@ -2795,6 +2797,16 @@ struct Index {
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radius)
           .border({ width: 1, color: this.c().cardBorder })
           .shadow({ radius: 22, color: this.c().cardShadow, offsetX: 0, offsetY: 6 });
+
+        Row({ space: 8 }) {
+          Text('背景颜色').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
+          Select([{ value: '深色' }, { value: '白色' }, { value: '跟随系统' }])
+            .selected(this.appearance)
+            .value(this.appearance === 2 ? '跟随系统' : (this.appearance === 1 ? '白色' : '深色'))
+            .fontColor(this.c().ink).backgroundColor(this.c().surfaceAlt).borderRadius(10)
+            .onSelect((index: number) => { selectAppearance(index); });
+        }.width('100%').padding(18).backgroundColor(this.c().surface).borderRadius(T.radiusMd)
+          .border({ width: 1, color: this.c().line });
 
         // 2. 下载线程数设置
         Column({ space: 12 }) {
