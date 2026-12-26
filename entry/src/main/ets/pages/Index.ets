@@ -12,7 +12,7 @@ import { webview } from '@kit.ArkWeb';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { preferences } from '@kit.ArkData';
 import { hdsEffect } from '@kit.UIDesignKit';
-import { LinkKind, classifyLink, platformLabel } from '../providers/Provider';
+import { isNetdisk, classifyLink, platformLabel } from '../providers/Provider';
 import { common } from '@kit.AbilityKit';
 import { DownloadService } from '../services/DownloadService';
 import { DownloadTask, HistoryEntry, TaskState, Snapshot, summarize, TransferSpec, BatchSummary, groupBatches } from '../core/Models';
@@ -109,9 +109,12 @@ struct Index {
   @State selectedPaths: string[] = [];
   @State inputCount: number = 0;
   @State inputTags: string[] = [];
-  @State inputIsNetdisk: boolean = false;
-  @State extractCode: string = '';
-  @State extractCodeAuto: boolean = false;
+  @State diskIndexes: number[] = [];
+  @State diskPage: number = 0;
+  @State diskLabels: string[] = [];
+  @State extractCodes: string[] = [];
+  @State detectedCodes: string[] = [];
+  private codeRevision: number = 0;
   @State filter: number = 0;
   @State batch: string = '';
   @State page: number = 0;
@@ -790,51 +793,45 @@ struct Index {
     }
   }
 
+  private clearShareCodes(): void {
+    this.diskIndexes = [];
+    this.diskLabels = [];
+    this.diskPage = 0;
+    this.extractCodes = [];
+    this.detectedCodes = [];
+    this.codeRevision++;
+  }
+
   private inputChanged(value: string): void {
     if (this.input !== value) this.guestBiliInput = '';
     this.input = value;
     this.previewOpen = false;
-    if (!value.trim()) {
-      this.inputCount = 0;
-      this.inputTags = [];
-      this.inputIsNetdisk = false;
-      this.extractCode = '';
-      this.extractCodeAuto = false;
-      return;
-    }
+    this.clearShareCodes();
+    this.inputCount = 0;
+    this.inputTags = [];
+    if (!value.trim()) return;
     try {
       const items = parseInputs(value);
-      this.inputCount = items.length;
       const labels: string[] = [];
-      let hasNetdisk = false;
-      let detectedCode = '';
-      for (const item of items) {
+      const indexes: number[] = [];
+      const diskLabels: string[] = [];
+      const codes: string[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
         const label = platformLabel(item.url);
         if (!labels.includes(label)) labels.push(label);
-        try {
-          const k = classifyLink(item.url);
-          if (k === LinkKind.Quark || k === LinkKind.UC) {
-            hasNetdisk = true;
-          }
-        } catch (_) {}
-        if (!detectedCode && item.code) {
-          detectedCode = item.code;
-        }
+        const disk = isNetdisk(classifyLink(item.url));
+        if (disk) indexes.push(i);
+        diskLabels.push(label);
+        codes.push(disk ? item.code : '');
       }
+      this.inputCount = items.length;
       this.inputTags = labels;
-      this.inputIsNetdisk = hasNetdisk;
-      if (detectedCode) {
-        this.extractCode = detectedCode;
-        this.extractCodeAuto = true;
-      } else if (!hasNetdisk) {
-        this.extractCode = '';
-        this.extractCodeAuto = false;
-      }
-    } catch (_) {
-      this.inputCount = 0;
-      this.inputTags = [];
-      this.inputIsNetdisk = false;
-    }
+      this.diskIndexes = indexes;
+      this.diskLabels = diskLabels;
+      this.detectedCodes = codes;
+      this.extractCodes = codes.slice();
+    } catch (_) {}
   }
 
   private async preview(): Promise<void> {
@@ -848,15 +845,15 @@ struct Index {
     this.notice = '';
     this.previewOpen = false;
     const submitted = this.input;
-    const submittedCode = this.extractCode.trim();
+    const submittedCode = this.codeRevision;
     const parsingAccount = getHuaweiAccount().unionId;
     let checkingFiles = false;
     try {
-      const parsed = await resolveInputBatch(submitted, submittedCode);
-      if (this.input !== submitted || this.extractCode.trim() !== submittedCode) return;
+      const parsed = await resolveInputBatch(submitted, this.extractCodes.slice());
+      if (this.input !== submitted || this.codeRevision !== submittedCode) return;
       checkingFiles = true;
       const p = await this.service.preview(parsed);
-      if (this.input !== submitted || this.extractCode.trim() !== submittedCode) return;
+      if (this.input !== submitted || this.codeRevision !== submittedCode) return;
       this.specs = parsed;
       if (parsingAccount && getHuaweiAccount().unionId === parsingAccount) reportSuccessfulParse(parsingAccount);
       this.previewScanned = p.scanned;
@@ -895,7 +892,7 @@ struct Index {
         this.enqueueModal('albumPerm');
       }
     } catch (e) {
-      if (this.input !== submitted || this.extractCode.trim() !== submittedCode) return;
+      if (this.input !== submitted || this.codeRevision !== submittedCode) return;
       if (e instanceof PlatformAuthError) {
         const account = findAccountOption(e.key);
         if (account) {
@@ -1044,9 +1041,7 @@ struct Index {
       this.input = '';
       this.inputCount = 0;
       this.inputTags = [];
-      this.inputIsNetdisk = false;
-      this.extractCode = '';
-      this.extractCodeAuto = false;
+      this.clearShareCodes();
       this.setNotice(`已加入下载队列：${p.candidates.length} 个文件`, false);
       this.syncLocalLists();
       animateTo({ duration: T.motion, curve: Curve.EaseOut }, () => {
@@ -1084,6 +1079,10 @@ struct Index {
       await this.service.retry(id);
       this.syncLocalLists();
     } catch (e) {
+      if (e instanceof PlatformAuthError) {
+        const opt = findAccountOption(e.key);
+        if (opt) { this.openPlatformLogin(opt); return; }
+      }
       if (!(e instanceof FeatureUnavailableError)) appLog.report(Issue.Control, e as Object);
       this.setNotice((e as Error).message || '无法重试，请检查任务状态', true);
     } finally {
@@ -1835,26 +1834,38 @@ struct Index {
             }, (tag: string) => tag)
           }.width('100%');
 
-          if (this.inputIsNetdisk) {
-            Row({ space: 8 }) {
-              Text('网盘提取码').fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.c().ink)
-                .maxLines(1).flexShrink(0);
-              TextInput({ placeholder: '提取码（无密码留空）', text: this.extractCode })
-                .layoutWeight(1).height(38).fontSize(13).fontColor(this.c().ink)
-                .placeholderColor(this.c().muted).backgroundColor(this.c().background)
-                .borderRadius(8).border({ width: 1, color: this.c().line }).maxLength(8)
-                .onChange((v: string) => {
-                  this.extractCode = v;
-                  this.extractCodeAuto = false;
-                });
-              if (this.extractCode.trim().length > 0) {
-                Text(this.extractCodeAuto ? '自动识别' : '已填写')
-                  .fontSize(11).fontColor(this.c().success).maxLines(1).flexShrink(0)
-                  .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                  .backgroundColor(this.c().successBg).borderRadius(999);
+          if (this.diskIndexes.length > 0) {
+            Column({ space: 8 }) {
+              ForEach(this.diskIndexes.slice(this.diskPage * 3, this.diskPage * 3 + 3), (idx: number) => {
+                Row({ space: 8 }) {
+                  Text((this.inputCount > 1 ? (idx + 1).toString() + ' · ' : '') + this.diskLabels[idx] + '提取码')
+                    .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.c().ink)
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '46%' });
+                  TextInput({ placeholder: '选填', text: this.extractCodes[idx] })
+                    .layoutWeight(1).height(38).fontSize(13).fontColor(this.c().ink)
+                    .placeholderColor(this.c().muted).backgroundColor(this.c().background)
+                    .borderRadius(8).border({ width: 1, color: this.c().line }).maxLength(32)
+                    .onChange((v: string) => {
+                      this.extractCodes[idx] = v;
+                      this.codeRevision++;
+                      this.previewOpen = false;
+                    });
+                  if (this.extractCodes[idx] && this.extractCodes[idx] === this.detectedCodes[idx]) {
+                    Text('自动识别').fontSize(11).fontColor(this.c().success);
+                  }
+                }.width('100%').alignItems(VerticalAlign.Center);
+              }, (idx: number) => idx.toString())
+              if (this.diskIndexes.length > 3) {
+                Row({ space: 12 }) {
+                  Button('上一页').height(30).fontSize(12).enabled(this.diskPage > 0)
+                    .onClick(() => { this.diskPage--; });
+                  Text((this.diskPage + 1).toString() + ' / ' + Math.ceil(this.diskIndexes.length / 3).toString())
+                    .fontSize(12).fontColor(this.c().muted);
+                  Button('下一页').height(30).fontSize(12).enabled((this.diskPage + 1) * 3 < this.diskIndexes.length)
+                    .onClick(() => { this.diskPage++; });
+                }
               }
-            }.width('100%').alignItems(VerticalAlign.Center)
-              .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            }.width('100%').padding({ left: 12, right: 12, top: 8, bottom: 8 })
               .backgroundColor(this.c().surfaceAlt).borderRadius(T.radiusSm)
               .border({ width: 1, color: this.c().cardBorder });
           }
@@ -1959,7 +1970,7 @@ struct Index {
                             Text(this.specBaseName(item.path))
                               .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.c().ink)
                               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-                            Text((this.previewFolders.length > 1 ? this.specDir(item.path) + ' · ' : '') + this.formatBytes(item.size))
+                            Text((this.previewFolders.length > 1 ? this.specDir(item.path) + ' · ' : '') + (item.qualityLabel ? item.qualityLabel + ' · ' : '') + this.formatBytes(item.size))
                               .fontSize(11).fontColor(this.c().muted)
                               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
                           }.alignItems(HorizontalAlign.Start).layoutWeight(1);
@@ -2111,7 +2122,7 @@ struct Index {
               Text(this.displayState(t)).fontSize(11).fontWeight(FontWeight.Medium)
                 .fontColor(this.stateColor(t)).padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .backgroundColor(this.stateBg(t)).borderRadius(6);
-              Text(this.fileProgressText(t))
+              Text((t.qualityLabel ? t.qualityLabel + ' · ' : '') + this.fileProgressText(t))
                 .fontSize(12).fontColor(t.status === TaskState.Running && t.speedBps > 0 ? this.c().accent : this.c().muted)
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
             }.width('100%').alignItems(VerticalAlign.Center);
@@ -3043,7 +3054,7 @@ struct Index {
                 this.updateVideoQuality(index);
               });
           }.width('100%').alignItems(VerticalAlign.Center);
-          Text('默认优先选择平台提供的最高可用清晰度；对提供多档清晰度的视频来源（如抖音）可按所选上限解析下载。')
+          Text('默认优先选择平台提供的最高可用清晰度；对提供多档清晰度的视频来源（如抖音、哔哩哔哩）可按所选上限解析下载。')
             .fontSize(12).fontColor(this.c().muted).lineHeight(18);
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
           .border({ width: 1, color: this.c().cardBorder })

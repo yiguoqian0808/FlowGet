@@ -12,7 +12,7 @@ import { http } from '@kit.NetworkKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { TransferSpec } from '../core/Models';
 import { LinkInput } from '../core/ShareText';
-import { MediaSite, mediaHostAllowed } from '../core/VideoPage';
+import { MediaSite, mediaHostAllowed, DouyinStream, streamOrder } from '../core/VideoPage';
 import { resolvedSpec } from '../providers/Provider';
 import { DOUYIN_UA_DESKTOP, normalizeMediaUrl, safeTitle } from './DouyinWeb';
 
@@ -25,13 +25,28 @@ class WbPic {
   largest: WbPicUrl | undefined = undefined;
 }
 class WbPageUrls {
+  mp4_1080p_mp4?: string;
   mp4_720p_mp4: string = '';
   mp4_hd_mp4: string = '';
   mp4_ld_mp4: string = '';
 }
+class WbPlaybackMeta {
+  url?: string;
+  width?: number;
+  height?: number;
+  size?: number;
+  bitrate?: number;
+}
+class WbPlaybackItem {
+  play_info?: WbPlaybackMeta;
+}
+class WbMediaInfo {
+  playback_list?: WbPlaybackItem[];
+}
 class WbPageInfo {
   title: string = '';
   urls: WbPageUrls | undefined = undefined;
+  media_info?: WbMediaInfo;
 }
 class WbStatusData {
   page_info: WbPageInfo | undefined = undefined;
@@ -140,17 +155,60 @@ async function resolveBestPic(pic: WbPic, sharedSession: rcp.Session): Promise<P
   return best;
 }
 
-async function buildFromStatus(input: LinkInput, data: WbStatusData, id: string, allowRetweet: boolean): Promise<TransferSpec[]> {
+function parseWeiboQualityHeight(label: string): number {
+  const upper = label.toUpperCase();
+  if (upper.includes('4K')) return 2160;
+  if (upper.includes('2K')) return 1440;
+  const m = /([0-9]{3,4})P/.exec(upper);
+  if (m) return Number(m[1]);
+  if (upper.includes('高清')) return 720;
+  if (upper.includes('标清')) return 480;
+  if (upper.includes('流畅')) return 360;
+  return 0;
+}
+
+async function buildFromStatus(input: LinkInput, data: WbStatusData, id: string, allowRetweet: boolean, preference: string): Promise<TransferSpec[]> {
   const title = data.page_info?.title || '';
   const base = safeTitle(title, 'weibo_' + id);
   const out: TransferSpec[] = [];
-  const urls = data.page_info?.urls;
-  const rawVideo = urls ? (urls.mp4_720p_mp4 || urls.mp4_hd_mp4 || urls.mp4_ld_mp4 || '') : '';
-  if (rawVideo) {
-    const vUrl = normalizeMediaUrl(rawVideo);
-    if (mediaHostAllowed(vUrl, MediaSite.Weibo)) {
-      out.push(resolvedSpec(input, vUrl, 'weibo', base + '.mp4', -1, 'weibo:' + id));
+  const candidates: DouyinStream[] = [];
+  const realSizes: Map<string, number> = new Map<string, number>();
+  const addWb = (raw: string | undefined, height: number, size: number, realSize: number = -1): void => {
+    if (!raw) return;
+    const vUrl = normalizeMediaUrl(raw);
+    if (!mediaHostAllowed(vUrl, MediaSite.Weibo)) return;
+    const s = new DouyinStream();
+    s.url = vUrl;
+    s.height = height;
+    s.size = size;
+    if (realSize > 0) realSizes.set(vUrl, realSize);
+    candidates.push(s);
+  };
+  const playbacks = data.page_info?.media_info?.playback_list;
+  if (Array.isArray(playbacks)) {
+    for (const pb of playbacks) {
+      const info = pb?.play_info;
+      if (!info || !info.url) continue;
+      const w = Number(info.width || 0);
+      const h = Number(info.height || 0);
+      const shortSide = (w > 0 && h > 0) ? Math.min(w, h) : (h || w || 0);
+      const byteSize = Number(info.size || 0);
+      addWb(info.url, shortSide, byteSize > 0 ? byteSize : Number(info.bitrate || 0), byteSize > 0 ? byteSize : -1);
     }
+  }
+  const urls = data.page_info?.urls;
+  if (urls) {
+    addWb(urls.mp4_1080p_mp4, 1080, 1080);
+    addWb(urls.mp4_720p_mp4, 720, 720);
+    addWb(urls.mp4_hd_mp4, 480, 480);
+    addWb(urls.mp4_ld_mp4, 360, 360);
+  }
+  if (candidates.length > 0) {
+    candidates.sort((a: DouyinStream, b: DouyinStream) => streamOrder(a, b, preference));
+    const best = candidates[0];
+    const spec = resolvedSpec(input, best.url, 'weibo', base + '.mp4', realSizes.get(best.url) ?? -1, 'weibo:' + id);
+    if (best.height > 0) spec.qualityLabel = best.height.toString() + 'P';
+    out.push(spec);
   }
   if (Array.isArray(data.pics) && data.pics.length > 0) {
     const sharedSession = rcp.createSession({
@@ -172,13 +230,13 @@ async function buildFromStatus(input: LinkInput, data: WbStatusData, id: string,
     }
   }
   if (out.length === 0 && allowRetweet && data.retweeted_status) {
-    return buildFromStatus(input, data.retweeted_status, id, false);
+    return buildFromStatus(input, data.retweeted_status, id, false, preference);
   }
   if (out.length === 0) throw new Error('微博该条目没有可下载的视频或图片');
   return out;
 }
 
-async function resolveWeiboStatus(input: LinkInput, weiboId: string): Promise<TransferSpec[]> {
+async function resolveWeiboStatus(input: LinkInput, weiboId: string, preference: string): Promise<TransferSpec[]> {
   const client = http.createHttp();
   try {
     const url = 'https://m.weibo.cn/statuses/show?id=' + encodeURIComponent(weiboId) + '&_=' + Date.now().toString();
@@ -208,11 +266,11 @@ async function resolveWeiboStatus(input: LinkInput, weiboId: string): Promise<Tr
     if (!text.startsWith('{')) throw new Error('微博返回了验证页，请稍后重试');
     const parsed = JSON.parse(text) as WbStatusReply;
     if (!parsed.data) throw new Error('微博内容不存在或已删除');
-    return buildFromStatus(input, parsed.data, weiboId, true);
+    return buildFromStatus(input, parsed.data, weiboId, true, preference);
   } finally { client.destroy(); }
 }
 
-async function resolveWeiboFid(input: LinkInput, fid: string): Promise<TransferSpec[]> {
+async function resolveWeiboFid(input: LinkInput, fid: string, preference: string): Promise<TransferSpec[]> {
   const client = http.createHttp();
   try {
     const reqUrl = 'https://h5.video.weibo.com/api/component?page=/show/' + encodeURIComponent(fid);
@@ -237,29 +295,47 @@ async function resolveWeiboFid(input: LinkInput, fid: string): Promise<TransferS
     const parsed = JSON.parse(reply.result) as WbFidReply;
     const info = parsed.data?.Component_Play_Playinfo;
     if (!info) throw new Error('微博视频不存在或已下架');
-    let rawUrl = '';
+    const candidates: DouyinStream[] = [];
     if (info.urls) {
       const keys = Object.keys(info.urls);
       for (const k of keys) {
-        if (info.urls[k]) { rawUrl = info.urls[k]; break; }
+        const u = info.urls[k];
+        if (!u) continue;
+        const vUrl = normalizeMediaUrl(u);
+        if (!mediaHostAllowed(vUrl, MediaSite.Weibo)) continue;
+        const h = parseWeiboQualityHeight(k);
+        const s = new DouyinStream();
+        s.url = vUrl;
+        s.height = h;
+        s.size = h;
+        candidates.push(s);
       }
     }
-    if (!rawUrl && info.stream_url) rawUrl = info.stream_url;
-    const vUrl = normalizeMediaUrl(rawUrl);
-    if (!vUrl || !mediaHostAllowed(vUrl, MediaSite.Weibo)) throw new Error('微博未返回有效视频地址');
+    let chosenUrl = '';
+    let chosenHeight = 0;
+    if (candidates.length > 0) {
+      candidates.sort((a: DouyinStream, b: DouyinStream) => streamOrder(a, b, preference));
+      chosenUrl = candidates[0].url;
+      chosenHeight = candidates[0].height;
+    } else if (info.stream_url) {
+      chosenUrl = normalizeMediaUrl(info.stream_url);
+    }
+    if (!chosenUrl || !mediaHostAllowed(chosenUrl, MediaSite.Weibo)) throw new Error('微博未返回有效视频地址');
     const base = safeTitle(info.title || '', 'weibo_' + fid.replace(':', '_'));
-    return [resolvedSpec(input, vUrl, 'weibo', base + '.mp4', -1, 'weibo:' + fid)];
+    const spec = resolvedSpec(input, chosenUrl, 'weibo', base + '.mp4', -1, 'weibo:' + fid);
+    if (chosenHeight > 0) spec.qualityLabel = chosenHeight.toString() + 'P';
+    return [spec];
   } finally { client.destroy(); }
 }
 
-export async function resolveWeibo(input: LinkInput): Promise<TransferSpec[]> {
+export async function resolveWeibo(input: LinkInput, preference: string = 'highest'): Promise<TransferSpec[]> {
   const url = normalizeMediaUrl(input.url);
   const tv = /weibo\.com\/tv\/show\/[0-9]{4}:[0-9]+\?[^\s]*mid=([0-9]+)/i.exec(url);
-  if (tv) return resolveWeiboStatus(input, mid2id(tv[1]));
+  if (tv) return resolveWeiboStatus(input, mid2id(tv[1]), preference);
   const fid = /video\.weibo\.com\/show\?[^\s]*fid=([0-9]+:[0-9]+)/i.exec(url);
-  if (fid) return resolveWeiboFid(input, fid[1]);
+  if (fid) return resolveWeiboFid(input, fid[1], preference);
   const st = /weibo\.cn\/(?:status|statuses|detail)\/([0-9a-zA-Z]+)/i.exec(url)
     || /weibo\.com\/[0-9]+\/([0-9a-zA-Z]{6,})/i.exec(url);
-  if (st) return resolveWeiboStatus(input, st[1]);
+  if (st) return resolveWeiboStatus(input, st[1], preference);
   throw new Error('微博链接格式暂不支持');
 }

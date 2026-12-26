@@ -125,6 +125,7 @@ export async function planNewDownloads(specs: TransferSpec[], existing: Download
     copy.sourcePath = spec.sourcePath || spec.path;
     copy.fileId = spec.fileId;
     copy.provider = spec.provider;
+    copy.qualityLabel = spec.qualityLabel;
     copy.size = spec.size;
     copy.url = spec.url;
     if (path !== copy.sourcePath) plan.renamed++;

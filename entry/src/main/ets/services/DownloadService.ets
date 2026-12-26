@@ -1,3 +1,4 @@
+import { refreshBiliStream } from '../platform/BilibiliResolver';
 import { SpeedWindow } from '../core/TransferSpeed';
 import { markShareQueued, canUseQuarkTemp, quarkLease, releaseQuark, restoreShareForRetry } from '../platform/QuarkResolver';
 import { common } from '@kit.AbilityKit';
@@ -355,6 +356,7 @@ export class DownloadService {
         t.id = util.generateRandomUUID();
         t.batchId = batch;
         t.provider = spec.provider;
+        t.qualityLabel = spec.qualityLabel;
         t.fileId = spec.fileId;
         t.sourceUrl = spec.url;
         t.relativePath = spec.path;
@@ -570,6 +572,14 @@ export class DownloadService {
       // 网络请求不得占用任务锁。重新定位原文件成功之后才允许清理旧临时文件。
       await restoreShareForRetry(original);
     }
+    let refreshed: TransferSpec | undefined = undefined;
+    if (original && original.status === TaskState.Failed && original.provider === 'bilibili') {
+      refreshed = await refreshBiliStream(original.fileId, this.videoQuality);
+      const container = /\.(mp4|flv)$/i.exec(original.relativePath);
+      if (refreshed.fileId !== original.fileId || (container && !refreshed.path.endsWith(container[0].toLowerCase()))) {
+        throw new Error('B 站视频身份或容器已变化，请重新解析');
+      }
+    }
     this.acquire();
     try {
       const t = this.tasks.find((x: DownloadTask) => x.id === id);
@@ -595,6 +605,11 @@ export class DownloadService {
         await this.save(t);
       }
       await this.files.clearTemp(t.id);
+      if (refreshed) {
+        t.sourceUrl = refreshed.url;
+        t.expectedBytes = refreshed.size;
+        t.qualityLabel = refreshed.qualityLabel;
+      }
       t.status = TaskState.Pending;
       t.speedBps = 0;
       this.speedSamples.delete(t.id);

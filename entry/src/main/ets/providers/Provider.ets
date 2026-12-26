@@ -2,6 +2,20 @@ import { TransferSpec } from '../core/Models';
 import { LinkInput, parseInputs } from '../core/ShareText';
 import { validateDirectUrl, urlFileName, safeRelativePath } from '../core/PathPolicy';
 export enum LinkKind { Direct='direct', Quark='quark', Baidu='baidu', UC='uc', Xunlei='xunlei', OtherCloud='cloud', C139='139', Pan123='123', Pan115='115', Guangya='guangya', ILanzou='ilanzou', Lanzou='lanzou', GitHub='github-release', Dropbox='dropbox', PeerTube='peertube', VideoPage='video-page' }
+export function isNetdisk(kind: LinkKind): boolean {
+  return [LinkKind.Quark, LinkKind.Baidu, LinkKind.UC, LinkKind.Xunlei, LinkKind.OtherCloud,
+    LinkKind.C139, LinkKind.Pan123, LinkKind.Pan115, LinkKind.Guangya, LinkKind.ILanzou,
+    LinkKind.Lanzou, LinkKind.Dropbox].includes(kind);
+}
+
+export function applyShareCodes(entries: LinkInput[], codes: string[]): void {
+  for (let i = 0; i < entries.length; i++) {
+    if (typeof codes[i] === 'string' && isNetdisk(classifyLink(entries[i].url))) {
+      entries[i].code = codes[i].trim();
+    }
+  }
+}
+
 export function classifyLink(url: string): LinkKind {
   const u = validateDirectUrl(url);
   if (/^https?:\/\/pan\.quark\.cn(?:[/:?]|$)/i.test(u)) return LinkKind.Quark;
@@ -17,6 +31,7 @@ export function classifyLink(url: string): LinkKind {
   if (/^https?:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/releases(?:\/(?:tag\/[^?#]+|latest))?\/?(?:\?|$)/i.test(u)) return LinkKind.GitHub;
   if (/^https?:\/\/(?:www\.)?dropbox\.com(?:[/:?]|$)/i.test(u)) return LinkKind.Dropbox;
   if (/^https?:\/\/(?:[A-Za-z0-9-]+\.)*(?:bilibili\.com|b23\.tv|bili2233\.cn|xiaohongshu\.com|xhslink\.com|xhslink\.cn|weibo\.com|weibo\.cn|acfun\.cn|pixiv\.net|chenzhongtech\.com|douyin\.com|iesdouyin\.com|tiktok\.com|youtube\.com|youtu\.be|vimeo\.com|kuaishou\.com|gifshow\.com|ixigua\.com|youku\.com|iqiyi\.com|mgtv\.com|v\.qq\.com)(?:[/:?]|$)/i.test(u)) return LinkKind.VideoPage;
+  if (/^https?:\/\/(?:(?:www\.)?(?:alipan\.com|aliyundrive\.com)|cloud\.189\.cn|pan\.wo\.cn|www\.woozooo\.com|drive\.google\.com|1drv\.ms|onedrive\.live\.com|share\.weiyun\.com)(?:[/:?]|$)/i.test(u)) return LinkKind.OtherCloud;
   if (peerTubeApi(u) !== '') return LinkKind.PeerTube;
   return LinkKind.Direct;
 }

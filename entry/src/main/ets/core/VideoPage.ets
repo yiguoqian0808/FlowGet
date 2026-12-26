@@ -67,6 +67,16 @@ export function inlineObject(html: string, marker: string): string {
 }
 
 class AddressEntry { url: string = ''; src: string = ''; }
+class KRep {
+  url: string = '';
+  width?: number;
+  height?: number;
+  fileSize?: number;
+  maxBitrate?: number;
+  avgBitrate?: number;
+}
+class KAdapt { representation?: KRep[]; }
+class KManifest { adaptationSet?: KAdapt[]; }
 class KCdnEntry { cdn: string = ''; }
 class KAtlas { cdnList: KCdnEntry[] = []; list: string[] = []; }
 class KExtParams { atlas: KAtlas | undefined = undefined; }
@@ -74,6 +84,7 @@ class KPhoto {
   photoId: string = '';
   caption: string = '';
   mainMvUrls: AddressEntry[] = [];
+  manifest?: KManifest;
   ext_params: KExtParams | undefined = undefined;
 }
 class KNode { photo: KPhoto | undefined = undefined; }
@@ -91,6 +102,7 @@ class DRouter { loaderData: Record<string, DRouterNode> = {}; }
 export class KuaishouParsed {
   caption: string = '';
   video: string = '';
+  height: number = 0;
   images: string[] = [];
 }
 
@@ -135,12 +147,36 @@ function findKuaishouPhoto(html: string, id: string): KPhoto | undefined {
   return fallback;
 }
 
-export function kuaishouResult(html: string, id: string): KuaishouParsed {
+export function kuaishouResult(html: string, id: string, preference: string = 'highest'): KuaishouParsed {
   const out = new KuaishouParsed();
   const photo = findKuaishouPhoto(html, id);
   if (!photo) return out;
   out.caption = typeof photo.caption === 'string' ? photo.caption : '';
-  out.video = firstAddress(photo.mainMvUrls, MediaSite.Kuaishou);
+  const candidates: DouyinStream[] = [];
+  const adaptSets = photo.manifest?.adaptationSet;
+  if (Array.isArray(adaptSets)) {
+    for (const aset of adaptSets) {
+      const reps = aset?.representation;
+      if (!Array.isArray(reps)) continue;
+      for (const rep of reps) {
+        if (!rep || typeof rep.url !== 'string' || !mediaHostAllowed(rep.url, MediaSite.Kuaishou)) continue;
+        const w = Number(rep.width || 0);
+        const h = Number(rep.height || 0);
+        const s = new DouyinStream();
+        s.url = rep.url;
+        s.height = (w > 0 && h > 0) ? Math.min(w, h) : (h || w || 0);
+        s.size = Number(rep.fileSize || rep.maxBitrate || rep.avgBitrate || 0);
+        candidates.push(s);
+      }
+    }
+  }
+  if (candidates.length > 0) {
+    candidates.sort((a: DouyinStream, b: DouyinStream) => streamOrder(a, b, preference));
+    out.video = candidates[0].url;
+    out.height = candidates[0].height;
+  } else {
+    out.video = firstAddress(photo.mainMvUrls, MediaSite.Kuaishou);
+  }
   const atlas = photo.ext_params?.atlas;
   if (atlas && Array.isArray(atlas.cdnList) && atlas.cdnList.length > 0 && Array.isArray(atlas.list)) {
     const cdn = atlas.cdnList[0]?.cdn || '';

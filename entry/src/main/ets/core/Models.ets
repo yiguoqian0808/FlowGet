@@ -3,6 +3,7 @@ export class DownloadTask {
   id: string = '';
   batchId: string = '';
   provider: string = 'direct';
+  qualityLabel: string = '';
   fileId: string = '';
   sourceUrl: string = '';
   relativePath: string = '';
@@ -31,6 +32,7 @@ export class TransferSpec {
   path: string = '';
   size: number = -1;
   provider: string = 'direct';
+  qualityLabel: string = '';
 }
 export class Snapshot {
   total: number = 0; completed: number = 0; failed: number = 0;

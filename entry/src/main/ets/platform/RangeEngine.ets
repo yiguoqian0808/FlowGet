@@ -1,3 +1,5 @@
+import { biliMediaUrl } from '../core/BiliQuality';
+import { biliHeaders } from './BilibiliResolver';
 import { validContentRange } from '../core/Scheduler';
 import { ChunkProgress } from '../core/TransferSpeed';
 import { rcp } from '@kit.RemoteCommunicationKit';
@@ -91,13 +93,12 @@ function parseTotalFromContentRange(headerVal: string | string[] | undefined): n
 async function resolveTaskHeaders(task: DownloadTask, prepared?: QuarkLease): Promise<ResolvedTransfer> {
   let url = task.sourceUrl;
   const headers: Record<string, string> = {};
-  if (task.provider === 'bilibili' && /^https:\/\/(?:[a-z0-9-]+\.)+bilivideo\.com(?:[/:?]|$)/i.test(task.sourceUrl)) {
-    headers['Referer'] = 'https://www.bilibili.com/';
-    const bc = getAccountCookie('bilibili');
-    if (bc) headers['Cookie'] = bc;
+  if (task.provider === 'bilibili') {
+    if (!biliMediaUrl(task.sourceUrl)) throw new Error('B 站视频地址无效，请重新解析');
+    return { url, headers: biliHeaders() };
   } else if (task.provider === 'douyin' && mediaHostAllowed(task.sourceUrl, MediaSite.Douyin)) {
     headers['Referer'] = DOUYIN_REFERER;
-    headers['User-Agent'] = DOUYIN_UA_MEDIA;
+    headers['User-Agent'] = task.sourceUrl.includes('-web.douyinvod.com') ? DOUYIN_UA_DESKTOP : DOUYIN_UA_MEDIA;
   } else if (task.provider === 'kuaishou' && mediaHostAllowed(task.sourceUrl, MediaSite.Kuaishou)) {
     headers['Referer'] = 'https://v.kuaishou.com/';
     headers['User-Agent'] = DOUYIN_UA_MEDIA;

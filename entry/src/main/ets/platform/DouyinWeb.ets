@@ -311,10 +311,26 @@ export const DOUYIN_READY_JS = `
   ${DOUYIN_SHARED_HELPERS_JS}
   muteAllVideos();
   var tid = pageTargetId();
-  if (readHookWork(tid)) return 'ready';
-  if (readSsrWork(tid)) return 'ready';
-  if (domVideoUrl()) return 'ready';
   var now = Date.now();
+  if (readHookWork(tid)) return 'ready';
+  var ssr = readSsrWork(tid);
+  if (ssr) {
+    var hasImages = (ssr.images && ssr.images.length > 0) ||
+      (ssr.image_post_info && ssr.image_post_info.images && ssr.image_post_info.images.length > 0);
+    var rates = ssr.video && (ssr.video.bit_rate || ssr.video.bitRateList);
+    if (hasImages || (Array.isArray(rates) && rates.length >= 2) || location.hostname !== 'www.douyin.com') {
+      return 'ready';
+    }
+    if (!window.__fgSingleSeenAt) window.__fgSingleSeenAt = now;
+    if (now - window.__fgSingleSeenAt >= 3200) return 'ready';
+    return 'wait';
+  }
+  if (domVideoUrl()) {
+    if (location.hostname !== 'www.douyin.com') return 'ready';
+    if (!window.__fgSingleSeenAt) window.__fgSingleSeenAt = now;
+    if (now - window.__fgSingleSeenAt >= 3200) return 'ready';
+    return 'wait';
+  }
   var unique = [];
   var imgs = document.querySelectorAll('img');
   for (var i = 0; i < imgs.length; i++) {
@@ -417,21 +433,47 @@ export const DOUYIN_EXTRACT_JS = `
     if (v) {
       videoUri = extractUri(v.play_addr || v.playAddr) || (typeof v.vid === 'string' ? v.vid : '');
       video = firstUrl(v.play_addr) || firstUrl(v.playAddr) || firstUrl(v.playApi) || firstUrl(v.play_addr_h264) || firstUrl(v.downloadAddr) || firstUrl(v.download_addr);
+      function allUrls(node) {
+        var out = [];
+        if (!node) return out;
+        if (typeof node === 'string') return node.indexOf('.m3u8') < 0 ? [node] : out;
+        var list = node.url_list || node.urlList || (Array.isArray(node) ? node : null);
+        if (Array.isArray(list)) {
+          for (var i = 0; i < list.length; i++) {
+            var item = list[i];
+            var u = typeof item === 'string' ? item : String((item && (item.src || item.url)) || '');
+            if (u && u.indexOf('.m3u8') < 0 && out.indexOf(u) < 0) out.push(u);
+          }
+          return out;
+        }
+        if (node.src || node.url) {
+          var single = String(node.src || node.url || '');
+          if (single && single.indexOf('.m3u8') < 0) out.push(single);
+        }
+        return out;
+      }
       function addStream(node, rate) {
-        var url = firstUrl(node);
-        if (!url || url.indexOf('.m3u8') >= 0 || streams.length >= 32) return;
-        if (!video) video = url;
-        if (!videoUri) videoUri = extractUri(node);
-        var w = Number(node.width || rate.width || 0);
-        var h = Number(node.height || rate.height || 0);
-        streams.push({url: url, height: Math.min(w,h) || h || w,
-          size: Number(node.data_size || node.dataSize || rate.bit_rate || rate.bitRate || 0)});
+        var urls = allUrls(node);
+        if (!urls.length) return;
+        var w = Number((node && node.width) || (rate && rate.width) || 0);
+        var h = Number((node && node.height) || (rate && rate.height) || 0);
+        var shortSide = (w > 0 && h > 0) ? Math.min(w, h) : (h || w || 0);
+        var sz = Number((node && (node.data_size || node.dataSize)) || (rate && (rate.bit_rate || rate.bitRate)) || 0);
+        var added = 0;
+        for (var ui = 0; ui < urls.length && added < 2 && streams.length < 48; ui++) {
+          var url = urls[ui];
+          if (!video) video = url;
+          if (!videoUri) videoUri = extractUri(node);
+          streams.push({ url: url, height: shortSide, size: sz });
+          added++;
+        }
       }
       var rates = v.bit_rate || v.bitRateList || [];
       for (var i = 0; i < rates.length && i < 30; i++) {
         var r = rates[i];
         if (r) addStream(r.play_addr || r.playAddr, r);
       }
+      addStream(v.download_addr || v.downloadAddr, v);
       addStream(v.play_addr_265 || v.playAddrH265, v);
       addStream(v.play_addr_h264, v);
       addStream(v.play_addr || v.playAddr, v);

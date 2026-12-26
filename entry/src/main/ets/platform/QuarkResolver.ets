@@ -265,8 +265,7 @@ export async function resolveQuark(input: LinkInput, uc: boolean = false, retry?
     ? /^https?:\/\/(?:drive|fast)\.uc\.cn\/s\/([A-Za-z0-9_-]+)(?:[/?#]|$)/i.exec(input.url)
     : /^https?:\/\/pan\.quark\.cn\/s\/([A-Za-z0-9_-]+)(?:[/?#]|$)/i.exec(input.url);
   if (!match) throw new Error(uc ? '请输入 UC 网盘分享地址' : '请输入夸克分享地址');
-  const urlCode = /[?&]pwd=([A-Za-z0-9]{3,8})(?:[&#]|$)/i.exec(input.url);
-  const code = urlCode ? urlCode[1] : input.code;
+  const code = input.code;
   let payload: string = '';
   if (uc) { const body = new UCTokenBody(); body.pwd_id = match[1]; body.passcode = code; payload = JSON.stringify(body); }
   else { const body = new TokenBody(); body.pwd_id = match[1]; body.passcode = code; payload = JSON.stringify(body); }

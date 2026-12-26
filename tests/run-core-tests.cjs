@@ -251,6 +251,33 @@ async function main(){
   await test('Markdown link and separate access code',()=>{const v=I.parseInputs('[文件](https://example.test/a)\n提取码：abc1');assert.equal(v[0].url,'https://example.test/a');assert.equal(v[0].code,'abc1');});
   await test('direct batch accepts surrounding Chinese text',()=>{assert.equal(V.parseBatch('资料下载：https://example.test/a.zip。')[0].path,'a.zip');assert.throws(()=>I.parseInputs('无链接'));});
   await test('Dropbox preserves share authorization parameters',()=>{assert.equal(V.dropboxDownloadUrl('https://www.dropbox.com/scl/fi/abc/a.zip?rlkey=xyz&dl=0'),'https://www.dropbox.com/scl/fi/abc/a.zip?rlkey=xyz&dl=1');assert.throws(()=>V.dropboxDownloadUrl('https://www.dropbox.com/scl/fo/abc/folder'));});
+  await test('Bilibili requests the selected cap and labels the actual returned tier',()=>{
+    const B=require(path.join(tmp,'out/core/BiliQuality'));
+    assert.deepEqual(['highest','1080p','720p','540p','360p'].map(B.biliQn),[127,80,64,32,16]);
+    assert.equal(B.biliQualityLabel(64),'720P');
+    assert.equal(B.biliQualityLabel(16),'360P');
+    assert.equal(B.biliQualityLabel(0),'');
+    assert.equal(B.biliPart('https://example.test/video?p=2',11,[11,22]),22);
+    assert.throws(()=>B.biliPart('https://example.test/video?p=3',11,[11,22]));
+    assert.ok(B.biliMediaUrl('https://example.bilivideo.com/test'));
+    assert.ok(!B.biliMediaUrl('https://example.bilivideo.com.example.test/test'));
+    assert.ok(!B.biliMediaUrl('https://example.bilivideo.com:443@example.test/test'));
+  });
+  await test('every cloud category reserves a passcode field, ordinary URLs and video pages do not',()=>{
+    const other=[V.LinkKind.Direct,V.LinkKind.PeerTube,V.LinkKind.GitHub,V.LinkKind.VideoPage];
+    for(const kind of Object.values(V.LinkKind)) assert.equal(V.isNetdisk(kind),!other.includes(kind));
+    for(const host of ['pan.quark.cn','pan.baidu.com','fast.uc.cn','pan.xunlei.com','yun.139.com','www.123pan.com','115.com','guangyapan.com','ilanzou.com','lanzou.com','www.dropbox.com','www.alipan.com','cloud.189.cn','drive.google.com']){
+      assert.ok(V.isNetdisk(V.classifyLink('https://'+host+'/s/test')),host);
+    }
+  });
+  await test('manual passcode changes apply to a single share and never leak to neighboring entries',()=>{
+    const items=I.parseInputs('https://pan.quark.cn/s/test?pwd=abcd\nhttps://example.test/file\nhttps://drive.uc.cn/s/test 提取码: 2345');
+    assert.deepEqual(items.map(i=>i.code),['abcd','','2345']);
+    V.applyShareCodes(items,['new1','ignored','']);
+    assert.deepEqual(items.map(i=>i.code),['new1','','']);
+    V.applyShareCodes(items,['']);
+    assert.deepEqual(items.map(i=>i.code),['','','']);
+  });
   await test('authorization maps pasted short links to their own platform and leaves public platforms guest-first',()=>{
     const A=require(path.join(tmp,'out/core/PlatformAuth'));
     const list=I.parseInputs('https://v.douyin.com/Test/ 分享 https://b23.tv/abc');
@@ -349,6 +376,13 @@ async function main(){
     assert.equal(MF.isLikelyAlbumMediaPath('资料/clip.MP4'),true);
     assert.equal(MF.isLikelyAlbumMediaPath('资料/photo.webp'),true);
     assert.equal(MF.isLikelyAlbumMediaPath('资料/archive.zip'),false);
+  });
+  await test('kuaishou manifest selects highest bitrate stream and degrades downward cleanly',()=>{
+    const VP=require(path.join(tmp,'out/core/VideoPage'));
+    const html='window.INIT_STATE = {"p1":{"photo":{"photoId":"ks1","caption":"测试","mainMvUrls":[{"url":"https://v1.kwimgs.com/low.mp4"}],"manifest":{"adaptationSet":[{"representation":[{"url":"https://v1.kwimgs.com/540.mp4","width":540,"height":960,"fileSize":2100000},{"url":"https://v1.kwimgs.com/1080.mp4","width":1080,"height":1920,"fileSize":28000000}]}]}}}}';
+    assert.equal(VP.kuaishouResult(html,'ks1','highest').video,'https://v1.kwimgs.com/1080.mp4');
+    assert.equal(VP.kuaishouResult(html,'ks1','720p').video,'https://v1.kwimgs.com/540.mp4');
+    assert.equal(VP.kuaishouResult(html,'ks1','highest').height,1080);
   });
   console.log('TOTAL '+count+' passed');
 }

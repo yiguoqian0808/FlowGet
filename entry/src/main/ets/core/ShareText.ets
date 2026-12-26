@@ -28,6 +28,7 @@ export function parseInputs(text: string): LinkInput[] {
       if (cols.length > 3) throw new Error('批量格式无效');
       const item = new LinkInput();
       item.url = cols[0].trim();
+      item.code = readUrlCode(item.url);
       item.name = cols[1].trim();
       item.size = cols.length > 2 && cols[2].trim() !== '' ? Number(cols[2]) : -1;
       if (item.size !== -1 && (!Number.isSafeInteger(item.size) || item.size < 0)) throw new Error('文件大小无效');

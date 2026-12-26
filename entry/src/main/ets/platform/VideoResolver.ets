@@ -229,28 +229,38 @@ async function fetchPage(address: string, referer: string, cookie: string = ''):
   } finally { client.destroy(); }
 }
 
-/** 尽力探测视频大小（Range 0-1）；不因部分 CDN 拒绝 Range 而阻断下载。 */
-async function probeDouyinVideo(url: string): Promise<number> {
-  const session = rcp.createSession({
+/** 尽力探测视频大小（Range 0-1）；复用共享 Session，遇 403/401 自动换桌面 UA 重试。 */
+async function probeDouyinVideo(url: string, sharedSession?: rcp.Session): Promise<number> {
+  const ownSession = !sharedSession;
+  const session = sharedSession || rcp.createSession({
     requestConfiguration: {
-      transfer: { timeout: { connectMs: 3500, transferMs: 4500 } }
+      transfer: { timeout: { connectMs: 4000, transferMs: 5000 } }
     }
   });
   try {
-    const headers: rcp.RequestHeaders = { 'range': 'bytes=0-1', 'referer': DOUYIN_REFERER, 'user-agent': DOUYIN_UA_MEDIA };
-    const reply = await session.fetch(new rcp.Request(url, 'GET', headers));
-    if (reply.statusCode < 200 || reply.statusCode >= 300) return -1;
-    const type = headerValue(reply.headers, 'content-type').toLowerCase();
-    if (type.includes('text/html') || type.includes('json')) throw new Error('抖音返回的不是视频文件');
-    const contentRange = headerValue(reply.headers, 'content-range');
-    const range = /\/([0-9]+)\s*$/.exec(contentRange);
-    const raw = range ? range[1] : (reply.statusCode === 200 ? headerValue(reply.headers, 'content-length') : '');
-    const n = Number(raw);
-    return raw && Number.isSafeInteger(n) && n > 2 ? n : -1;
+    const uas: string[] = url.includes('-web.douyinvod.com')
+      ? [DOUYIN_UA_DESKTOP, DOUYIN_UA_MEDIA]
+      : [DOUYIN_UA_MEDIA, DOUYIN_UA_DESKTOP];
+    for (let i = 0; i < uas.length; i++) {
+      const headers: rcp.RequestHeaders = { 'range': 'bytes=0-1', 'referer': DOUYIN_REFERER, 'user-agent': uas[i] };
+      const reply = await session.fetch(new rcp.Request(url, 'GET', headers));
+      if ((reply.statusCode === 403 || reply.statusCode === 401) && i === 0) continue;
+      if (reply.statusCode < 200 || reply.statusCode >= 300) return -1;
+      const type = headerValue(reply.headers, 'content-type').toLowerCase();
+      if (type.includes('text/html') || type.includes('json')) throw new Error('抖音返回的不是视频文件');
+      const contentRange = headerValue(reply.headers, 'content-range');
+      const range = /\/([0-9]+)\s*$/.exec(contentRange);
+      const raw = range ? range[1] : (reply.statusCode === 200 ? headerValue(reply.headers, 'content-length') : '');
+      const n = Number(raw);
+      return raw && Number.isSafeInteger(n) && n > 2 ? n : -1;
+    }
+    return -1;
   } catch (e) {
     if (e instanceof Error && e.message.startsWith('抖音返回')) throw e;
     return -1;
-  } finally { session.close(); }
+  } finally {
+    if (ownSession) session.close();
+  }
 }
 
 /**
@@ -540,7 +550,8 @@ async function resolveDouyin(input: LinkInput): Promise<TransferSpec[]> {
             if (res.video) first.streams.push({url: res.video, height: 0, size: 0});
           }
           if (res.images.length || !fromShare || !pending) { finish(); return; }
-          timer = setTimeout(finish, 4500);
+          // 分享页通常只有 540p 低码率预览流，多留出等待窗口让 www.douyin.com 详情接口返回 1080p 高码率 bit_rate
+          timer = setTimeout(finish, first.streams.length <= 1 ? 10000 : 4500);
         }
         if (!pending) finish();
       };
@@ -587,29 +598,43 @@ async function resolveDouyin(input: LinkInput): Promise<TransferSpec[]> {
   if (video) streams.push({ url: video, height: 0, size: 0 });
   streams.sort((a: DouyinStream, b: DouyinStream) => streamOrder(a, b, quality));
   const seen = new Set<string>();
-  const probes: Promise<DouyinStream | undefined>[] = [];
-  for (const stream of streams) {
-    if (!stream || typeof stream.url !== 'string') continue;
-    const url = normalizeMediaUrl(stream.url.replace('/playwm/', '/play/'));
-    if (!mediaHostAllowed(url, MediaSite.Douyin) || seen.has(url) || url.includes('.m3u8')) continue;
-    seen.add(url);
-    const height = stream.height;
-    probes.push(probeDouyinVideo(url).then((size: number): DouyinStream | undefined => {
-      if (size <= 1024) return undefined;
-      return { url, size, height };
-    }).catch((): undefined => undefined));
-    if (probes.length >= 6) break;
-  }
-  const bestPlay = await probeDouyinPlay(payload.videoUri);
+  const probeSession = rcp.createSession({
+    requestConfiguration: {
+      transfer: { timeout: { connectMs: 4000, transferMs: 5000 } }
+    }
+  });
   const verified: DouyinStream[] = [];
-  for (const candidate of await Promise.all(probes)) {
-    if (candidate) verified.push(candidate);
+  let bestPlay: DouyinStream | undefined = undefined;
+  try {
+    const probes: Promise<DouyinStream | undefined>[] = [];
+    for (const stream of streams) {
+      if (!stream || typeof stream.url !== 'string') continue;
+      const url = normalizeMediaUrl(stream.url.replace('/playwm/', '/play/'));
+      if (!mediaHostAllowed(url, MediaSite.Douyin) || seen.has(url) || url.includes('.m3u8')) continue;
+      seen.add(url);
+      const height = stream.height;
+      probes.push(probeDouyinVideo(url, probeSession).then((size: number): DouyinStream | undefined => {
+        if (size <= 1024) return undefined;
+        return { url, size, height };
+      }).catch((): undefined => undefined));
+      if (probes.length >= 10) break;
+    }
+    const playPromise = probeDouyinPlay(payload.videoUri);
+    const probed = await Promise.all(probes);
+    bestPlay = await playPromise;
+    for (const candidate of probed) {
+      if (candidate) verified.push(candidate);
+    }
+  } finally {
+    probeSession.close();
   }
   if (bestPlay) verified.push(bestPlay);
   if (verified.length) {
     verified.sort((a: DouyinStream, b: DouyinStream) => streamOrder(a, b, quality));
     const best = verified[0];
-    return [resolvedSpec(input, best.url, 'douyin', base + '.mp4', best.size, 'douyin:' + id)];
+    const spec = resolvedSpec(input, best.url, 'douyin', base + '.mp4', best.size, 'douyin:' + id);
+    if (best.height > 0) spec.qualityLabel = best.height.toString() + 'P';
+    return [spec];
   }
 
   if (!video) {
@@ -626,7 +651,7 @@ async function resolveKuaishou(input: LinkInput): Promise<TransferSpec[]> {
   url = url.replace('/fw/long-video/', '/fw/photo/').split('?')[0].split('#')[0];
   const id = videoId(url, MediaSite.Kuaishou) || videoId(input.url, MediaSite.Kuaishou) || Date.now().toString(36);
   const html = await fetchPage(url, KUAISHOU_REFERER);
-  const parsed = kuaishouResult(html, id);
+  const parsed = kuaishouResult(html, id, preferredVideoQuality);
   const base = safeTitle(parsed.caption, 'kuaishou_' + id);
   const out: TransferSpec[] = [];
   if (parsed.video) {
@@ -641,7 +666,9 @@ async function resolveKuaishou(input: LinkInput): Promise<TransferSpec[]> {
       if (reply.statusCode >= 200 && reply.statusCode < 300 && rawSize && Number.isSafeInteger(n) && n > 0) size = n;
     } catch (_) { size = -1; }
     finally { session.close(); }
-    out.push(resolvedSpec(input, cleanUrl, 'kuaishou', base + '.mp4', size, 'kuaishou:' + id));
+    const spec = resolvedSpec(input, cleanUrl, 'kuaishou', base + '.mp4', size, 'kuaishou:' + id);
+    if (parsed.height > 0) spec.qualityLabel = parsed.height.toString() + 'P';
+    out.push(spec);
   }
   if (parsed.images.length > 0) {
     let n = 0;
@@ -660,11 +687,11 @@ export async function resolveLocalVideo(input: LinkInput): Promise<TransferSpec[
   const site = mediaSite(input.url);
   if (site === MediaSite.Unknown) throw new Error('不支持此视频链接');
   if (site === MediaSite.Douyin) return resolveDouyin(input);
-  if (site === MediaSite.Weibo) return resolveWeibo(input);
+  if (site === MediaSite.Weibo) return resolveWeibo(input, preferredVideoQuality);
   if (site === MediaSite.Kuaishou) return resolveKuaishou(input);
   if (site === MediaSite.Xhs) {
     const expanded = await expand(input.url, MediaSite.Xhs);
-    return resolveXhs(input, expanded);
+    return resolveXhs(input, expanded, preferredVideoQuality);
   }
   const url = await expand(input.url, site);
   const id = videoId(url, site) || videoId(input.url, site);
@@ -673,5 +700,5 @@ export async function resolveLocalVideo(input: LinkInput): Promise<TransferSpec[
   full.name = input.name; full.size = input.size;
   const part = /[?&]p=([0-9]+)(?:[&#]|$)/.exec(url);
   if (part) full.url += '?p=' + part[1];
-  return [await resolveBilibili(full)];
+  return [await resolveBilibili(full, preferredVideoQuality)];
 }

@@ -3,7 +3,6 @@ import { http } from '@kit.NetworkKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { resolveGitHub } from './GitHubResolver';
 import { resolveQuark } from './QuarkResolver';
-import { resolveBilibili } from './BilibiliResolver';
 import { resolveYouTube, youtubeVideoId } from './YouTubeResolver';
 import { resolveLocalVideo } from './VideoResolver';
 import { hasAccountCookie } from './AccountStore';
@@ -12,7 +11,7 @@ import { MediaSite, mediaSite } from '../core/VideoPage';
 import { TransferSpec } from '../core/Models';
 import { LinkInput, parseInputs } from '../core/ShareText';
 import { validateDirectUrl, safeRelativePath, urlFileName } from '../core/PathPolicy';
-import { LinkKind, classifyLink, platformLabel, directSpec, dropboxDownloadUrl, peerTubeApi, resolvedSpec } from '../providers/Provider';
+import { applyShareCodes, LinkKind, classifyLink, platformLabel, directSpec, dropboxDownloadUrl, peerTubeApi, resolvedSpec } from '../providers/Provider';
 
 class VideoResolution {
   id: number = 0;
@@ -112,8 +111,6 @@ async function resolveSingleEntry(entry: LinkInput, index: number): Promise<Tran
       return [await resolveDropbox(entry)];
     } else if (kind === LinkKind.PeerTube) {
       return [await resolvePeerTube(entry)];
-    } else if (/^https?:\/\/(?:www\.|m\.)?bilibili\.com\/video\//i.test(entry.url)) {
-      return [await resolveBilibili(entry)];
     } else if (youtubeVideoId(entry.url)) {
       return [await resolveYouTube(entry)];
     } else if (mediaSite(entry.url) !== MediaSite.Unknown) {
@@ -129,12 +126,12 @@ async function resolveSingleEntry(entry: LinkInput, index: number): Promise<Tran
     if (auth) throw new PlatformAuthError(auth);
     // 不将服务器异常、签名地址或提取码写入日志和用户提示。
     if (kindForError(entry.url) === LinkKind.Direct) throw new Error('第 ' + (index + 1).toString() + ' 个链接或文件路径无效，请检查输入');
-    if (e instanceof Error && (e.message.includes('尚未接入') || e.message.startsWith('夸克') || e.message.startsWith('UC 网盘') || e.message.startsWith('百度网盘') || e.message.startsWith('分享中没有文件') || e.message.startsWith('抖音') || e.message.startsWith('快手') || e.message.startsWith('微博') || e.message.startsWith('小红书') || e.message.startsWith('YouTube') || e.message.includes('完整单文件格式'))) throw new Error('第 ' + (index + 1).toString() + ' 个链接：' + e.message);
+    if (e instanceof Error && (e.message.includes('尚未接入') || e.message.startsWith('夸克') || e.message.startsWith('UC 网盘') || e.message.startsWith('百度网盘') || e.message.startsWith('分享中没有文件') || e.message.startsWith('B 站') || e.message.startsWith('抖音') || e.message.startsWith('快手') || e.message.startsWith('微博') || e.message.startsWith('小红书') || e.message.startsWith('YouTube') || e.message.includes('完整单文件格式'))) throw new Error('第 ' + (index + 1).toString() + ' 个链接：' + e.message);
     throw new Error('第 ' + (index + 1).toString() + ' 个链接解析失败，请检查链接是否有效');
   }
 }
 
-export async function resolveInputBatch(text: string, manualCode: string = ''): Promise<TransferSpec[]> {
+export async function resolveInputBatch(text: string, codes: string[] = []): Promise<TransferSpec[]> {
   requireFeature('download', '下载');
   const entries = parseInputs(text);
   for (const entry of entries) {
@@ -142,17 +139,7 @@ export async function resolveInputBatch(text: string, manualCode: string = ''): 
     const site = mediaSite(entry.url);
     requireFeature(site === MediaSite.Unknown ? kind : site, platformLabel(entry.url));
   }
-  const trimmedCode = manualCode.trim();
-  if (trimmedCode) {
-    for (const entry of entries) {
-      if (!entry.code) {
-        const k = kindForError(entry.url);
-        if (k === LinkKind.Quark || k === LinkKind.UC) {
-          entry.code = trimmedCode;
-        }
-      }
-    }
-  }
+  applyShareCodes(entries, codes);
   const buckets: TransferSpec[][] = [];
   for (let i = 0; i < entries.length; i++) buckets.push([]);
 

@@ -1,3 +1,5 @@
+import { biliMediaUrl } from '../core/BiliQuality';
+import { biliHeaders } from './BilibiliResolver';
 import { request } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import { QuarkLease, quarkLease } from './QuarkResolver';
@@ -53,15 +55,16 @@ export class AgentEngine {
   }
   async create(task: DownloadTask, path: string, prepared?: QuarkLease): Promise<string> {
     const config: request.agent.Config = { action: request.agent.Action.DOWNLOAD, url: task.sourceUrl, title: 'FlowGet 文件下载', mode: request.agent.Mode.BACKGROUND, method: 'GET', saveas: path, overwrite: false, network: request.agent.Network.ANY, metered: false, roaming: false, retry: false, redirect: true, gauge: false };
-    if (task.provider === 'bilibili' && /^https:\/\/(?:[a-z0-9-]+\.)+bilivideo\.com(?:[/:?]|$)/i.test(task.sourceUrl)) {
-      const bHeaders: Record<string, string> = { 'Referer': 'https://www.bilibili.com/' };
-      const bc = getAccountCookie('bilibili');
-      if (bc) bHeaders['Cookie'] = bc;
-      config.headers = bHeaders;
+    if (task.provider === 'bilibili') {
+      if (!biliMediaUrl(task.sourceUrl)) throw new Error('B 站视频地址无效，请重新解析');
+      config.headers = biliHeaders();
     }
     // 与安卓版 buildMediaHeaders 一致：抖音 CDN 只需 Referer + 移动端 UA，不带 Cookie。
     if (task.provider === 'douyin' && mediaHostAllowed(task.sourceUrl, MediaSite.Douyin)) {
-      config.headers = { 'Referer': DOUYIN_REFERER, 'User-Agent': DOUYIN_UA_MEDIA };
+      config.headers = {
+        'Referer': DOUYIN_REFERER,
+        'User-Agent': task.sourceUrl.includes('-web.douyinvod.com') ? DOUYIN_UA_DESKTOP : DOUYIN_UA_MEDIA
+      };
     }
     if (task.provider === 'kuaishou' && mediaHostAllowed(task.sourceUrl, MediaSite.Kuaishou)) {
       config.headers = { 'Referer': 'https://v.kuaishou.com/', 'User-Agent': DOUYIN_UA_MEDIA };

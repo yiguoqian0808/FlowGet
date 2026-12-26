@@ -11,7 +11,7 @@
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { TransferSpec } from '../core/Models';
 import { LinkInput } from '../core/ShareText';
-import { MediaSite, mediaHostAllowed, inlineObject, videoId } from '../core/VideoPage';
+import { MediaSite, mediaHostAllowed, inlineObject, videoId, DouyinStream, streamOrder } from '../core/VideoPage';
 import { resolvedSpec } from '../providers/Provider';
 import { DOUYIN_UA_DESKTOP, DOUYIN_UA_MEDIA, normalizeMediaUrl, safeTitle } from './DouyinWeb';
 import { getAccountCookie } from './AccountStore';
@@ -25,6 +25,11 @@ const XHS_ACCEPT =
 class XhsStreamItem {
   masterUrl: string = '';
   master_url: string = '';
+  width?: number;
+  height?: number;
+  size?: number;
+  videoBitrate?: number;
+  avgBitrate?: number;
 }
 class XhsStream {
   h265: XhsStreamItem[] = [];
@@ -127,17 +132,45 @@ function extractInitialState(html: string): XhsInitialState {
   return JSON.parse(cleaned) as XhsInitialState;
 }
 
-function pickVideoUrl(note: XhsNote): string {
+class XhsPickedVideo {
+  url: string = '';
+  size: number = -1;
+  height: number = 0;
+}
+
+function pickVideoStream(note: XhsNote, preference: string): XhsPickedVideo | undefined {
   const stream = note.video?.media?.stream;
-  if (!stream) return '';
+  if (!stream) return undefined;
   const groups: XhsStreamItem[][] = [stream.h265, stream.h264, stream.av1, stream.h266];
+  const candidates: DouyinStream[] = [];
+  const realSizes: Map<string, number> = new Map<string, number>();
   for (const group of groups) {
     if (!Array.isArray(group) || group.length === 0) continue;
-    const item = group[0];
-    const u = item ? (item.masterUrl || item.master_url || '') : '';
-    if (u && u !== 'null') return normalizeMediaUrl(u);
+    for (const item of group) {
+      if (!item) continue;
+      const raw = item.masterUrl || item.master_url || '';
+      if (!raw || raw === 'null') continue;
+      const url = normalizeMediaUrl(raw);
+      if (!mediaHostAllowed(url, MediaSite.Xhs)) continue;
+      const w = Number(item.width || 0);
+      const h = Number(item.height || 0);
+      const s = new DouyinStream();
+      s.url = url;
+      s.height = (w > 0 && h > 0) ? Math.min(w, h) : (h || w || 0);
+      const byteSize = Number(item.size || 0);
+      if (Number.isSafeInteger(byteSize) && byteSize > 0) realSizes.set(url, byteSize);
+      s.size = byteSize > 0 ? byteSize : Number(item.videoBitrate || item.avgBitrate || 0);
+      candidates.push(s);
+    }
   }
-  return '';
+  if (candidates.length === 0) return undefined;
+  candidates.sort((a: DouyinStream, b: DouyinStream) => streamOrder(a, b, preference));
+  const best = candidates[0];
+  const out = new XhsPickedVideo();
+  out.url = best.url;
+  out.size = realSizes.get(best.url) ?? -1;
+  out.height = best.height;
+  return out;
 }
 
 /** 照搬 YunX XhsParser.watermarkFreeOrRaw：提取图片 ID 换算无水印原图 CDN 地址。 */
@@ -174,13 +207,14 @@ async function resolveCleanImageUrl(raw: string, cookie: string, sharedSession: 
   }
 }
 
-async function buildNoteSpecs(input: LinkInput, note: XhsNote, id: string, cookie: string): Promise<TransferSpec[]> {
+async function buildNoteSpecs(input: LinkInput, note: XhsNote, id: string, cookie: string, preference: string): Promise<TransferSpec[]> {
   const base = safeTitle(note.title || note.desc || '', 'xhs_' + id);
   const out: TransferSpec[] = [];
-  const video = pickVideoUrl(note);
-  if (video) {
-    if (!mediaHostAllowed(video, MediaSite.Xhs)) throw new Error('小红书视频地址来自未知域名，已拒绝');
-    out.push(resolvedSpec(input, video, 'xhs', base + '.mp4', -1, 'xhs:' + id));
+  const picked = pickVideoStream(note, preference);
+  if (picked) {
+    const spec = resolvedSpec(input, picked.url, 'xhs', base + '.mp4', picked.size, 'xhs:' + id);
+    if (picked.height > 0) spec.qualityLabel = picked.height.toString() + 'P';
+    out.push(spec);
     return out;
   }
   const hasImages = Array.isArray(note.imageList) && note.imageList.length > 0;
@@ -228,7 +262,7 @@ function findNoteInMap(map: Record<string, XhsDetailEntry> | undefined, id: stri
   return undefined;
 }
 
-export async function resolveXhs(input: LinkInput, expandedUrl: string): Promise<TransferSpec[]> {
+export async function resolveXhs(input: LinkInput, expandedUrl: string, preference: string = 'highest'): Promise<TransferSpec[]> {
   const id = videoId(expandedUrl, MediaSite.Xhs);
   if (!id) throw new Error('小红书未识别到笔记 ID');
   // 保留原链接查询串（含 xsec_token），否则小红书会直接拦截。
@@ -245,7 +279,7 @@ export async function resolveXhs(input: LinkInput, expandedUrl: string): Promise
     const html = await fetchXhsPage(XHS_HOME + '/explore/' + id + qs, exploreHeaders, hasCookie);
     const state = extractInitialState(html);
     const note = findNoteInMap(state.note?.noteDetailMap, id);
-    if (note) return await buildNoteSpecs(input, note, id, userCookie);
+    if (note) return await buildNoteSpecs(input, note, id, userCookie, preference);
     exploreErr = '小红书未找到笔记详情';
   } catch (e) {
     exploreErr = e instanceof Error ? e.message : '小红书解析失败';
@@ -278,7 +312,7 @@ export async function resolveXhs(input: LinkInput, expandedUrl: string): Promise
     const html = await fetchXhsPage(XHS_HOME + '/discovery/item/' + id + qs, discoveryHeaders, hasCookie);
     const state = extractInitialState(html);
     const note = state.noteData?.data?.noteData;
-    if (note) return await buildNoteSpecs(input, note, id, userCookie);
+    if (note) return await buildNoteSpecs(input, note, id, userCookie, preference);
     throw new Error('小红书笔记不存在或已删除');
   } catch (e) {
     const msg = e instanceof Error ? e.message : exploreErr;
