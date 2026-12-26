@@ -3,7 +3,7 @@ import { rcp } from '@kit.RemoteCommunicationKit';
 import { TransferSpec } from '../core/Models';
 import { pickQualityIndex } from '../core/MediaFormat';
 import { LinkInput } from '../core/ShareText';
-import { MediaSite, mediaSite, isShortVideoUrl, videoId, kuaishouResult, mediaHostAllowed, inlineObject } from '../core/VideoPage';
+import { DouyinStream, streamOrder, MediaSite, mediaSite, isShortVideoUrl, videoId, kuaishouResult, mediaHostAllowed, inlineObject } from '../core/VideoPage';
 import { resolveBilibili } from './BilibiliResolver';
 import { resolveWeibo } from './WeiboResolver';
 import { resolveXhs } from './XhsResolver';
@@ -39,23 +39,23 @@ export function getVideoQualityPreference(): string {
 
 let cachedTtwid: string = '';
 
-class ProbedVideo {
-  url: string = '';
-  size: number = -1;
-  height: number = 0;
-}
+
 
 class TtwidRegisterBody {
   redirect_url?: string;
 }
 
 class DouyinUrlNode {
+  width?: number;
+  height?: number;
+  data_size?: number;
   uri?: string;
   url_list?: string[];
   urlList?: string[];
 }
 
 class DouyinRateNode {
+  bit_rate?: number;
   play_addr?: DouyinUrlNode;
   playAddr?: DouyinUrlNode;
 }
@@ -64,6 +64,7 @@ class DouyinVideoNode {
   vid?: string;
   play_addr?: DouyinUrlNode;
   playAddr?: DouyinUrlNode;
+  play_addr_265?: DouyinUrlNode;
   play_addr_h264?: DouyinUrlNode;
   download_addr?: DouyinUrlNode;
   downloadAddr?: DouyinUrlNode;
@@ -256,7 +257,7 @@ async function probeDouyinVideo(url: string): Promise<number> {
  * 并发探测 aweme/v1/play 无水印直链（1080p / 720p / 540p / 360p 同步发出，复用单条 Session），
  * 选取体积最大的一路真实 CDN 地址与文件字节数；探测不可用时返回 undefined 由调用方退回 play_addr。
  */
-async function probeDouyinPlay(videoUri: string): Promise<ProbedVideo | undefined> {
+async function probeDouyinPlay(videoUri: string): Promise<DouyinStream | undefined> {
   if (!videoUri || !/^[A-Za-z0-9_-]{6,64}$/.test(videoUri)) return undefined;
   const session = rcp.createSession({
     requestConfiguration: {
@@ -271,8 +272,8 @@ async function probeDouyinPlay(videoUri: string): Promise<ProbedVideo | undefine
     };
     const limit = preferredVideoQuality === 'highest' ? 0 : PLAY_RATIOS.indexOf(preferredVideoQuality);
     const startIdx = Math.max(0, limit);
-    const probeBatch = async (indices: number[]): Promise<ProbedVideo[]> => {
-      const tasks: Promise<ProbedVideo | undefined>[] = indices.map(async (idx: number): Promise<ProbedVideo | undefined> => {
+    const probeBatch = async (indices: number[]): Promise<DouyinStream[]> => {
+      const tasks: Promise<DouyinStream | undefined>[] = indices.map(async (idx: number): Promise<DouyinStream | undefined> => {
         const ratio = PLAY_RATIOS[idx];
         const playUrl = `https://aweme.snssdk.com/aweme/v1/play/?video_id=${encodeURIComponent(videoUri)}&ratio=${ratio}&line=0`;
         try {
@@ -286,7 +287,7 @@ async function probeDouyinPlay(videoUri: string): Promise<ProbedVideo | undefine
           if (!rawLen || !Number.isSafeInteger(size) || size <= 1024) return undefined;
           const finalUrl = normalizeMediaUrl(reply.effectiveUrl ? reply.effectiveUrl.toString() : playUrl);
           if (!mediaHostAllowed(finalUrl, MediaSite.Douyin)) return undefined;
-          const item = new ProbedVideo();
+          const item = new DouyinStream();
           item.url = finalUrl;
           item.size = size;
           item.height = PLAY_HEIGHTS[idx];
@@ -295,7 +296,7 @@ async function probeDouyinPlay(videoUri: string): Promise<ProbedVideo | undefine
           return undefined;
         }
       });
-      const out: ProbedVideo[] = [];
+      const out: DouyinStream[] = [];
       for (const item of await Promise.all(tasks)) {
         if (item) out.push(item);
       }
@@ -317,7 +318,7 @@ async function probeDouyinPlay(videoUri: string): Promise<ProbedVideo | undefine
       }
       return best;
     }
-    const picked = pickQualityIndex(available.map((v: ProbedVideo) => v.height), preferredVideoQuality);
+    const picked = pickQualityIndex(available.map((v: DouyinStream) => v.height), preferredVideoQuality);
     return picked >= 0 ? available[picked] : available[0];
   } finally {
     session.close();
@@ -436,12 +437,23 @@ async function fetchDouyinShareFallback(id: string, type: string): Promise<Douyi
         out.videoUri = (playNode?.uri && !playNode.uri.startsWith('http')) ? playNode.uri : (work.video.vid || '');
         let vUrl = firstNodeUrl(playNode) || firstNodeUrl(work.video.play_addr_h264) || firstNodeUrl(work.video.download_addr || work.video.downloadAddr);
         const rates = work.video.bit_rate || work.video.bitRateList;
-        if (!vUrl && Array.isArray(rates)) {
-          for (const r of rates) {
-            const c = firstNodeUrl(r.play_addr || r.playAddr);
-            if (c) { vUrl = c; break; }
-          }
+        const addStream = (node: DouyinUrlNode | undefined, bitrate: number): void => {
+          if (!node) return;
+          const url = firstNodeUrl(node);
+          if (!url) return;
+          if (!vUrl) vUrl = url;
+          const candidate = new DouyinStream();
+          candidate.url = url;
+          candidate.height = Math.min(node.width || 0, node.height || 0) || node.height || node.width || 0;
+          candidate.size = node.data_size || bitrate;
+          out.streams.push(candidate);
+        };
+        if (Array.isArray(rates)) {
+          for (const r of rates.slice(0, 30)) addStream(r.play_addr || r.playAddr, r.bit_rate || 0);
         }
+        addStream(work.video.play_addr_265, 0);
+        addStream(work.video.play_addr_h264, 0);
+        addStream(playNode, 0);
         if (vUrl) out.video = vUrl.replace('/playwm/', '/play/');
       }
       if (out.images.length > 0 || out.video || out.videoUri) return out;
@@ -477,8 +489,7 @@ async function resolveDouyin(input: LinkInput): Promise<TransferSpec[]> {
   let webError = '';
   let shareWon = false;
 
-  // 并发竞速：在启动隐藏 ArkWeb 的同时并发尝试轻量级 iesdouyin 分享页 HTTP 解析；
-  // 哪一路先返回有效媒体即立即采用并停止隐藏页，显著降低首包等待。
+  // 分享页通常较快但只有预览流，视频额外等待网页提供多码率候选。
   const webPromise: Promise<DouyinPayload | undefined> = run(desktopPage, mobilePage)
     .then((raw: string): DouyinPayload | undefined => {
       const p = decodePayload(raw);
@@ -507,26 +518,36 @@ async function resolveDouyin(input: LinkInput): Promise<TransferSpec[]> {
     ) => {
       let finished = false;
       let pending = 2;
+      let first: DouyinPayload | undefined = undefined;
+      let timer = -1;
+      const finish = (): void => {
+        if (finished) return;
+        finished = true;
+        if (timer >= 0) clearTimeout(timer);
+        if (shareWon && pending > 0) cancelDouyinProbe();
+        resolve(first);
+      };
       const done = (res: DouyinPayload | undefined, fromShare: boolean): void => {
         if (finished) return;
-        if (res) {
-          finished = true;
-          if (fromShare) {
-            shareWon = true;
-            cancelDouyinProbe();
-          }
-          resolve(res);
-          return;
-        }
         pending--;
-        if (pending <= 0) {
-          finished = true;
-          resolve(undefined);
+        if (res && (!res.id || res.id === id)) {
+          if (!first) {
+            first = res;
+            shareWon = fromShare;
+          } else if (!res.images.length && !first.images.length) {
+            first.streams = first.streams.concat(res.streams);
+            first.videoUri = first.videoUri || res.videoUri;
+            if (res.video) first.streams.push({url: res.video, height: 0, size: 0});
+          }
+          if (res.images.length || !fromShare || !pending) { finish(); return; }
+          timer = setTimeout(finish, 4500);
         }
+        if (!pending) finish();
       };
       webPromise.then(
         (res: DouyinPayload | undefined) => done(res, false),
         (err: Object) => {
+          if (first) { finish(); return; }
           if (!finished) {
             finished = true;
             reject(err instanceof Error ? err : new Error(String(err)));
@@ -560,15 +581,37 @@ async function resolveDouyin(input: LinkInput): Promise<TransferSpec[]> {
     return out;
   }
 
-  if (payload.videoUri) {
-    const bestPlay = await probeDouyinPlay(payload.videoUri);
-    if (bestPlay) {
-      out.push(resolvedSpec(input, bestPlay.url, 'douyin', base + '.mp4', bestPlay.size, 'douyin:' + id));
-      return out;
-    }
+  const video = normalizeMediaUrl(payload.video);
+  const quality = preferredVideoQuality;
+  const streams = payload.streams.slice();
+  if (video) streams.push({ url: video, height: 0, size: 0 });
+  streams.sort((a: DouyinStream, b: DouyinStream) => streamOrder(a, b, quality));
+  const seen = new Set<string>();
+  const probes: Promise<DouyinStream | undefined>[] = [];
+  for (const stream of streams) {
+    if (!stream || typeof stream.url !== 'string') continue;
+    const url = normalizeMediaUrl(stream.url.replace('/playwm/', '/play/'));
+    if (!mediaHostAllowed(url, MediaSite.Douyin) || seen.has(url) || url.includes('.m3u8')) continue;
+    seen.add(url);
+    const height = stream.height;
+    probes.push(probeDouyinVideo(url).then((size: number): DouyinStream | undefined => {
+      if (size <= 1024) return undefined;
+      return { url, size, height };
+    }).catch((): undefined => undefined));
+    if (probes.length >= 6) break;
+  }
+  const bestPlay = await probeDouyinPlay(payload.videoUri);
+  const verified: DouyinStream[] = [];
+  for (const candidate of await Promise.all(probes)) {
+    if (candidate) verified.push(candidate);
+  }
+  if (bestPlay) verified.push(bestPlay);
+  if (verified.length) {
+    verified.sort((a: DouyinStream, b: DouyinStream) => streamOrder(a, b, quality));
+    const best = verified[0];
+    return [resolvedSpec(input, best.url, 'douyin', base + '.mp4', best.size, 'douyin:' + id)];
   }
 
-  const video = normalizeMediaUrl(payload.video);
   if (!video) {
     throw new Error(webError || '抖音页面未返回视频地址（可能需要先在「账号」页登录抖音，或作品已删除）');
   }

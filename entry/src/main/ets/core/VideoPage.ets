@@ -99,6 +99,7 @@ export function mediaHostAllowed(url: string, site: MediaSite): boolean {
     return /^https:\/\/(?:[a-z0-9-]+\.)+(?:kwai\.net|ksapisrv\.com|kuaishou\.com|gifshow\.com|yximgs\.com|kwimgs\.com|kwaicdn\.com|ksyuncdn\.com)(?:[/?#]|$)/i.test(url);
   }
   if (site === MediaSite.Douyin) {
+    if (/^https:\/\/v[0-9]+-dy\.ixigua\.com\//i.test(url)) return true;
     return /^https:\/\/(?:[a-z0-9-]+\.)+(?:douyinvod\.com|douyin\.com|iesdouyin\.com|douyinpic\.com|zjcdn\.com|amemv\.com|snssdk\.com|bytecdn\.cn|byteimg\.com|pstatp\.com|toutiaovod\.com|bdxiguavod\.com)(?:[/?#]|$)/i.test(url);
   }
   if (site === MediaSite.Weibo) {
@@ -188,4 +189,22 @@ export function douyinMedia(html: string, id: string): string {
     }
   }
   return '';
+}
+
+export class DouyinStream {
+  url: string = '';
+  height: number = 0;
+  size: number = 0;
+}
+
+// 竖屏以短边作为清晰度，手动档优先命中，其次向下，最后才向上。
+export function streamOrder(a: DouyinStream, b: DouyinStream, quality: string): number {
+  const limit = parseInt(quality, 10);
+  if (limit > 0 && a.height !== b.height) {
+    if (!a.height || !b.height) return b.height - a.height;
+    if (a.height > limit && b.height > limit) return a.height - b.height;
+    if (a.height > limit || b.height > limit) return a.height > limit ? 1 : -1;
+    return b.height - a.height;
+  }
+  return b.size - a.size || b.height - a.height;
 }

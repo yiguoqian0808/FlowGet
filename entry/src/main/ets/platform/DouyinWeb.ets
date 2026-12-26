@@ -1,3 +1,4 @@
+import { DouyinStream } from '../core/VideoPage';
 /*
  * FlowGet - Douyin hidden-page resolver.
  * Ported from YunX (云析) DouyinParser.kt / HeadlessWebView.kt
@@ -411,21 +412,29 @@ export const DOUYIN_EXTRACT_JS = `
 
     var v = (hooked && hooked.video) || (ssr && ssr.video) || null;
     var video = '';
+    var streams = [];
     var videoUri = '';
     if (v) {
       videoUri = extractUri(v.play_addr || v.playAddr) || (typeof v.vid === 'string' ? v.vid : '');
       video = firstUrl(v.play_addr) || firstUrl(v.playAddr) || firstUrl(v.playApi) || firstUrl(v.play_addr_h264) || firstUrl(v.downloadAddr) || firstUrl(v.download_addr);
-      var rates = v.bit_rate || v.bitRateList || null;
-      if (!video && rates && rates.length) {
-        for (var i = 0; i < rates.length; i++) {
-          var c = firstUrl(rates[i].play_addr) || firstUrl(rates[i].playAddr);
-          if (c) {
-            video = c;
-            if (!videoUri) videoUri = extractUri(rates[i].play_addr || rates[i].playAddr);
-            break;
-          }
-        }
+      function addStream(node, rate) {
+        var url = firstUrl(node);
+        if (!url || url.indexOf('.m3u8') >= 0 || streams.length >= 32) return;
+        if (!video) video = url;
+        if (!videoUri) videoUri = extractUri(node);
+        var w = Number(node.width || rate.width || 0);
+        var h = Number(node.height || rate.height || 0);
+        streams.push({url: url, height: Math.min(w,h) || h || w,
+          size: Number(node.data_size || node.dataSize || rate.bit_rate || rate.bitRate || 0)});
       }
+      var rates = v.bit_rate || v.bitRateList || [];
+      for (var i = 0; i < rates.length && i < 30; i++) {
+        var r = rates[i];
+        if (r) addStream(r.play_addr || r.playAddr, r);
+      }
+      addStream(v.play_addr_265 || v.playAddrH265, v);
+      addStream(v.play_addr_h264, v);
+      addStream(v.play_addr || v.playAddr, v);
     }
     if (!video && !images.length) video = domVideoUrl();
     if (video) {
@@ -448,7 +457,7 @@ export const DOUYIN_EXTRACT_JS = `
       if (tail > 0) pageTitle = pageTitle.substring(0, tail);
       if (pageTitle !== '抖音' && pageTitle.indexOf('验证码') < 0) title = pageTitle;
     }
-    return JSON.stringify({ id: id, title: title, video: video, videoUri: videoUri, images: images, error: '' });
+    return JSON.stringify({ id: id, title: title, streams: streams, video: video, videoUri: videoUri, images: images, error: '' });
   } catch (e) {
     return JSON.stringify({ id: '', title: '', video: '', videoUri: '', images: [], error: 'js: ' + e });
   }
@@ -484,6 +493,7 @@ export class DouyinPayload {
   id: string = '';
   title: string = '';
   video: string = '';
+  streams: DouyinStream[] = [];
   videoUri: string = '';
   images: string[] = [];
   error: string = '';
@@ -495,6 +505,7 @@ export function decodePayload(raw: string): DouyinPayload {
   if (text.startsWith('"')) text = JSON.parse(text) as string;
   const out = JSON.parse(text) as DouyinPayload;
   if (!out || typeof out !== 'object') throw new Error('抖音页面返回格式异常');
+  if (!Array.isArray(out.streams)) out.streams = [];
   if (!Array.isArray(out.images)) out.images = [];
   if (typeof out.video !== 'string') out.video = '';
   if (typeof out.videoUri !== 'string') out.videoUri = '';
