@@ -1,3 +1,4 @@
+import { quarkResponseCookies } from '../core/QuarkCookies';
 import { http } from '@kit.NetworkKit';
 import { DownloadTask, TransferSpec } from '../core/Models';
 import { sameShareFile } from '../core/Recovery';
@@ -111,14 +112,7 @@ async function requestText(address: string, body: string = '', origin: string = 
     }
     const out = new HttpText(); out.text = rawText;
     // 服务端新下发的 __pugs / __puus / __pus 必须排在旧 userCookie 之前，避免被旧值覆盖。
-    const respCookies: string[] = [];
-    const rawRespCookie = response.cookies || '';
-    const pugs = /(?:^|[\s;,])(__pugs=[A-Za-z0-9%._~+\/=-]{1,4096})(?=[\s;,]|$)/.exec(rawRespCookie);
-    if (pugs) respCookies.push(pugs[1]);
-    const puus = /(?:^|[\s;,])(__puus=[A-Za-z0-9%._~+\/=-]{1,4096})(?=[\s;,]|$)/.exec(rawRespCookie);
-    if (puus) respCookies.push(puus[1]);
-    const pus = /(?:^|[\s;,])(__pus=[A-Za-z0-9%._~+\/=-]{1,4096})(?=[\s;,]|$)/.exec(rawRespCookie);
-    if (pus) respCookies.push(pus[1]);
+    const respCookies = quarkResponseCookies(response.header as Record<string, Object>, response.cookies || '');
     if (userCookie) respCookies.push(userCookie);
     out.cookie = mergeCookieStrings(respCookies);
     return out;

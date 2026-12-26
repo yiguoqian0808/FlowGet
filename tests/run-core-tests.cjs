@@ -242,6 +242,13 @@ async function main(){
     quarks[1].status=M.TaskState.Unknown;
     assert.deepEqual(S.nextTasks([...quarks,normal],8),[normal]);
   });
+  await test('Quark response session fields prefer Set-Cookie over older cookie jar values',()=>{
+    const {quarkResponseCookies}=require(path.join(tmp,'out/core/QuarkCookies'));
+    assert.deepEqual(quarkResponseCookies({'Set-Cookie':['__puus=fresh; Path=/; Secure','ignored=other','__pus=next; HttpOnly']},
+      '__puus=old; __pugs=guest'),['__pugs=guest','__puus=fresh','__pus=next']);
+    assert.deepEqual(quarkResponseCookies({},'.example.test\tTRUE\t/\tTRUE\t0\t__puus\tupdated\n'),['__puus=updated']);
+    assert.deepEqual(quarkResponseCookies({'set-cookie':'invalid__puus=test; Path=/'},''),[]);
+  });
   await test('Quark native HTTP protocol failure requires a known empty terminal task',()=>{
     const task=Object.assign(new M.DownloadTask(),{provider:'quark-guest',id:'q',engineId:'123',
       status:M.TaskState.Failed,error:'系统下载未完成（Http protocol error）'});
