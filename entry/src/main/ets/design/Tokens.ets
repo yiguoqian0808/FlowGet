@@ -16,8 +16,11 @@ export class ThemePalette {
   errorBg: string = '#FEE2E2';
   primaryBtn: string = '#18181B';
   primaryBtnInk: string = '#FFFFFF';
-  glowTop: string = '#FFFFFF';
-  glowMid: string = '#FFFFFF';
+  glowTop: string = '#E6F0FF';
+  glowMid: string = '#F6FAFF';
+  threadFill: string = '#F1F5FC';
+  threadRim: string = '#CEDAF0';
+  threadSelectedRim: string = '#1D4ED8';
   cardBorder: string = '#E4E4E7';
   cardShadow: string = '#1218181B';
   accentShadow: string = '#362563EB';

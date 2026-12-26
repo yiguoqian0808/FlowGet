@@ -15,6 +15,7 @@ export struct LiquidButton {
   @Prop rimColor: string = '#44FFFFFF';
   @Prop shadowColor: string = '#282563EB';
   @Prop primary: boolean = true;
+  @Prop lightSurface: boolean = false;
   @Prop alwaysGlow: boolean = false;
   @Prop loading: boolean = false;
   @Prop disabled: boolean = false;
@@ -40,7 +41,7 @@ export struct LiquidButton {
       this.rippleY = event.touches[0].y;
     }
     this.rippleScale = 0.25;
-    this.rippleOpacity = 0.48;
+    this.rippleOpacity = this.lightSurface ? 0.22 : 0.48;
     this.getUIContext().animateTo({ curve: curves.springMotion(0.28, 0.58) }, () => {
       this.pressed = true;
       this.scaleXVal = 0.95;
@@ -69,7 +70,7 @@ export struct LiquidButton {
         .height('52%')
         .linearGradient({
           angle: 180,
-          colors: [[this.pressed ? '#28FFFFFF' : '#00FFFFFF', 0.0], ['#00FFFFFF', 1.0]]
+          colors: [[this.pressed ? (this.lightSurface ? '#16FFFFFF' : '#28FFFFFF') : '#00FFFFFF', 0.0], ['#00FFFFFF', 1.0]]
         })
         .hitTestBehavior(HitTestMode.None)
 
@@ -84,7 +85,9 @@ export struct LiquidButton {
         .radialGradient({
           center: ['50%', '50%'],
           radius: 44,
-          colors: [['#AAFFFFFF', 0.0], ['#33FFFFFF', 0.55], ['#00FFFFFF', 1.0]]
+          colors: this.lightSurface && !this.primary
+            ? [['#AA3B82F6', 0.0], ['#3360A5FA', 0.55], ['#0060A5FA', 1.0]]
+            : [['#AAFFFFFF', 0.0], ['#33FFFFFF', 0.55], ['#00FFFFFF', 1.0]]
         })
         .hitTestBehavior(HitTestMode.None)
     }
@@ -120,7 +123,8 @@ export struct LiquidButton {
     .opacity(this.disabled ? 0.5 : 1.0)
     .border({
       width: 1,
-      color: this.pressed ? '#77FFFFFF' : (this.alwaysGlow ? this.rimColor : '#12FFFFFF')
+      color: this.lightSurface ? (this.pressed ? '#699AF2' : this.rimColor)
+        : (this.pressed ? '#77FFFFFF' : (this.alwaysGlow ? this.rimColor : '#12FFFFFF'))
     })
     .shadow(this.pressed
       ? { radius: 20, color: this.shadowColor, offsetX: 0, offsetY: 6 }
@@ -134,7 +138,7 @@ export struct LiquidButton {
             ? hdsEffect.PointLightSourceType.SOFT
             : hdsEffect.PointLightSourceType.NONE,
           illuminatedType: (this.alwaysGlow || this.pressed)
-            ? hdsEffect.PointLightIlluminatedType.BORDER_CONTENT
+            ? (this.lightSurface ? hdsEffect.PointLightIlluminatedType.BORDER : hdsEffect.PointLightIlluminatedType.BORDER_CONTENT)
             : hdsEffect.PointLightIlluminatedType.NONE
         })
         .buildEffect()

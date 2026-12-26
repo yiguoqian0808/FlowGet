@@ -2719,6 +2719,32 @@ struct Index {
     }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
+  @Builder threadRow(options: number[]) {
+    Row({ space: 6 }) {
+      ForEach(options, (n: number) => {
+        LiquidButton({
+          label: n.toString(),
+          lightSurface: !this.darkMode,
+          bgColor: this.darkMode
+            ? (this.maxThreads === n ? this.c().primaryBtn : this.c().background)
+            : (this.maxThreads === n ? this.c().accent : this.c().threadFill),
+          fgColor: this.maxThreads === n ? this.c().primaryBtnInk : this.c().ink,
+          rimColor: this.darkMode ? this.c().cardBorder
+            : (this.maxThreads === n ? this.c().threadSelectedRim : this.c().threadRim),
+          shadowColor: !this.darkMode && this.maxThreads === n ? this.c().accentShadow : this.c().cardShadow,
+          primary: this.maxThreads === n,
+          alwaysGlow: this.maxThreads === n,
+          btnHeight: 38,
+          btnRadius: 10,
+          fontSize: 13,
+          padX: 4,
+          btnWidth: '100%',
+          onTap: () => { this.updateThreads(n); }
+        }).layoutWeight(1);
+      }, (n: number) => n.toString() + (this.darkMode ? '-dark' : '-light'))
+    }.width('100%')
+  }
+
   @Builder settings() {
     Scroll() {
       Column({ space: T.gap }) {
@@ -2863,44 +2889,8 @@ struct Index {
           }.width('100%');
           Text('直接控制单文件 HTTP Range 多分片并发线程数（1 为单连接；2～512 按选定分片并发拉取，不支持 Range 时自动降级）。')
             .fontSize(12).fontColor(this.c().muted).lineHeight(18);
-          Row({ space: 6 }) {
-            ForEach([1, 2, 4, 8, 16], (n: number) => {
-              LiquidButton({
-                label: n.toString(),
-                bgColor: this.maxThreads === n ? this.c().primaryBtn : this.c().background,
-                fgColor: this.maxThreads === n ? this.c().primaryBtnInk : this.c().ink,
-                rimColor: this.c().cardBorder,
-                shadowColor: this.c().cardShadow,
-                primary: this.maxThreads === n,
-                alwaysGlow: this.maxThreads === n,
-                btnHeight: 38,
-                btnRadius: 10,
-                fontSize: 13,
-                padX: 4,
-                btnWidth: '100%',
-                onTap: () => { this.updateThreads(n); }
-              }).layoutWeight(1);
-            }, (n: number) => n.toString())
-          }.width('100%');
-          Row({ space: 6 }) {
-            ForEach([32, 64, 128, 256, 512], (n: number) => {
-              LiquidButton({
-                label: n.toString(),
-                bgColor: this.maxThreads === n ? this.c().primaryBtn : this.c().background,
-                fgColor: this.maxThreads === n ? this.c().primaryBtnInk : this.c().ink,
-                rimColor: this.c().cardBorder,
-                shadowColor: this.c().cardShadow,
-                primary: this.maxThreads === n,
-                alwaysGlow: this.maxThreads === n,
-                btnHeight: 38,
-                btnRadius: 10,
-                fontSize: 13,
-                padX: 4,
-                btnWidth: '100%',
-                onTap: () => { this.updateThreads(n); }
-              }).layoutWeight(1);
-            }, (n: number) => n.toString())
-          }.width('100%');
+          this.threadRow([1, 2, 4, 8, 16]);
+          this.threadRow([32, 64, 128, 256, 512]);
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
           .border({ width: 1, color: this.c().cardBorder })
           .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
