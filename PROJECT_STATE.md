@@ -59,7 +59,7 @@
 仓库： https://github.com/yiguoqian0808/FlowGet
 当前工作分支：main（此前提出 develop/feature/fix 分支方案，尚未实际启用）
 归档前 HEAD：e3e14d353a875312c94fd8ac9857c1999e713ef3
-当前工程版本：1.5.1 beta / versionCode 1005002
+当前工程版本：1.6.0 / versionCode 1006000
 恢复时重新读取实际 HEAD，不将本摘要中的提交号当作永久最新值。
 
 ## 目标和用户要求

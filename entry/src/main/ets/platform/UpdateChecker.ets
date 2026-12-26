@@ -16,8 +16,8 @@ const UPDATE_PREF = 'flowget_update';
 const SNOOZE_KEY = 'snooze_until';
 const POLICY_KEY = 'required_update_policy';
 const SNOOZE_MS = 3 * 24 * 60 * 60 * 1000;
-const FALLBACK_VERSION_CODE = 1005001;
-const FALLBACK_VERSION_NAME = '1.5.1';
+const FALLBACK_VERSION_CODE = 1006000;
+const FALLBACK_VERSION_NAME = '1.6.0';
 
 export class AppVersionInfo {
   versionCode: number = FALLBACK_VERSION_CODE;
