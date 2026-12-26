@@ -1,3 +1,4 @@
+import { PlatformAuthError } from '../core/PlatformAuth';
 import { http } from '@kit.NetworkKit';
 import { TransferSpec } from '../core/Models';
 import { LinkInput } from '../core/ShareText';
@@ -11,6 +12,7 @@ class VideoInfo {
   cid: number = 0;
 }
 class InfoReply {
+  message?: string;
   code: number = -1;
   data: VideoInfo = new VideoInfo();
 }
@@ -41,7 +43,13 @@ async function fetchText(address: string): Promise<string> {
       readTimeout: 15000,
       maxLimit: 2097152
     });
+    if (response.responseCode === 401) throw new PlatformAuthError('bilibili');
     if (response.responseCode !== 200 || typeof response.result !== 'string') throw new Error('视频服务没有返回可用数据');
+    const result = JSON.parse(response.result) as InfoReply;
+    if (result && (result.code === -101 ||
+      (result.code !== 0 && /未登录|请先登录|登录失效|需要登录/.test(result.message || '')))) {
+      throw new PlatformAuthError('bilibili');
+    }
     return response.result;
   } finally {
     client.destroy();

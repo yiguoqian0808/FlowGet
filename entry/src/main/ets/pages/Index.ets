@@ -1,3 +1,4 @@
+import { PlatformAuthError, promptBeforeParse } from '../core/PlatformAuth';
 import { selectAppearance } from '../entryability/EntryAbility';
 import { displayBytes } from '../core/TransferSpeed';
 import { ErrorRow, Issue, issueTitle } from '../core/ErrorJournal';
@@ -138,6 +139,10 @@ struct Index {
   @State hwLoginConfirmOpen: boolean = false;
   @State authPromptOpen: boolean = false;
   @State authTargetKey: string = '';
+  @State optionalBiliLogin: boolean = false;
+  private guestBiliInput: string = '';
+  private resumeAuthInput: string = '';
+  private pastedTextPending: boolean = false;
   @State authTargetLabel: string = '';
   @State announcementOpen: boolean = false;
   @State announcementTitle: string = '';
@@ -439,6 +444,7 @@ struct Index {
       }
       this.inputChanged(text);
       if (this.inputCount > 0) {
+        if (this.promptMissingAccount()) return;
         this.setNotice(`已从剪贴板粘贴并识别到 ${this.inputCount} 个链接`, false);
       } else {
         this.setNotice('已粘贴剪贴板文本，但未识别到有效下载链接', true);
@@ -784,6 +790,7 @@ struct Index {
   }
 
   private inputChanged(value: string): void {
+    if (this.input !== value) this.guestBiliInput = '';
     this.input = value;
     this.previewOpen = false;
     if (!value.trim()) {
@@ -835,6 +842,7 @@ struct Index {
       this.setNotice('请先粘贴分享文案或下载链接', true);
       return;
     }
+    if (this.promptMissingAccount()) return;
     this.busy = true;
     this.notice = '';
     this.previewOpen = false;
@@ -886,9 +894,8 @@ struct Index {
       }
     } catch (e) {
       if (this.input !== submitted || this.extractCode.trim() !== submittedCode) return;
-      const message = (e as Error).message || '';
-      if (/需先登录|要求登录|需要登录|登录墙|登录态失效|会话已失效|请先登录|游客下载大小受限|Cookie.{0,8}失效/i.test(message)) {
-        const account = this.authorizationOptionForInput(submitted);
+      if (e instanceof PlatformAuthError) {
+        const account = findAccountOption(e.key);
         if (account) {
           this.promptPlatformAuthorization(account);
           return;
@@ -903,21 +910,26 @@ struct Index {
     }
   }
 
-  private authorizationOptionForInput(text: string): AccountOption | undefined {
+  private promptMissingAccount(): boolean {
+    if (!this.ready || this.busy || this.loginOpen || featureDisabled('download')) return false;
+    if (this.authPromptOpen || this.modalQueue.includes('authPrompt')) return true;
     try {
-      for (const entry of parseInputs(text)) {
-        const kind = classifyLink(entry.url);
-        if (kind === LinkKind.Quark) return findAccountOption('quark');
-        if (kind === LinkKind.UC) return findAccountOption('uc');
-        if (/\.douyin\.com\//i.test(entry.url)) return findAccountOption('douyin');
-        if (/\.xiaohongshu\.com\//i.test(entry.url)) return findAccountOption('xhs');
-        if (/\.bilibili\.com\//i.test(entry.url)) return findAccountOption('bilibili');
+      for (const entry of parseInputs(this.input)) {
+        const key = promptBeforeParse(entry.url);
+        if (!key || featureDisabled(key) || (key === 'bilibili' && this.guestBiliInput === this.input)) continue;
+        const opt = findAccountOption(key);
+        if (opt && !isCookieComplete(opt, getAccountCookie(key))) {
+          this.promptPlatformAuthorization(opt, key === 'bilibili');
+          return true;
+        }
       }
     } catch (_) {}
-    return undefined;
+    return false;
   }
 
-  private promptPlatformAuthorization(opt: AccountOption): void {
+  private promptPlatformAuthorization(opt: AccountOption, optional: boolean = false): void {
+    this.optionalBiliLogin = optional;
+    this.resumeAuthInput = this.input;
     this.authTargetKey = opt.key;
     this.authTargetLabel = opt.label;
     this.enqueueModal('authPrompt');
@@ -926,7 +938,7 @@ struct Index {
   private confirmPlatformAuthorization(): void {
     const opt = findAccountOption(this.authTargetKey);
     this.closeModal('authPrompt');
-    if (opt) this.openPlatformLogin(opt);
+    if (opt && this.input === this.resumeAuthInput) this.openPlatformLogin(opt);
   }
 
   private specDir(path: string): string {
@@ -1796,7 +1808,14 @@ struct Index {
             .height(112).backgroundColor(this.c().background).borderRadius(T.radiusSm)
             .fontSize(14).fontColor(this.c().ink).placeholderColor(this.c().muted)
             .border({ width: 1, color: this.c().line })
-            .onChange((value: string) => { this.inputChanged(value); });
+            .onPaste(() => { this.pastedTextPending = true; })
+            .onChange((value: string) => {
+              this.inputChanged(value);
+              if (this.pastedTextPending) {
+                this.pastedTextPending = false;
+                this.promptMissingAccount();
+              }
+            });
 
           Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
             Text(this.inputCount > 0 ? `已识别 ${this.inputCount} 个链接` : '等待粘贴链接')
@@ -2412,6 +2431,7 @@ struct Index {
     this.stopLoginPoll();
     try { this.loginController.stop(); } catch (_) {}
     this.loginOpen = false;
+    this.resumeAuthInput = '';
     this.loginVisitedUrls = [];
     this.loginGuestBaseline = '';
     this.loginBaselineCaptured = false;
@@ -2515,7 +2535,8 @@ struct Index {
     if (!opt) return;
     try {
       const sampled = await this.samplePlatformCookie(opt, false);
-      if (!sampled) return;
+      if (!sampled || !this.loginOpen || this.loginKey !== opt.key) return;
+      if (this.resumeAuthInput && sampled === getAccountCookie(opt.key)) return;
       if (opt.needsGuestBaseline) {
         if (!this.loginBaselineCaptured) return;
         if (sampled === this.loginGuestBaseline) return;
@@ -2569,6 +2590,7 @@ struct Index {
       this.accountVersion++;
       this.refreshAuthorizedAccounts();
       const label = opt.label;
+      const resume = this.resumeAuthInput.length > 0 && this.input === this.resumeAuthInput;
       this.closePlatformLogin();
       const uid = getHuaweiAccount().unionId;
       if (uid && this.service) {
@@ -2579,6 +2601,7 @@ struct Index {
         this.setNotice(`${label} 登录会话已保存（登录华为账号后可跨设备加密同步）`, false);
       }
       if (firstAuthorization && !isHuaweiSignedIn()) this.enqueueModal('hwLogin');
+      if (resume) this.preview();
     } catch (e) {
       appLog.report(Issue.Session, e as Object);
       this.loginHint = (e as Error).message || '保存会话失败，请重新登录';
@@ -3157,11 +3180,19 @@ struct Index {
     Stack({ alignContent: Alignment.Center }) {
       Column().width('100%').height('100%').backgroundColor('#80000000');
       Column({ space: 16 }) {
-        Text('该链接需用户授权').fontSize(19).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
+        Text(this.optionalBiliLogin ? '是否授权哔哩哔哩？' : '该链接需用户授权').fontSize(19).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
         Text(`确认后将打开 ${this.authTargetLabel} 官方登录页面，完成登录后自动保存授权会话。`)
           .fontSize(14).fontColor(this.c().muted).lineHeight(20);
         Row({ space: 12 }) {
-          Button('取消').layoutWeight(1).height(44).onClick(() => { this.closeModal('authPrompt'); });
+          Button(this.optionalBiliLogin ? '游客解析' : '取消').layoutWeight(1).height(44).onClick(() => {
+            const guest = this.optionalBiliLogin && this.resumeAuthInput === this.input;
+            this.resumeAuthInput = '';
+            this.closeModal('authPrompt');
+            if (guest) {
+              this.guestBiliInput = this.input;
+              this.preview();
+            }
+          });
           Button('确认').layoutWeight(1).height(44).backgroundColor(this.c().accent).fontColor(Color.White)
             .onClick(() => { this.confirmPlatformAuthorization(); });
         }.width('100%');

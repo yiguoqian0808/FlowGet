@@ -216,6 +216,21 @@ async function main(){
   await test('Markdown link and separate access code',()=>{const v=I.parseInputs('[文件](https://example.test/a)\n提取码：abc1');assert.equal(v[0].url,'https://example.test/a');assert.equal(v[0].code,'abc1');});
   await test('direct batch accepts surrounding Chinese text',()=>{assert.equal(V.parseBatch('资料下载：https://example.test/a.zip。')[0].path,'a.zip');assert.throws(()=>I.parseInputs('无链接'));});
   await test('Dropbox preserves share authorization parameters',()=>{assert.equal(V.dropboxDownloadUrl('https://www.dropbox.com/scl/fi/abc/a.zip?rlkey=xyz&dl=0'),'https://www.dropbox.com/scl/fi/abc/a.zip?rlkey=xyz&dl=1');assert.throws(()=>V.dropboxDownloadUrl('https://www.dropbox.com/scl/fo/abc/folder'));});
+  await test('authorization maps pasted short links to their own platform and leaves public platforms guest-first',()=>{
+    const A=require(path.join(tmp,'out/core/PlatformAuth'));
+    const list=I.parseInputs('https://v.douyin.com/Test/ 分享 https://b23.tv/abc');
+    assert.equal(A.promptBeforeParse(list[0].url),'');
+    assert.equal(A.promptBeforeParse(list[1].url),'bilibili');
+    for(const u of ['https://bili2233.cn/abc','https://bilibili.com/video/BV1234567890','https://m.bilibili.com/video/av123'])
+      assert.equal(A.promptBeforeParse(u),'bilibili');
+    assert.equal(A.authFailureKey('https://xhslink.cn/a/abc','小红书需要登录后访问'),'xhs');
+    assert.equal(A.authFailureKey('https://iesdouyin.com/share/video/12345678901','登录墙'),'douyin');
+    assert.equal(A.authFailureKey(list[1].url,'网络超时'),'');
+    assert.equal(A.promptBeforeParse('https://b23.tv.example.test/abc'),'');
+    assert.equal(A.promptBeforeParse('https://example.test/file?u=https://b23.tv/abc'),'');
+    assert.equal(A.promptBeforeParse('https://pan.quark.cn/s/abc'),'quark');
+    assert.equal(A.promptBeforeParse('https://fast.uc.cn/s/abc'),'uc');
+  });
   await test('desktop Douyin extraction keeps higher bitrate alternatives with a playable preview',()=>{
     const web=require(path.join(tmp,'out/platform/DouyinWeb'));
     const page=require(path.join(tmp,'out/core/VideoPage'));

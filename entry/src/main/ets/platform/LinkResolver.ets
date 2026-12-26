@@ -1,3 +1,4 @@
+import { PlatformAuthError, authFailureKey } from '../core/PlatformAuth';
 import { http } from '@kit.NetworkKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { resolveGitHub } from './GitHubResolver';
@@ -123,10 +124,13 @@ async function resolveSingleEntry(entry: LinkInput, index: number): Promise<Tran
       throw new Error(platformLabel(entry.url) + (entry.code ? '（已识别提取码）' : '') + ' 本地解析尚未接入');
     }
   } catch (e) {
+    if (e instanceof PlatformAuthError) throw e;
+    const auth = authFailureKey(entry.url, e instanceof Error ? e.message : '');
+    if (auth) throw new PlatformAuthError(auth);
     // 不将服务器异常、签名地址或提取码写入日志和用户提示。
     if (kindForError(entry.url) === LinkKind.Direct) throw new Error('第 ' + (index + 1).toString() + ' 个链接或文件路径无效，请检查输入');
     if (e instanceof Error && (e.message.includes('尚未接入') || e.message.startsWith('夸克') || e.message.startsWith('UC 网盘') || e.message.startsWith('百度网盘') || e.message.startsWith('分享中没有文件') || e.message.startsWith('抖音') || e.message.startsWith('快手') || e.message.startsWith('微博') || e.message.startsWith('小红书') || e.message.startsWith('YouTube') || e.message.includes('完整单文件格式'))) throw new Error('第 ' + (index + 1).toString() + ' 个链接：' + e.message);
-    throw new Error('第 ' + (index + 1).toString() + ' 个链接解析失败，请检查链接是否有效或需要登录');
+    throw new Error('第 ' + (index + 1).toString() + ' 个链接解析失败，请检查链接是否有效');
   }
 }
 
@@ -156,10 +160,11 @@ export async function resolveInputBatch(text: string, manualCode: string = ''): 
   const maxWorkers = Math.min(4, entries.length);
   let cursor = 0;
   let douyinLock: Promise<void> = Promise.resolve();
-  let firstErrorMsg: string = '';
+  let firstError = '';
+  let authKey = '';
 
   const runWorker = async (): Promise<void> => {
-    while (cursor < entries.length && !firstErrorMsg) {
+    while (cursor < entries.length && !firstError) {
       const idx = cursor++;
       const entry = entries[idx];
       try {
@@ -169,7 +174,7 @@ export async function resolveInputBatch(text: string, manualCode: string = ''): 
           douyinLock = new Promise<void>((r: () => void) => { release = r; });
           await prev;
           try {
-            if (!firstErrorMsg) buckets[idx] = await resolveSingleEntry(entry, idx);
+            if (!firstError) buckets[idx] = await resolveSingleEntry(entry, idx);
           } finally {
             release();
           }
@@ -177,8 +182,9 @@ export async function resolveInputBatch(text: string, manualCode: string = ''): 
           buckets[idx] = await resolveSingleEntry(entry, idx);
         }
       } catch (e) {
-        if (!firstErrorMsg) {
-          firstErrorMsg = e instanceof Error ? e.message : String(e);
+        if (!firstError) {
+          if (e instanceof PlatformAuthError) authKey = e.key;
+          firstError = e instanceof Error && e.message ? e.message : '链接解析失败';
         }
       }
     }
@@ -187,7 +193,8 @@ export async function resolveInputBatch(text: string, manualCode: string = ''): 
   const workers: Promise<void>[] = [];
   for (let w = 0; w < maxWorkers; w++) workers.push(runWorker());
   await Promise.all(workers);
-  if (firstErrorMsg) throw new Error(firstErrorMsg);
+  if (authKey) throw new PlatformAuthError(authKey);
+  if (firstError) throw new Error(firstError);
 
   const result: TransferSpec[] = [];
   for (const list of buckets) {
