@@ -1,6 +1,6 @@
 import { request } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
-import { quarkLease } from './QuarkResolver';
+import { QuarkLease, quarkLease } from './QuarkResolver';
 import { getAccountCookie, UA_QUARK_PC, UA_UC_WEB } from './AccountStore';
 import { DOUYIN_REFERER, DOUYIN_UA_DESKTOP, DOUYIN_UA_MEDIA } from './DouyinWeb';
 import { WEIBO_REFERER } from './WeiboResolver';
@@ -51,7 +51,7 @@ export class AgentEngine {
   constructor(context: common.UIAbilityContext) {
     this.context = context;
   }
-  async create(task: DownloadTask, path: string): Promise<string> {
+  async create(task: DownloadTask, path: string, prepared?: QuarkLease): Promise<string> {
     const config: request.agent.Config = { action: request.agent.Action.DOWNLOAD, url: task.sourceUrl, title: 'FlowGet 文件下载', mode: request.agent.Mode.BACKGROUND, method: 'GET', saveas: path, overwrite: false, network: request.agent.Network.ANY, metered: false, roaming: false, retry: false, redirect: true, gauge: false };
     if (task.provider === 'bilibili' && /^https:\/\/(?:[a-z0-9-]+\.)+bilivideo\.com(?:[/:?]|$)/i.test(task.sourceUrl)) {
       const bHeaders: Record<string, string> = { 'Referer': 'https://www.bilibili.com/' };
@@ -76,7 +76,7 @@ export class AgentEngine {
       config.headers = xHeaders;
     }
     if ((task.provider === 'quark-guest' || task.provider === 'uc-guest')) {
-      const lease = await quarkLease(task.fileId);
+      const lease = prepared || await quarkLease(task.fileId);
       config.url = lease.url;
       config.redirect = true;
       const isUc = task.provider === 'uc-guest';

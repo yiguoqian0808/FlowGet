@@ -1,9 +1,9 @@
 import { SpeedWindow } from '../core/TransferSpeed';
-import { releaseQuark, restoreShareForRetry } from '../platform/QuarkResolver';
+import { quarkLease, releaseQuark, restoreShareForRetry } from '../platform/QuarkResolver';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { DownloadTask, HistoryEntry, TaskState, TransferSpec, isLive } from '../core/Models';
-import { nextTasks } from '../core/Scheduler';
+import { canFallbackQuark, nextTasks } from '../core/Scheduler';
 import { detachExpiredRange, planRecovery, RecoveryPlan } from '../core/Recovery';
 import { TaskStore } from '../platform/TaskStore';
 import { LocalStorage } from '../platform/LocalStorage';
@@ -309,6 +309,20 @@ export class DownloadService {
     await this.store.save(t);
   }
 
+  private enqueueWaiters: Array<() => void> = [];
+
+  private releaseLock(): void {
+    const next = this.enqueueWaiters.shift();
+    if (next) next();
+    else this.locked = false;
+  }
+
+  private async acquireForQueue(): Promise<void> {
+    if (!this.initialized) throw new Error('任务中心尚未初始化');
+    if (!this.locked) { this.locked = true; return; }
+    await new Promise<void>((resolve: () => void) => { this.enqueueWaiters.push(resolve); });
+  }
+
   private acquire(): void {
     if (!this.initialized || this.locked) throw new Error('任务中心忙，请稍后再试');
     this.locked = true;
@@ -323,7 +337,7 @@ export class DownloadService {
   async enqueue(specs: TransferSpec[]): Promise<RecoveryPlan> {
     requireFeature('download', '下载');
     for (const spec of specs) requireFeature(providerFeature(spec.provider), '该平台下载');
-    this.acquire();
+    await this.acquireForQueue();
     try {
       const plan = await planRecovery(specs, this.tasks, this.files);
       if (plan.conflicts.length > 0) throw new Error('存在同名或大小不符的文件，请修改目标名称；不会覆盖原文件');
@@ -346,7 +360,7 @@ export class DownloadService {
       await this.store.addBatch(added);
       for (const task of added) this.tasks.push(task);
       return plan;
-    } finally { this.locked = false; }
+    } finally { this.releaseLock(); }
   }
 
   async tick(): Promise<void> {
@@ -368,6 +382,17 @@ export class DownloadService {
           t.total = p.total >= 0 ? p.total : t.expectedBytes;
           t.status = p.status;
           t.error = p.error;
+          if (canFallbackQuark(t)) {
+            await this.rangeEngine.remove(t.engineId);
+            t.engineId = '';
+            t.singleConnection = true;
+            t.status = TaskState.Pending;
+            t.error = '';
+            this.speedSamples.delete(t.id);
+            t.speedBps = 0;
+            await this.save(t);
+            continue;
+          }
           if (before !== t.status && t.status === TaskState.Failed) appLog.report(Issue.Transfer, p.error);
           if (before !== t.status && t.status === TaskState.Unknown) appLog.report(Issue.Inspect, p.error);
           if (p.status === TaskState.Running) {
@@ -434,15 +459,16 @@ export class DownloadService {
         try {
           const path = await this.files.prepare(t.id);
           let rangeId = '';
-          if (this.maxConcurrency > 1) {
-            rangeId = await this.rangeEngine.tryCreateAndStart(t, path, this.maxConcurrency);
+          const lease = t.provider === 'quark-guest' || t.provider === 'uc-guest' ? await quarkLease(t.fileId) : undefined;
+          if (this.maxConcurrency > 1 && !t.singleConnection && !(lease && t.expectedBytes >= 0 && t.expectedBytes < 524288)) {
+            rangeId = await this.rangeEngine.tryCreateAndStart(t, path, this.maxConcurrency, lease);
           }
           if (rangeId) {
             t.engineId = rangeId;
             t.status = TaskState.Running;
             await this.save(t);
           } else {
-            t.engineId = await this.engine.create(t, path);
+            t.engineId = await this.engine.create(t, path, lease);
             await this.save(t);
             await this.engine.start(t.engineId);
             t.status = TaskState.Running;
@@ -470,7 +496,7 @@ export class DownloadService {
         }
       }
       this.live.sync(this.tasks);
-    } finally { this.locked = false; this.kickAlbumQueue(); }
+    } finally { this.releaseLock(); this.kickAlbumQueue(); }
   }
 
   async toggle(id: string): Promise<void> {
@@ -507,7 +533,7 @@ export class DownloadService {
       }
       await this.save(t);
       this.live.sync(this.tasks);
-    } finally { this.locked = false; }
+    } finally { this.releaseLock(); }
   }
 
   async retry(id: string): Promise<void> {
@@ -534,6 +560,7 @@ export class DownloadService {
       if (p.candidates.length !== 1 || p.conflicts.length > 0) throw new Error('目标已存在或由其他任务占用');
       if (t.engineId) {
         if (this.rangeEngine.isRangeId(t.engineId)) {
+          if (t.provider === 'quark-guest') t.singleConnection = true;
           await this.rangeEngine.remove(t.engineId);
         } else {
           await this.engine.remove(t.engineId);
@@ -550,7 +577,7 @@ export class DownloadService {
       t.error = '';
       await this.save(t);
       this.live.sync(this.tasks);
-    } finally { this.locked = false; }
+    } finally { this.releaseLock(); }
   }
 
   /** 从下载列表移除任意状态的任务（自动中止活动引擎、清理临时分片与网盘临时转存；不误删已完成落盘的文件）。 */
@@ -577,7 +604,7 @@ export class DownloadService {
       await this.store.deleteTask(t.id);
       this.tasks.splice(idx, 1);
       this.live.sync(this.tasks);
-    } finally { this.locked = false; }
+    } finally { this.releaseLock(); }
   }
 
   /** 删除已下载文件（同时移除磁盘文件与任务记录，在下载历史中标记为已删除）。 */
@@ -592,7 +619,7 @@ export class DownloadService {
       await this.recordHistory(t, 'deleted', t.total);
       await this.store.deleteTask(t.id);
       this.tasks.splice(idx, 1);
-    } finally { this.locked = false; }
+    } finally { this.releaseLock(); }
   }
 
   async removeHistory(id: string): Promise<void> {
@@ -600,7 +627,7 @@ export class DownloadService {
     try {
       await this.store.deleteHistory(id);
       this.historyRows = this.historyRows.filter((h: HistoryEntry) => h.id !== id);
-    } finally { this.locked = false; }
+    } finally { this.releaseLock(); }
   }
 
   async clearHistory(): Promise<void> {
@@ -608,7 +635,7 @@ export class DownloadService {
     try {
       await this.store.clearHistory();
       this.historyRows = [];
-    } finally { this.locked = false; }
+    } finally { this.releaseLock(); }
   }
 
   isCloudSyncReady(): boolean {
@@ -689,7 +716,7 @@ export class DownloadService {
       report.downloaded = cloudRes.downloaded;
       report.hint = cloudRes.hint;
       return report;
-    } finally { this.locked = false; }
+    } finally { this.releaseLock(); }
   }
 
   async export(id: string): Promise<boolean> {

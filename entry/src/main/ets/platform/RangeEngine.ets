@@ -1,9 +1,10 @@
+import { validContentRange } from '../core/Scheduler';
 import { ChunkProgress } from '../core/TransferSpeed';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { DownloadTask, TaskState } from '../core/Models';
 import { AgentSnapshot } from './AgentEngine';
-import { quarkLease } from './QuarkResolver';
+import { QuarkLease, quarkLease } from './QuarkResolver';
 import { getAccountCookie, UA_QUARK_PC, UA_UC_WEB } from './AccountStore';
 import { DOUYIN_REFERER, DOUYIN_UA_DESKTOP, DOUYIN_UA_MEDIA } from './DouyinWeb';
 import { WEIBO_REFERER } from './WeiboResolver';
@@ -87,7 +88,7 @@ function parseTotalFromContentRange(headerVal: string | string[] | undefined): n
   return Number.isSafeInteger(n) && n > 0 ? n : -1;
 }
 
-async function resolveTaskHeaders(task: DownloadTask): Promise<ResolvedTransfer> {
+async function resolveTaskHeaders(task: DownloadTask, prepared?: QuarkLease): Promise<ResolvedTransfer> {
   let url = task.sourceUrl;
   const headers: Record<string, string> = {};
   if (task.provider === 'bilibili' && /^https:\/\/(?:[a-z0-9-]+\.)+bilivideo\.com(?:[/:?]|$)/i.test(task.sourceUrl)) {
@@ -109,7 +110,7 @@ async function resolveTaskHeaders(task: DownloadTask): Promise<ResolvedTransfer>
     const xc = getAccountCookie('xhs');
     if (xc) headers['Cookie'] = xc;
   } else if (task.provider === 'quark-guest' || task.provider === 'uc-guest') {
-    const lease = await quarkLease(task.fileId);
+    const lease = prepared || await quarkLease(task.fileId);
     url = lease.url;
     const isUc = task.provider === 'uc-guest';
     headers['Referer'] = isUc ? 'https://drive.uc.cn/' : 'https://pan.quark.cn/';
@@ -156,14 +157,14 @@ export class RangeEngine {
    * 尝试以标准 HTTP Range 多分片并发引擎启动任务。
    * 返回 'rcp:<id>' 表示已接管并开始分片并发；返回 '' 表示服务端不支持 Range 或文件过小，应回退系统托管引擎。
    */
-  async tryCreateAndStart(task: DownloadTask, tempPath: string, desiredThreads: number): Promise<string> {
+  async tryCreateAndStart(task: DownloadTask, tempPath: string, desiredThreads: number, prepared?: QuarkLease): Promise<string> {
     if (desiredThreads <= 1) return '';
-    const resolved = await resolveTaskHeaders(task);
+    const resolved = await resolveTaskHeaders(task, prepared);
     const total = await probeRangeSupport(resolved.url, resolved.headers);
-    if (total < MIN_MULTI_SIZE) {
+    if (total < MIN_MULTI_SIZE || (task.expectedBytes > 0 && total !== task.expectedBytes)) {
       return '';
     }
-    const cap = task.provider === 'baidu' ? MAX_BAIDU_WORKERS : MAX_ACTIVE_WORKERS_HARD_CAP;
+    const cap = task.provider === 'quark-guest' ? 2 : task.provider === 'baidu' ? MAX_BAIDU_WORKERS : MAX_ACTIVE_WORKERS_HARD_CAP;
     const workers = Math.max(2, Math.min(cap, desiredThreads));
     const engineId = 'rcp:' + task.id;
     const job = new RangeJob(engineId, resolved.url, resolved.headers, tempPath, total, workers);
@@ -274,14 +275,22 @@ export class RangeEngine {
         listening = false;
         if (resp.statusCode !== 206 || !resp.body) {
           lastErr = 'HTTP ' + resp.statusCode.toString();
+          if ([200, 401, 403, 416, 429].includes(resp.statusCode)) break;
           continue;
         }
         const body = resp.body;
+        const cr = resp.headers ? (resp.headers['content-range'] || resp.headers['Content-Range']) : undefined;
+        if (!validContentRange(Array.isArray(cr) ? cr[0] || '' : cr || '', chunk.start, chunk.end, job.total)) {
+          lastErr = '分片范围不匹配';
+          break;
+        }
         if (body.byteLength !== expectedLen) {
           lastErr = '分片长度不匹配';
           continue;
         }
-        await fs.write(file.fd, body, { offset: chunk.start, length: expectedLen });
+        if (job.canceled || job.paused || job.status !== TaskState.Running) return false;
+        const written = await fs.write(file.fd, body, { offset: chunk.start, length: expectedLen });
+        if (written !== expectedLen) throw new Error('分片写入不完整');
         job.speedBytes += chunk.progress.advance(expectedLen, expectedLen);
         job.doneSet.add(chunk.index);
         job.received += expectedLen;
@@ -342,7 +351,8 @@ export class RangeEngine {
       out.error = '应用重启后分片会话已重置，请点击重试';
       return out;
     }
-    out.status = job.status;
+    // 不在旧写入者退出前开放重试或单连接回退。
+    out.status = job.status === TaskState.Failed && job.runningWorkers > 0 ? TaskState.Running : job.status;
     out.received = job.received;
     out.speedBytes = job.speedBytes;
     out.total = job.total;

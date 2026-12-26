@@ -12,6 +12,7 @@ export class DownloadTask {
   speedBps: number = 0;
   status: TaskState = TaskState.Pending;
   engineId: string = '';
+  singleConnection: boolean = false;
   error: string = '';
   albumPending: boolean = false;
   savedToAlbum: boolean = false;

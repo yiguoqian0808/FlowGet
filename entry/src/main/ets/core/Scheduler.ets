@@ -2,7 +2,15 @@ import { DownloadTask, TaskState, isLive } from './Models';
 export function nextTasks(tasks: DownloadTask[], maxActive: number): DownloadTask[] {
   if (!Number.isInteger(maxActive) || maxActive < 1 || maxActive > 512) throw new Error('并发设置无效');
   const occupied = tasks.filter((t: DownloadTask) => isLive(t.status) || t.status === TaskState.Unknown).length;
-  return tasks.filter((t: DownloadTask) => t.status === TaskState.Pending).slice(0, Math.max(0, maxActive - occupied));
+  let quarkSlots = 2 - tasks.filter((t: DownloadTask) => t.provider === 'quark-guest' &&
+    (isLive(t.status) || t.status === TaskState.Unknown)).length;
+  return tasks.filter((t: DownloadTask) => {
+    if (t.status !== TaskState.Pending) return false;
+    if (t.provider !== 'quark-guest') return true;
+    if (quarkSlots <= 0) return false;
+    quarkSlots--;
+    return true;
+  }).slice(0, Math.max(0, maxActive - occupied));
 }
 export class Segment { start: number = 0; end: number = 0; }
 // RCP 分片规划的纯逻辑基础，实际网络传输尚未接入。
@@ -16,3 +24,8 @@ export function planSegments(bytes: number, connections: number, minChunk: numbe
   return result;
 }
 export function validContentRange(header: string, start: number, end: number, total: number): boolean { return Number.isSafeInteger(start) && Number.isSafeInteger(end) && Number.isSafeInteger(total) && start >= 0 && end >= start && total > end && header.trim().toLowerCase() === `bytes ${start}-${end}/${total}`; }
+
+export function canFallbackQuark(t: DownloadTask): boolean {
+  return t.provider === 'quark-guest' && t.status === TaskState.Failed && !t.singleConnection &&
+    t.engineId === 'rcp:' + t.id && t.received === 0 && t.error.startsWith('分片下载失败');
+}

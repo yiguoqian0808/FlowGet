@@ -9,7 +9,9 @@ async function main(){
     fs.mkdirSync(path.join(tmp,dir));
     for(const name of fs.readdirSync(path.join(source,dir))) if(name.endsWith('.ets')) fs.copyFileSync(path.join(source,dir,name),path.join(tmp,dir,name.replace(/\.ets$/,'.ts')));
   }
-  const files=['core','providers'].flatMap(d=>fs.readdirSync(path.join(tmp,d)).map(n=>path.join(tmp,d,n)));
+  fs.mkdirSync(path.join(tmp,'platform'));
+  fs.copyFileSync(path.join(source,'platform/DouyinWeb.ets'),path.join(tmp,'platform/DouyinWeb.ts'));
+  const files=['platform','core','providers'].flatMap(d=>fs.readdirSync(path.join(tmp,d)).map(n=>path.join(tmp,d,n)));
   const args=['--strict','--target','ES2020','--module','commonjs','--outDir',path.join(tmp,'out'),...files];
   if(process.env.FLOWGET_TSC) cp.execFileSync(process.execPath,[process.env.FLOWGET_TSC,...args],{stdio:'inherit'});
   else cp.execFileSync(process.platform==='win32'?'tsc.cmd':'tsc',args,{stdio:'inherit',shell:process.platform==='win32'});
@@ -214,6 +216,40 @@ async function main(){
   await test('Markdown link and separate access code',()=>{const v=I.parseInputs('[文件](https://example.test/a)\n提取码：abc1');assert.equal(v[0].url,'https://example.test/a');assert.equal(v[0].code,'abc1');});
   await test('direct batch accepts surrounding Chinese text',()=>{assert.equal(V.parseBatch('资料下载：https://example.test/a.zip。')[0].path,'a.zip');assert.throws(()=>I.parseInputs('无链接'));});
   await test('Dropbox preserves share authorization parameters',()=>{assert.equal(V.dropboxDownloadUrl('https://www.dropbox.com/scl/fi/abc/a.zip?rlkey=xyz&dl=0'),'https://www.dropbox.com/scl/fi/abc/a.zip?rlkey=xyz&dl=1');assert.throws(()=>V.dropboxDownloadUrl('https://www.dropbox.com/scl/fo/abc/folder'));});
+  await test('desktop Douyin extraction keeps higher bitrate alternatives with a playable preview',()=>{
+    const web=require(path.join(tmp,'out/platform/DouyinWeb'));
+    const page=require(path.join(tmp,'out/core/VideoPage'));
+    const video={play_addr:{url_list:['https://media.example.test/preview']},bit_rate:[540,1080,720].map(width=>({
+      play_addr:{width,height:width*16/9,url_list:['https://media.example.test/'+width],data_size:width*1234}
+    }))};
+    const raw=require('node:vm').runInNewContext(web.DOUYIN_EXTRACT_JS,{
+      window:{__fgAwemeDetail:JSON.stringify({aweme_detail:{aweme_id:'123456789012',desc:'test',video}})},
+      document:{querySelectorAll:()=>[],querySelector:()=>null,title:''},location:{pathname:'/video/123456789012'}
+    });
+    const streams=web.decodePayload(raw).streams;
+    assert.equal(streams.length,4);
+    for(const [quality,height] of [['highest',1080],['720p',720],['360p',540]]){
+      assert.equal(streams.slice().sort((a,b)=>page.streamOrder(a,b,quality))[0].height,height);
+    }
+    assert.ok(page.mediaHostAllowed('https://v9-dy.ixigua.com/test',page.MediaSite.Douyin));
+    assert.ok(!page.mediaHostAllowed('https://v9-dy.ixigua.com.example.test/test',page.MediaSite.Douyin));
+  });
+  await test('Quark concurrency stays bounded without starving ordinary downloads',()=>{
+    const quarks=Array.from({length:5},()=>Object.assign(new M.DownloadTask(),{provider:'quark-guest'}));
+    const normal=new M.DownloadTask();
+    quarks[0].status=M.TaskState.Running;
+    assert.deepEqual(S.nextTasks([...quarks,normal],8),[quarks[1],normal]);
+    quarks[1].status=M.TaskState.Unknown;
+    assert.deepEqual(S.nextTasks([...quarks,normal],8),[normal]);
+  });
+  await test('Quark fallback only once on a confirmed empty failed range task',()=>{
+    const task=Object.assign(new M.DownloadTask(),{provider:'quark-guest',id:'a',engineId:'rcp:a',
+      status:M.TaskState.Failed,error:'分片下载失败（HTTP 403）'});
+    assert.ok(S.canFallbackQuark(task));
+    for(const change of [{status:M.TaskState.Unknown},{singleConnection:true},{received:1},{engineId:'native'},{provider:'direct'}]){
+      assert.ok(!S.canFallbackQuark({...task,...change}));
+    }
+  });
   await test('video page routing and PeerTube API path',()=>{assert.equal(V.classifyLink('https://v.douyin.com/abc/'),V.LinkKind.VideoPage);assert.equal(V.classifyLink('https://www.bilibili.com/video/BV123'),V.LinkKind.VideoPage);assert.throws(()=>V.directSpec('https://v.douyin.com/abc/'));assert.equal(V.peerTubeApi('https://video.example.test/w/abcdefgh'),'https://video.example.test/api/v1/videos/abcdefgh');assert.equal(V.peerTubeApi('http://video.example.test/w/abcdefgh'),'');});
   await test('resolved file metadata retained and conflicting size rejected',()=>{const input=new I.LinkInput();const s=V.resolvedSpec(input,'https://example.test/a.mp4','peertube','a.mp4',123,'video-id');assert.equal(s.provider,'peertube');assert.equal(s.fileId,'video-id');assert.equal(s.size,123);input.size=10;assert.throws(()=>V.resolvedSpec(input,'https://example.test/a.mp4','peertube','a.mp4',123,'video-id'));});
   await test('all reference cloud hosts route without treating pages as files',()=>{const cases=[['https://pan.quark.cn/s/abc',V.LinkKind.Quark],['https://drive.uc.cn/s/abc',V.LinkKind.UC],['https://pan.baidu.com/s/1abc',V.LinkKind.Baidu],['https://pan.xunlei.com/s/abc',V.LinkKind.Xunlei],['https://yun.139.com/shareweb/#/w/i/abc',V.LinkKind.C139],['https://www.123865.com/s/ab-cd',V.LinkKind.Pan123],['https://abc.share.123pan.cn/123pan/ab-cd',V.LinkKind.Pan123],['https://115cdn.com/s/swabc',V.LinkKind.Pan115],['https://www.guangyapan.com/s/abc',V.LinkKind.Guangya],['https://www.ilanzou.com/s/abc',V.LinkKind.ILanzou],['https://abc.lanzn.com/iabc',V.LinkKind.Lanzou],['https://github.com/example/repo/releases/latest',V.LinkKind.GitHub]];for(const [url,kind] of cases){assert.equal(V.classifyLink(url),kind);assert.throws(()=>V.directSpec(url));}});

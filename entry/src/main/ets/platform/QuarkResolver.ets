@@ -37,7 +37,7 @@ class HttpText { text: string = ''; cookie: string = ''; }
 export class QuarkLease extends LinkLease { cookie: string = ''; cleanupDirFid: string = ''; }
 class GuestFile { session: GuestSession; entry: ShareEntry; constructor(session: GuestSession, entry: ShareEntry) { this.session = session; this.entry = entry; } }
 const pending: Map<string, GuestFile> = new Map<string, GuestFile>();
-const cleanupDirs: Map<string, string> = new Map<string, string>();
+const cleanupDirs: Map<string, string[]> = new Map<string, string[]>();
 const QUARK_TEMP_DIR: string = 'FlowGet临时转存';
 
 function sleepMs(ms: number): Promise<void> {
@@ -310,7 +310,7 @@ export async function quarkLease(identity: string): Promise<QuarkLease> {
   const file = pending.get(identity);
   if (!file) throw new Error('夸克临时会话已结束，请重新解析原分享');
   const lease = await file.session.resolveDownload(file.session.id, file.entry.fid);
-  if (lease.cleanupDirFid) cleanupDirs.set(identity, lease.cleanupDirFid);
+  if (lease.cleanupDirFid) cleanupDirs.set(identity, (cleanupDirs.get(identity) || []).concat([lease.cleanupDirFid]));
   return lease;
 }
 export function releaseQuark(identity: string): void {
@@ -319,6 +319,6 @@ export function releaseQuark(identity: string): void {
   if (dirFid) {
     cleanupDirs.delete(identity);
     const cookie = getAccountCookie('quark');
-    if (cookie) { deleteQuarkFolder(dirFid, cookie); }
+    if (cookie) { for (const fid of dirFid) deleteQuarkFolder(fid, cookie); }
   }
 }
