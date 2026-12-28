@@ -9,9 +9,10 @@ import { FeatureUnavailableError } from '../core/FeaturePolicy';
 import { featureDisabled, initRemoteFeatures, refreshRemoteFeatures } from '../platform/RemoteFeatures';
 import { DOWNLOAD_LIVE_VIEW_ENABLED } from '../platform/LiveProgress';
 import { webview } from '@kit.ArkWeb';
-import { pasteboard } from '@kit.BasicServicesKit';
+import { deviceInfo, pasteboard } from '@kit.BasicServicesKit';
+import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { preferences } from '@kit.ArkData';
-import { hdsEffect } from '@kit.UIDesignKit';
+import { hdsEffect, hdsMaterial, HdsTabs, DividerMode } from '@kit.UIDesignKit';
 import { isNetdisk, classifyLink, platformLabel } from '../providers/Provider';
 import { common } from '@kit.AbilityKit';
 import { DownloadService } from '../services/DownloadService';
@@ -22,6 +23,7 @@ import { parseInputs } from '../core/ShareText';
 import { RecoveryPlan } from '../core/Recovery';
 import { Tokens as T, ThemePalette, palette, transparentTint } from '../design/Tokens';
 import { LiquidButton } from '../design/LiquidButton';
+import { MenuSurface } from '../design/SystemMaterials';
 import { setDouyinExtractor, pollStatus, DOUYIN_HOOK_JS, DOUYIN_READY_JS, DOUYIN_EXTRACT_JS, DOUYIN_DIAG_JS, DOUYIN_TIMEOUT_MS, DOUYIN_SWITCH_MOBILE_MS } from '../platform/DouyinWeb';
 import { ACCOUNT_OPTIONS, AccountOption, findAccountOption, mergeCookieStrings, isCookieComplete, hasCookieKey, initAccounts, getAccountCookie, hasAccountCookie, setAccountCookie, clearAccountCookie } from '../platform/AccountStore';
 import { initHuaweiAccount, isHuaweiSignedIn, maskedHuaweiId, getHuaweiAccount, getHuaweiAvatarSource, signInHuawei, signOutHuawei } from '../platform/HuaweiAccount';
@@ -46,6 +48,21 @@ import {
   openUpdateDownloadPage,
   DEFAULT_DOWNLOAD_PAGE
 } from '../platform/UpdateChecker';
+
+// 部分设备即使报告支持系统材质，也可能不绘制自定义弹窗的背景。
+// 保留不透明的内容底板，HDS 光效只作用于边缘。
+@Extend(Column)
+function dialogPanel(colors: ThemePalette) {
+  .backgroundColor(colors.surface)
+  .border({ width: 1, color: colors.cardBorder })
+  .borderRadius(T.radius)
+  .shadow({ radius: 28, color: colors.cardShadow, offsetY: 10 })
+  .visualEffect(
+    new hdsEffect.HdsEffectBuilder()
+      .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+      .buildEffect()
+  )
+}
 
 @Extend(Button)
 function lightBtn(primary: boolean, borderColor: string, shadowColor: string) {
@@ -78,6 +95,12 @@ struct Index {
   @StorageLink('pendingTab') @Watch('onPendingTab') pendingTab: number = -1;
   @State tab: number = 0;
   @State wide: boolean = false;
+  @StorageProp('portraitWindow') @Watch('resetNavLight') portrait: boolean = false;
+  private readonly dockHeight: number = 62;
+  private readonly dockIcons: Resource[] = [
+    $r('sys.symbol.house'), $r('sys.symbol.arrow_down_circle'), $r('sys.symbol.folder'),
+    $r('sys.symbol.person_crop_circle_fill'), $r('sys.symbol.gearshape')
+  ];
   @State liveBytes: Map<string, number> = new Map<string, number>();
   private runningRows: DownloadTask[] = [];
   private progressTimer: number = -1;
@@ -1717,11 +1740,101 @@ struct Index {
       if (hover) this.navHoverIndex = index;
       else if (this.navHoverIndex === index) this.navHoverIndex = -1;
     })
-    .onClick(() => {
-      this.tab = index;
-      this.page = 0;
-      this.batch = '';
-    });
+    .onClick(() => { this.selectTab(index); });
+  }
+
+  private selectTab(index: number): void {
+    this.tab = index;
+    this.page = 0;
+    this.batch = '';
+  }
+
+  private dockBottom(): number {
+    return Math.max(12, this.safeBottom() + 6);
+  }
+
+  private contentPadding(): Padding {
+    const gap = this.wide ? T.padding : 16;
+    return { top: gap, left: gap, right: gap, bottom: gap + (this.portrait ? this.dockHeight + this.dockBottom() : 0) };
+  }
+
+  private dockItem(label: string, index: number): BottomTabBarStyle {
+    const normal = new SymbolGlyphModifier(this.dockIcons[index]);
+    normal.fontSize(24).fontColor([this.c().dockInk]);
+    const selected = new SymbolGlyphModifier(this.dockIcons[index]);
+    selected.fontSize(24).fontColor([this.c().dockSelected]).fontWeight(FontWeight.Medium);
+    const symbols: TabBarSymbol = { normal: normal, selected: selected };
+    return BottomTabBarStyle.of(symbols, label)
+      .layoutMode(LayoutMode.VERTICAL)
+      .labelStyle({
+        font: { size: 11, weight: FontWeight.Medium },
+        selectedColor: this.c().dockSelected,
+        unselectedColor: this.c().dockInk
+      });
+  }
+
+  @Builder portraitTabs() {
+    if (deviceInfo.sdkApiVersion >= 23) {
+      HdsTabs({ barPosition: BarPosition.End, index: this.tab }) {
+        ForEach(this.labels, (label: string, index: number) => {
+          TabContent() {
+            if (this.tab === index) {
+              this.body();
+            }
+          }.tabBar(this.dockItem(label, index))
+        }, (label: string) => label)
+      }
+      .width('100%').height('100%')
+      .scrollable(false)
+      .animationDuration(0)
+      .barMode(BarMode.Fixed)
+      .barHeight(this.dockHeight)
+      .barOverlap(true)
+      .divider({ mode: DividerMode.NONE })
+      .barFloatingStyle({
+        barWidth: { mediumWidth: 420, largeWidth: 440 },
+        barSideMargin: 16,
+        barBottomMargin: this.dockBottom(),
+        lightColor: this.c().dockLight,
+        systemMaterialEffect: {
+          materialType: hdsMaterial.MaterialType.IMMERSIVE,
+          materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
+        },
+        thermoCtrl: true
+      })
+      .onTabBarClick((index: number) => { this.selectTab(index); })
+      .onChange((index: number) => { if (this.tab !== index) this.selectTab(index); })
+    } else {
+      this.legacyPortraitTabs();
+    }
+  }
+
+  // API 20–22 没有 HDS 悬浮栏，以同一组系统图标和原生模糊保留竖屏入口。
+  @Builder legacyPortraitTabs() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column() { this.body(); }.width('100%').height('100%')
+      Row() {
+        ForEach(this.labels, (label: string, index: number) => {
+          Button({ type: ButtonType.Normal }) {
+            Column({ space: 3 }) {
+              SymbolGlyph(this.dockIcons[index]).fontSize(24)
+                .fontColor([this.tab === index ? this.c().dockSelected : this.c().dockInk])
+              Text(label).fontSize(11).fontWeight(FontWeight.Medium).maxLines(1)
+                .fontColor(this.tab === index ? this.c().dockSelected : this.c().dockInk)
+            }
+          }
+          .layoutWeight(1).height('100%').padding(0)
+          .backgroundColor(Color.Transparent).borderRadius(28)
+          .accessibilityText(label).accessibilitySelected(this.tab === index)
+          .onClick(() => { this.selectTab(index); })
+        }, (label: string) => label)
+      }
+      .width('92%').constraintSize({ maxWidth: 440 }).height(this.dockHeight)
+      .padding({ left: 8, right: 8 }).margin({ bottom: this.dockBottom() })
+      .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, this.blurOptions())
+      .border({ width: 1, color: this.c().cardBorder }).borderRadius(this.dockHeight / 2)
+      .shadow({ radius: 16, color: this.c().cardShadow, offsetY: 4 })
+    }.width('100%').height('100%')
   }
 
   @Builder nav() {
@@ -2103,7 +2216,7 @@ struct Index {
 
         Text(`系统托管引擎 · 当前 ${this.maxThreads} 线程并发 · ${this.autoClipOn ? '已开启剪贴板自动识别' : '可点击右上角粘贴并识别'}`)
           .fontSize(12).fontColor(this.c().muted).padding({ left: 4, bottom: 8 });
-      }.alignItems(HorizontalAlign.Start).width('100%').padding(this.wide ? T.padding : 16)
+      }.alignItems(HorizontalAlign.Start).width('100%').padding(this.contentPadding())
     }.layoutWeight(1).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
@@ -2431,7 +2544,7 @@ struct Index {
         }.layoutWeight(1).width('100%').edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
         this.pagination(this.visible().length);
       }
-    }.alignItems(HorizontalAlign.Start).padding(this.wide ? T.padding : 16).width('100%').layoutWeight(1)
+    }.alignItems(HorizontalAlign.Start).padding(this.contentPadding()).width('100%').layoutWeight(1)
   }
 
   private stopLoginPoll(): void {
@@ -2726,7 +2839,7 @@ struct Index {
             .border({ width: 1, color: this.c().cardBorder })
             .shadow({ radius: 16, color: this.c().cardShadow, offsetX: 0, offsetY: 5 })
         }, (opt: AccountOption) => opt.key + ':' + this.accountVersion.toString())
-      }.alignItems(HorizontalAlign.Start).padding(this.wide ? T.padding : 16).width('100%')
+      }.alignItems(HorizontalAlign.Start).padding(this.contentPadding()).width('100%')
     }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
@@ -2883,6 +2996,7 @@ struct Index {
         Row({ space: 8 }) {
           Text('背景颜色').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
           Select([{ value: '深色' }, { value: '白色' }, { value: '跟随系统' }])
+            .attributeModifier(new MenuSurface())
             .selected(this.appearance)
             .value(this.appearance === 2 ? '跟随系统' : (this.appearance === 1 ? '白色' : '深色'))
             .fontColor(this.c().ink).backgroundColor(this.c().surfaceAlt).borderRadius(10)
@@ -3040,6 +3154,7 @@ struct Index {
           Row({ space: 8 }) {
             Text('视频清晰度').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
             Select(this.qualitySelectOptions())
+              .attributeModifier(new MenuSurface())
               .selected(this.qualityIndex())
               .value(this.qualityLabel(this.videoQuality))
               .font({ size: 13, weight: FontWeight.Medium })
@@ -3129,7 +3244,7 @@ struct Index {
         .hoverEffect(HoverEffect.Highlight)
         .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
         .onClick(() => { this.enqueueModal('contact'); });
-      }.alignItems(HorizontalAlign.Start).padding(this.wide ? T.padding : 16).width('100%')
+      }.alignItems(HorizontalAlign.Start).padding(this.contentPadding()).width('100%')
     }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
@@ -3220,7 +3335,7 @@ struct Index {
             .onClick(() => { this.confirmPlatformAuthorization(); });
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
-        .backgroundColor(this.c().surface).borderRadius(T.radius);
+        .dialogPanel(this.c());
     }.width('100%').height('100%')
   }
 
@@ -3235,7 +3350,7 @@ struct Index {
         Button('确认').height(44).width('100%').backgroundColor(this.c().accent).fontColor(this.c().onSolid)
           .onClick(() => { this.confirmAnnouncement(); });
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 440 })
-        .backgroundColor(this.c().surface).borderRadius(T.radius);
+        .dialogPanel(this.c());
     }.width('100%').height('100%')
   }
 
@@ -3290,15 +3405,7 @@ struct Index {
           }).layoutWeight(2);
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
-        .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
-        .border({ width: 1, color: this.c().cardBorder })
-        .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
-        .borderRadius(T.radius)
-        .visualEffect(
-          new hdsEffect.HdsEffectBuilder()
-            .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
-            .buildEffect()
-        );
+        .dialogPanel(this.c());
     }.width('100%').height('100%')
   }
 
@@ -3361,10 +3468,7 @@ struct Index {
           onTap: () => { this.closeModal('contact'); }
         });
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 400 })
-        .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
-        .border({ width: 1, color: this.c().cardBorder })
-        .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
-        .borderRadius(T.radius);
+        .dialogPanel(this.c());
     }.width('100%').height('100%')
   }
 
@@ -3455,15 +3559,7 @@ struct Index {
           }).layoutWeight(1);
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
-        .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
-        .border({ width: 1, color: this.c().cardBorder })
-        .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
-        .borderRadius(T.radius)
-        .visualEffect(
-          new hdsEffect.HdsEffectBuilder()
-            .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
-            .buildEffect()
-        );
+        .dialogPanel(this.c());
     }.width('100%').height('100%')
   }
 
@@ -3516,15 +3612,7 @@ struct Index {
           }).layoutWeight(2);
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
-        .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
-        .border({ width: 1, color: this.c().cardBorder })
-        .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
-        .borderRadius(T.radius)
-        .visualEffect(
-          new hdsEffect.HdsEffectBuilder()
-            .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
-            .buildEffect()
-        );
+        .dialogPanel(this.c());
     }.width('100%').height('100%')
   }
 
@@ -3575,15 +3663,7 @@ struct Index {
           }).layoutWeight(2);
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
-        .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
-        .border({ width: 1, color: this.c().cardBorder })
-        .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
-        .borderRadius(T.radius)
-        .visualEffect(
-          new hdsEffect.HdsEffectBuilder()
-            .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
-            .buildEffect()
-        );
+        .dialogPanel(this.c());
     }.width('100%').height('100%')
   }
 
@@ -3634,15 +3714,7 @@ struct Index {
           }).layoutWeight(2);
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
-        .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
-        .border({ width: 1, color: this.c().cardBorder })
-        .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
-        .borderRadius(T.radius)
-        .visualEffect(
-          new hdsEffect.HdsEffectBuilder()
-            .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
-            .buildEffect()
-        );
+        .dialogPanel(this.c());
     }.width('100%').height('100%')
   }
 
@@ -3701,8 +3773,7 @@ struct Index {
             .onClick(() => { this.closeErrors(); });
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(20).width('90%').constraintSize({ maxWidth: 440 })
-        .backgroundColor(this.c().surface).borderRadius(T.radius)
-        .border({ width: 1, color: this.c().cardBorder });
+        .dialogPanel(this.c());
     }.width('100%').height('100%')
   }
 
@@ -3754,15 +3825,7 @@ struct Index {
           }).layoutWeight(2);
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
-        .backgroundBlurStyle(BlurStyle.Thin, this.blurOptions())
-        .border({ width: 1, color: this.c().cardBorder })
-        .shadow({ radius: 32, color: this.c().cardShadow, offsetX: 0, offsetY: 14 })
-        .borderRadius(T.radius)
-        .visualEffect(
-          new hdsEffect.HdsEffectBuilder()
-            .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
-            .buildEffect()
-        );
+        .dialogPanel(this.c());
     }.width('100%').height('100%')
   }
 
@@ -3859,31 +3922,39 @@ struct Index {
       if (this.updateRequired) {
         this.requiredUpdatePage();
       } else {
-      Flex({ direction: this.wide ? FlexDirection.Row : FlexDirection.Column }) {
-        if (this.wide) { this.nav(); }
-        this.body();
-        if (!this.wide) { this.nav(); }
-      }.width('100%').height('100%')
-        .onAreaChange((_oldArea: Area, newArea: Area) => {
-          const wide = Number(newArea.width) >= 720;
-          if (this.wide !== wide) {
-            this.resetNavLight();
-            this.wide = wide;
+        if (this.portrait) {
+          if (canIUse('SystemCapability.UIDesign.HDSComponent.Core')) {
+            this.portraitTabs();
+          } else {
+            this.legacyPortraitTabs();
           }
-        })
-      if (this.dyActive) { this.douyinProbe(); }
-      if (this.clipOpen) { this.clipModal(); }
-      if (this.clipPermOpen) { this.clipPermModal(); }
-      if (this.albumPermOpen) { this.albumPermModal(); }
-      if (this.hwLoginConfirmOpen) { this.huaweiLoginConfirmModal(); }
-      if (this.authPromptOpen) { this.authorizationPromptModal(); }
-      if (this.announcementOpen) { this.announcementModal(); }
-      if (this.loginOpen) { this.loginSheet(); }
-      if (this.contactOpen) { this.contactModal(); }
-      if (this.qqWelcomeOpen) { this.qqWelcomeModal(); }
-      if (this.updateOpen) { this.updateModal(); }
-      if (this.errorOpen) { this.errorModal(); }
+        } else {
+          Flex({ direction: this.wide ? FlexDirection.Row : FlexDirection.Column }) {
+            if (this.wide) { this.nav(); }
+            this.body();
+            if (!this.wide) { this.nav(); }
+          }.width('100%').height('100%')
+        }
+        if (this.dyActive) { this.douyinProbe(); }
+        if (this.clipOpen) { this.clipModal(); }
+        if (this.clipPermOpen) { this.clipPermModal(); }
+        if (this.albumPermOpen) { this.albumPermModal(); }
+        if (this.hwLoginConfirmOpen) { this.huaweiLoginConfirmModal(); }
+        if (this.authPromptOpen) { this.authorizationPromptModal(); }
+        if (this.announcementOpen) { this.announcementModal(); }
+        if (this.loginOpen) { this.loginSheet(); }
+        if (this.contactOpen) { this.contactModal(); }
+        if (this.qqWelcomeOpen) { this.qqWelcomeModal(); }
+        if (this.updateOpen) { this.updateModal(); }
+        if (this.errorOpen) { this.errorModal(); }
       }
     }.width('100%').height('100%').backgroundColor(this.c().background)
+      .onAreaChange((_oldArea: Area, newArea: Area) => {
+        const wide = Number(newArea.width) >= 720;
+        if (this.wide !== wide) {
+          this.resetNavLight();
+          this.wide = wide;
+        }
+      })
   }
 }

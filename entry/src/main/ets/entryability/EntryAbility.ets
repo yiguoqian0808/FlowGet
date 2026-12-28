@@ -104,6 +104,17 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageCreate(stage: window.WindowStage): void {
+    // 用应用窗口判断竖屏。输入法挤压内容区时不要重建导航和正在编辑的输入框。
+    try {
+      const main = stage.getMainWindowSync();
+      const bounds = main.getWindowProperties().windowRect;
+      AppStorage.setOrCreate('portraitWindow', bounds.height > bounds.width);
+      main.on('windowSizeChange', (size: window.Size) => {
+        AppStorage.setOrCreate('portraitWindow', size.height > size.width);
+      });
+    } catch (_) {
+      // 窗口暂不可用时仍继续加载首页。
+    }
     stage.loadContent('pages/Index', () => {
       try {
         const win = stage.getMainWindowSync();

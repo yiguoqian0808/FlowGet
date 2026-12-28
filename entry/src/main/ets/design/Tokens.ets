@@ -21,6 +21,9 @@ export class ThemePalette {
   sideGlow: string = '#E7E5FF';
   navFill: string = '#EAF2FF';
   navEdge: string = '#BCD4FC';
+  dockSelected: string = '#007645';
+  dockInk: string = '#222B33';
+  dockLight: string = '#47C990';
   accentInk: string = '#164EBB';
   controlMuted: string = '#556277';
   navGlow: string = '#23508FFF';
@@ -65,6 +68,9 @@ function buildDarkPalette(): ThemePalette {
   p.sideGlow = '#272447';
   p.navFill = '#182943';
   p.navEdge = '#345789';
+  p.dockSelected = '#65E6A5';
+  p.dockInk = '#EFF3F5';
+  p.dockLight = '#63E4B3';
   p.accentInk = '#A1CEFF';
   p.controlMuted = '#B0BDD0';
   p.navGlow = '#365EAAFF';

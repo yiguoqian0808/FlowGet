@@ -1,4 +1,6 @@
-import { curves } from '@kit.ArkUI';
+import { curves, uiMaterial } from '@kit.ArkUI';
+import { deviceInfo } from '@kit.BasicServicesKit';
+import { supportsImmersiveMaterial } from './SystemMaterials';
 import { hdsEffect } from '@kit.UIDesignKit';
 
 import { palette, ThemePalette, transparentTint } from './Tokens';
@@ -107,67 +109,94 @@ export struct LiquidButton {
     });
   }
 
-  build() {
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Row({ space: 6 }) {
-        if (this.loading) {
-          LoadingProgress().width(16).height(16).color(this.fgColor);
-        }
-        Text(this.label)
-          .fontSize(this.fontSize)
-          .minFontSize(10)
-          .maxFontSize(this.fontSize)
-          .fontWeight(this.primary ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.fgColor)
-          .textAlign(TextAlign.Center)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis });
+  @Builder private buttonLabel() {
+    Row({ space: 6 }) {
+      if (this.loading) {
+        LoadingProgress().width(16).height(16).color(this.fgColor);
       }
-      .justifyContent(FlexAlign.Center)
-      .alignItems(VerticalAlign.Center)
+      Text(this.label)
+        .fontSize(this.fontSize)
+        .minFontSize(10)
+        .maxFontSize(this.fontSize)
+        .fontWeight(this.primary ? FontWeight.Medium : FontWeight.Normal)
+        .fontColor(this.fgColor)
+        .textAlign(TextAlign.Center)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis });
     }
-    .accessibilityText(this.label)
-    .hoverEffect(HoverEffect.None)
-    .width(this.btnWidth)
-    .height(this.btnHeight)
-    .padding({ left: this.padX, right: this.padX, top: 0, bottom: 0 })
-    .backgroundColor(this.bgColor)
-    .radialGradient(this.faceGradient())
-    .border({
-      width: 1,
-      color: this.active() ? this.c().accent : this.rimColor
-    })
-    .borderRadius(this.btnRadius)
-    .shadow({
-      radius: this.active() ? 10 : (this.alwaysGlow && !this.disabled ? 8 : 0),
-      color: this.active() ? this.c().focusGlow : (this.alwaysGlow && !this.disabled ? this.shadowColor : '#00000000'),
-      offsetY: this.pressed ? 1 : 3
-    })
-    .scale({
-      x: this.pressed && !this.disabled ? 1 - Math.min(0.04, 4 / Math.max(this.measuredWidth, 1)) : 1,
-      y: this.pressed && !this.disabled ? 0.955 : 1
-    })
-    .onSizeChange((_old: SizeOptions, next: SizeOptions) => {
-      this.measuredWidth = Number(next.width);
-    })
-    .visualEffect(
-      new hdsEffect.HdsEffectBuilder()
-        .pointLight({
-          sourceType: this.active() ? hdsEffect.PointLightSourceType.SOFT : hdsEffect.PointLightSourceType.NONE,
-          illuminatedType: this.active() || (this.alwaysGlow && !this.disabled)
-            ? hdsEffect.PointLightIlluminatedType.BORDER : hdsEffect.PointLightIlluminatedType.NONE,
-          options: { color: this.c().accent, intensity: this.darkMode ? 0.45 : 0.32, height: 24, bloom: 0 }
-        })
-        .buildEffect()
-    )
-    .enabled(!this.disabled)
-    .focusOnTouch(false)
-    .onHover((hover: boolean) => { this.hovered = hover; })
-    .onTouch((event: TouchEvent) => { this.handleTouch(event); })
-    .onClick(() => {
-      if (!this.disabled) {
-        this.onTap();
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+  }
+
+  build() {
+    // 实色主按钮和密集线程选项需要确定的文字对比度，其余中性按钮使用系统交互光效。
+    if (this.bgColor === this.c().surfaceAlt && supportsImmersiveMaterial()) {
+      if (deviceInfo.apiAvailable('26.0.0')) {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL, stateEffect: false }) {
+          this.buttonLabel();
+        }
+        .accessibilityText(this.label)
+        .width(this.btnWidth).height(this.btnHeight)
+        .padding({ left: this.padX, right: this.padX, top: 0, bottom: 0 })
+        .borderRadius(this.btnRadius)
+        .systemMaterial(new uiMaterial.ImmersiveMaterial({
+          style: uiMaterial.ImmersiveStyle.REGULAR,
+          materialColor: this.darkMode ? '#BF292D36' : '#BFE9EEF6',
+          interactive: true,
+          lightEffect: { color: this.c().accent },
+          applyShadow: false
+        }))
+        .enabled(!this.disabled)
+        .focusOnTouch(false)
+        .onClick(() => { if (!this.disabled) this.onTap(); })
       }
-    })
+    } else {
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        this.buttonLabel();
+      }
+      .accessibilityText(this.label)
+      .hoverEffect(HoverEffect.None)
+      .width(this.btnWidth)
+      .height(this.btnHeight)
+      .padding({ left: this.padX, right: this.padX, top: 0, bottom: 0 })
+      .backgroundColor(this.bgColor)
+      .radialGradient(this.faceGradient())
+      .border({
+        width: 1,
+        color: this.active() ? this.c().accent : this.rimColor
+      })
+      .borderRadius(this.btnRadius)
+      .shadow({
+        radius: this.active() ? 10 : (this.alwaysGlow && !this.disabled ? 8 : 0),
+        color: this.active() ? this.c().focusGlow : (this.alwaysGlow && !this.disabled ? this.shadowColor : '#00000000'),
+        offsetY: this.pressed ? 1 : 3
+      })
+      .scale({
+        x: this.pressed && !this.disabled ? 1 - Math.min(0.04, 4 / Math.max(this.measuredWidth, 1)) : 1,
+        y: this.pressed && !this.disabled ? 0.955 : 1
+      })
+      .onSizeChange((_old: SizeOptions, next: SizeOptions) => {
+        this.measuredWidth = Number(next.width);
+      })
+      .visualEffect(
+        new hdsEffect.HdsEffectBuilder()
+          .pointLight({
+            sourceType: this.active() ? hdsEffect.PointLightSourceType.SOFT : hdsEffect.PointLightSourceType.NONE,
+            illuminatedType: this.active() || (this.alwaysGlow && !this.disabled)
+              ? hdsEffect.PointLightIlluminatedType.BORDER : hdsEffect.PointLightIlluminatedType.NONE,
+            options: { color: this.c().accent, intensity: this.darkMode ? 0.45 : 0.32, height: 24, bloom: 0 }
+          })
+          .buildEffect()
+      )
+      .enabled(!this.disabled)
+      .focusOnTouch(false)
+      .onHover((hover: boolean) => { this.hovered = hover; })
+      .onTouch((event: TouchEvent) => { this.handleTouch(event); })
+      .onClick(() => {
+        if (!this.disabled) {
+          this.onTap();
+        }
+      })
+    }
   }
 }

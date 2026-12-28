@@ -43,6 +43,10 @@ async function main(){
         }
       }
       check('accentInk','navFill','navGlow','controlGlow');
+      check('dockSelected','surface');
+      check('dockInk','surface');
+      check('ink','surface');
+      check('muted','surface');
       check('onSolid','accent','accentHover','accentPress');
       check('onSolid','error');
       check('primaryBtnInk','primaryBtn','restingGlow','navGlow','controlGlow');
