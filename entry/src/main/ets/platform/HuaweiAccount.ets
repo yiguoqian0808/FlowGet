@@ -64,11 +64,11 @@ async function cacheAvatarLocally(context: common.UIAbilityContext, url: string,
       return '';
     }
     const targetPath = context.filesDir + '/huawei_avatar_' + Date.now().toString() + '.img';
-    const file = fs.openSync(targetPath, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
+    const file: fs.File = await fs.open(targetPath, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.WRITE_ONLY);
     try {
-      fs.writeSync(file.fd, bytes);
+      await fs.write(file.fd, bytes);
     } finally {
-      fs.closeSync(file.fd);
+      await fs.close(file.fd);
     }
     if (oldPath && oldPath !== targetPath) {
       removeFileQuietly(oldPath);

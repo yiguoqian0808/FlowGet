@@ -58,11 +58,11 @@ async function downloadAudioFile(audioUrl: string, destPath: string, provider: s
     if (resp.statusCode < 200 || resp.statusCode >= 300 || !resp.body || resp.body.byteLength < 64) {
       throw new Error('下载伴音流失败（HTTP ' + resp.statusCode.toString() + '）');
     }
-    const f = fs.openSync(destPath, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
+    const f: fs.File = await fs.open(destPath, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
     try {
-      fs.writeSync(f.fd, resp.body);
+      await fs.write(f.fd, resp.body);
     } finally {
-      fs.closeSync(f);
+      await fs.close(f);
     }
   } finally {
     session.close();
