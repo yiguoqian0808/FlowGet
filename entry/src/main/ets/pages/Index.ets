@@ -10,9 +10,9 @@ import { featureDisabled, initRemoteFeatures, refreshRemoteFeatures } from '../p
 import { DOWNLOAD_LIVE_VIEW_ENABLED } from '../platform/LiveProgress';
 import { webview } from '@kit.ArkWeb';
 import { deviceInfo, pasteboard } from '@kit.BasicServicesKit';
-import { SymbolGlyphModifier } from '@kit.ArkUI';
+import { SymbolGlyphModifier, TextModifier } from '@kit.ArkUI';
 import { preferences } from '@kit.ArkData';
-import { hdsEffect, hdsMaterial, HdsTabs, DividerMode } from '@kit.UIDesignKit';
+import { hdsEffect, hdsMaterial, HdsTabs, DividerMode, HdsListItemCard, SuffixSwitch, SuffixArrow, HdsSideMenu, HdsSideMenuMainItem } from '@kit.UIDesignKit';
 import { isNetdisk, classifyLink, platformLabel } from '../providers/Provider';
 import { common } from '@kit.AbilityKit';
 import { DownloadService } from '../services/DownloadService';
@@ -24,7 +24,7 @@ import { hasIncomingShare, takeIncomingShare } from '../platform/IncomingShare';
 import { RecoveryPlan } from '../core/Recovery';
 import { Tokens as T, ThemePalette, palette, transparentTint } from '../design/Tokens';
 import { LiquidButton } from '../design/LiquidButton';
-import { MenuSurface } from '../design/SystemMaterials';
+import { ControlSurface, PanelSurface, MenuSurface } from '../design/SystemMaterials';
 import { setDouyinExtractor, pollStatus, DOUYIN_HOOK_JS, DOUYIN_READY_JS, DOUYIN_EXTRACT_JS, DOUYIN_DIAG_JS, DOUYIN_TIMEOUT_MS, DOUYIN_SWITCH_MOBILE_MS } from '../platform/DouyinWeb';
 import { ACCOUNT_OPTIONS, AccountOption, findAccountOption, mergeCookieStrings, isCookieComplete, hasCookieKey, initAccounts, getAccountCookie, hasAccountCookie, setAccountCookie, clearAccountCookie } from '../platform/AccountStore';
 import { initHuaweiAccount, isHuaweiSignedIn, maskedHuaweiId, getHuaweiAccount, getHuaweiAvatarSource, signInHuawei, signOutHuawei } from '../platform/HuaweiAccount';
@@ -65,27 +65,6 @@ function dialogPanel(colors: ThemePalette) {
   )
 }
 
-@Extend(Button)
-function lightBtn(primary: boolean, borderColor: string, shadowColor: string) {
-  .border({ width: 1, color: borderColor })
-  .shadow(primary
-    ? { radius: 9, color: shadowColor, offsetX: 0, offsetY: 3 }
-    : { radius: 0, color: '#00000000', offsetX: 0, offsetY: 0 })
-  .hoverEffect(HoverEffect.Highlight)
-  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
-  .stateEffect(true)
-  .visualEffect(
-    new hdsEffect.HdsEffectBuilder()
-      .pointLight({
-        sourceType: hdsEffect.PointLightSourceType.NONE,
-        illuminatedType: primary
-          ? hdsEffect.PointLightIlluminatedType.BORDER
-          : hdsEffect.PointLightIlluminatedType.NONE
-      })
-      .buildEffect()
-  )
-}
-
 @Entry
 @Component
 struct Index {
@@ -96,7 +75,7 @@ struct Index {
   @StorageLink('pendingTab') @Watch('onPendingTab') pendingTab: number = -1;
   @State tab: number = 0;
   @State wide: boolean = false;
-  @StorageProp('portraitWindow') @Watch('resetNavLight') portrait: boolean = false;
+  @StorageProp('portraitWindow') portrait: boolean = false;
   private readonly dockHeight: number = 62;
   private readonly dockIcons: Resource[] = [
     $r('sys.symbol.house'), $r('sys.symbol.arrow_down_circle'), $r('sys.symbol.folder'),
@@ -184,8 +163,6 @@ struct Index {
   @State clipTags: string[] = [];
   @State autoClipOn: boolean = false;
   @State labels: string[] = ['首页', '下载', '文件', '账号', '设置'];
-  @State navHoverIndex: number = -1;
-  @State navPressedIndex: number = -1;
   @State inputFocused: boolean = false;
   @State accountVersion: number = 0;
   @State authorizedAccountKeys: string[] = [];
@@ -250,7 +227,6 @@ struct Index {
 
   onPageHide(): void {
     this.pageVisible = false;
-    this.resetNavLight();
     resetAnnouncementOpen();
     appLog.listen();
     this.updateProgressTimer();
@@ -1721,28 +1697,15 @@ struct Index {
     };
   }
 
-  private resetNavLight(): void {
-    this.navPressedIndex = -1;
-    this.navHoverIndex = -1;
+  private sideItems(): HdsSideMenuMainItem[] {
+    return this.labels.map((label: string, index: number) => new HdsSideMenuMainItem({
+      itemId: 'nav-' + index.toString(), label: label,
+      symbol: new SymbolGlyphModifier(this.dockIcons[index])
+    }));
   }
 
-  private navActive(index: number): boolean {
-    return this.navPressedIndex === index || this.navHoverIndex === index;
-  }
-
-  private navGradient(index: number): RadialGradientOptions {
-    const tint = this.navPressedIndex === index ? this.c().controlGlow : this.c().navGlow;
-    const clear = transparentTint(tint);
-    return {
-      center: this.wide ? ['0%', '50%'] : ['50%', '100%'],
-      radius: this.wide ? 108 : 64,
-      colors: [[this.tab === index || this.navActive(index) ? tint : clear, 0], [clear, 1]]
-    };
-  }
-
-  // 侧栏和底栏共用选中、触摸、鼠标与键盘反馈，只改变指示条与光源方向。
   @Builder navItem(label: string, index: number) {
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
+    Button({ type: ButtonType.Normal }) {
       Flex({
         direction: this.wide ? FlexDirection.Row : FlexDirection.Column,
         alignItems: ItemAlign.Center,
@@ -1757,7 +1720,7 @@ struct Index {
           .minFontSize(10)
           .maxFontSize(this.wide ? 15 : 13)
           .fontWeight(this.tab === index ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.tab === index || this.navActive(index) ? this.c().accentInk : this.c().controlMuted)
+          .fontColor(this.tab === index ? this.c().accentInk : this.c().controlMuted)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
         if (!this.wide) {
@@ -1769,36 +1732,13 @@ struct Index {
     }
     .accessibilityText(label)
     .accessibilitySelected(this.tab === index)
-    .hoverEffect(HoverEffect.None)
-    .backgroundColor(this.tab === index ? this.c().navFill : transparentTint(this.c().navFill))
-    .radialGradient(this.navGradient(index))
-    .border({ width: 1, color: this.tab === index ? this.c().navEdge : transparentTint(this.c().navEdge) })
-    .animation({ duration: this.navPressedIndex === index ? 90 : T.motionFast, curve: Curve.EaseOut })
+    .attributeModifier(new ControlSurface(this.tab === index ? this.c().navFill : this.c().surface, this.c()))
     .width(this.wide ? '100%' : 'auto')
     .layoutWeight(this.wide ? 0 : 1)
     .height(T.touchMin)
     .padding({ left: this.wide ? 12 : 0, right: this.wide ? 12 : 0, top: 0, bottom: 0 })
     .borderRadius(this.wide ? T.radiusSm : T.radiusMd)
-    .visualEffect(
-      new hdsEffect.HdsEffectBuilder()
-        .pointLight({
-          sourceType: this.navActive(index) ? hdsEffect.PointLightSourceType.SOFT : hdsEffect.PointLightSourceType.NONE,
-          illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER,
-          options: { color: this.c().accent, intensity: 0.35, height: 24, bloom: 0 }
-        })
-        .buildEffect()
-    )
     .focusOnTouch(false)
-    .onTouch((event: TouchEvent) => {
-      if (event.type === TouchType.Down) this.navPressedIndex = index;
-      if ((event.type === TouchType.Up || event.type === TouchType.Cancel) && this.navPressedIndex === index) {
-        this.navPressedIndex = -1;
-      }
-    })
-    .onHover((hover: boolean) => {
-      if (hover) this.navHoverIndex = index;
-      else if (this.navHoverIndex === index) this.navHoverIndex = -1;
-    })
     .onClick(() => { this.selectTab(index); });
   }
 
@@ -1912,17 +1852,22 @@ struct Index {
               .buildEffect()
           );
 
-        ForEach(this.labels, (label: string, index: number) => {
-          this.navItem(label, index);
-        }, (label: string) => label)
-
-        Blank()
+        if (canIUse('SystemCapability.UIDesign.HDSPattern.Standard')) {
+          HdsSideMenu({
+            items: this.sideItems(), selectedIndex: this.tab, maxItemTextLines: 1,
+            $selectedIndex: (index: number) => { this.selectTab(index); }
+          }).width('100%').layoutWeight(1)
+        } else {
+          ForEach(this.labels, (label: string, index: number) => {
+            this.navItem(label, index);
+          }, (label: string) => label)
+          Blank()
+        }
         Text(this.stats.active > 0 ? (this.totalSpeed > 0 ? `↓ ${this.formatSpeed(this.totalSpeed)}` : `${this.stats.active} 个下载中`) : '空闲')
           .fontSize(12).fontColor(this.stats.active > 0 ? this.c().accent : this.c().muted).padding({ left: 12, bottom: 12 });
       }.alignItems(HorizontalAlign.Start)
         .padding({ left: 12, right: 12, top: 12 + this.safeTop(), bottom: 12 + this.safeBottom() })
-        .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, this.blurOptions())
-        .border({ width: { right: 1 }, color: this.c().line }).width(176).height('100%')
+        .attributeModifier(new PanelSurface(this.c())).width(176).height('100%')
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
     } else {
       Row({ space: 4 }) {
@@ -1930,8 +1875,7 @@ struct Index {
           this.navItem(label, index);
         }, (label: string) => label)
       }.padding({ left: 10, right: 10, top: 8, bottom: 8 + this.safeBottom() })
-        .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, this.blurOptions())
-        .border({ width: { top: 1 }, color: this.c().line }).width('100%')
+        .attributeModifier(new PanelSurface(this.c())).width('100%')
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     }
   }
@@ -1940,10 +1884,7 @@ struct Index {
     Column({ space: 6 }) {
       Text(value.toString()).fontSize(32).fontWeight(FontWeight.Bold).fontColor(value > 0 ? accentColor : this.c().ink);
       Text(label).fontSize(13).fontColor(this.c().muted);
-    }.alignItems(HorizontalAlign.Start).padding(20).backgroundColor(this.c().surface)
-      .borderRadius(T.radius)
-      .border({ width: 1, color: this.c().cardBorder })
-      .shadow({ radius: 20, color: this.c().cardShadow, offsetX: 0, offsetY: 6 })
+    }.alignItems(HorizontalAlign.Start).padding(20).borderRadius(T.radius).attributeModifier(new PanelSurface(this.c()))
       .hoverEffect(HoverEffect.Highlight)
       .layoutWeight(1)
       .onClick(() => { this.jumpDownloads(filterIndex); })
@@ -1979,20 +1920,19 @@ struct Index {
           Row({ space: 10 }) {
             Text('新建下载').fontSize(20).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
             Blank()
-            Text('粘贴并识别').fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
+            Button('粘贴并识别', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
               .padding({ left: 8, right: 6, top: 4, bottom: 4 })
               .onClick(() => { this.pasteFromClipboard(); });
             if (this.input.length > 0) {
-              Text('清空').fontSize(13).fontColor(this.c().muted).padding({ left: 6, right: 4, top: 4, bottom: 4 })
+              Button('清空', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(13).fontColor(this.c().muted).padding({ left: 6, right: 4, top: 4, bottom: 4 })
                 .onClick(() => { this.inputChanged(''); this.notice = ''; });
             }
           }.width('100%').margin({ top: 2 });
 
           TextArea({ placeholder: '粘贴分享文案或下载链接…', text: this.input })
-            .height(112).backgroundColor(this.c().background).borderRadius(T.radiusSm)
+            .height(112).borderRadius(T.radiusSm)
             .fontSize(14).fontColor(this.c().ink).placeholderColor(this.c().muted)
-            .border({ width: 1, color: this.inputFocused ? this.c().accent : this.c().line })
-            .shadow({ radius: this.inputFocused ? 10 : 0, color: this.inputFocused ? this.c().focusGlow : '#00000000' })
+            .attributeModifier(new PanelSurface(this.c(), true, this.inputFocused))
             .onFocus(() => { this.inputFocused = true; })
             .onBlur(() => { this.inputFocused = false; })
             .onPaste(() => { this.pastedTextPending = true; })
@@ -2026,8 +1966,8 @@ struct Index {
                     .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '46%' });
                   TextInput({ placeholder: '选填', text: this.extractCodes[idx] })
                     .layoutWeight(1).height(38).fontSize(13).fontColor(this.c().ink)
-                    .placeholderColor(this.c().muted).backgroundColor(this.c().background)
-                    .borderRadius(8).border({ width: 1, color: this.c().line }).maxLength(32)
+                    .placeholderColor(this.c().muted)
+                    .borderRadius(8).attributeModifier(new PanelSurface(this.c(), true)).maxLength(32)
                     .onChange((v: string) => {
                       if (this.extractCodes[idx] === v) return;
                       this.extractCodes[idx] = v;
@@ -2040,11 +1980,11 @@ struct Index {
               }, (idx: number) => idx.toString())
               if (this.diskIndexes.length > 3) {
                 Row({ space: 12 }) {
-                  Button('上一页').height(30).fontSize(12).enabled(this.diskPage > 0)
+                  Button('上一页').height(30).fontSize(12).enabled(this.diskPage > 0).attributeModifier(new ControlSurface(this.c().primaryBtn, this.c())).fontColor(this.c().primaryBtnInk)
                     .onClick(() => { this.diskPage--; });
                   Text((this.diskPage + 1).toString() + ' / ' + Math.ceil(this.diskIndexes.length / 3).toString())
                     .fontSize(12).fontColor(this.c().muted);
-                  Button('下一页').height(30).fontSize(12).enabled((this.diskPage + 1) * 3 < this.diskIndexes.length)
+                  Button('下一页').height(30).fontSize(12).enabled((this.diskPage + 1) * 3 < this.diskIndexes.length).attributeModifier(new ControlSurface(this.c().primaryBtn, this.c())).fontColor(this.c().primaryBtnInk)
                     .onClick(() => { this.diskPage++; });
                 }
               }
@@ -2098,31 +2038,31 @@ struct Index {
                     Text(`已选 ${this.selectedPaths.length} / ${this.previewItems.length}` + (this.selectedPreviewBytes() > 0 ? ` · ${this.formatBytes(this.selectedPreviewBytes())}` : ''))
                       .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
                       .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
-                    Text('全选').fontSize(12).fontColor(this.c().accent).padding({ left: 6, right: 6, top: 3, bottom: 3 })
+                    Button('全选', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(12).fontColor(this.c().accent).padding({ left: 6, right: 6, top: 3, bottom: 3 })
                       .onClick(() => { this.selectVisiblePreview(true); });
-                    Text('反选').fontSize(12).fontColor(this.c().muted).padding({ left: 6, right: 6, top: 3, bottom: 3 })
+                    Button('反选', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(12).fontColor(this.c().muted).padding({ left: 6, right: 6, top: 3, bottom: 3 })
                       .onClick(() => { this.invertVisiblePreview(); });
-                    Text('清空').fontSize(12).fontColor(this.c().muted).padding({ left: 6, right: 2, top: 3, bottom: 3 })
+                    Button('清空', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(12).fontColor(this.c().muted).padding({ left: 6, right: 2, top: 3, bottom: 3 })
                       .onClick(() => { this.selectVisiblePreview(false); });
                   }.width('100%').alignItems(VerticalAlign.Center);
 
                   if (this.previewFolders.length > 1) {
                     Scroll() {
                       Row({ space: 6 }) {
-                        Text(`全部目录 (${this.previewItems.length})`)
-                          .fontSize(11).maxLines(1)
+                        Button(`全部目录 (${this.previewItems.length})`)
+                          .fontSize(11).height(32)
                           .fontColor(this.previewActiveFolder === '' ? this.c().onSolid : this.c().muted)
                           .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                          .backgroundColor(this.previewActiveFolder === '' ? this.c().accent : this.c().background)
-                          .borderRadius(999).border({ width: 1, color: this.c().line })
+                          .attributeModifier(new ControlSurface(this.previewActiveFolder === '' ? this.c().accent : this.c().background, this.c()))
+                          .borderRadius(999)
                           .onClick(() => { this.previewActiveFolder = ''; this.previewPage = 0; });
                         ForEach(this.previewFolders, (folder: string) => {
-                          Text(folder)
-                            .fontSize(11).maxLines(1)
+                          Button(folder)
+                            .fontSize(11).height(32)
                             .fontColor(this.previewActiveFolder === folder ? this.c().onSolid : this.c().ink)
                             .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                            .backgroundColor(this.previewActiveFolder === folder ? this.c().accent : this.c().background)
-                            .borderRadius(999).border({ width: 1, color: this.c().line })
+                            .attributeModifier(new ControlSurface(this.previewActiveFolder === folder ? this.c().accent : this.c().background, this.c()))
+                            .borderRadius(999)
                             .onClick(() => { this.previewActiveFolder = folder; this.previewPage = 0; });
                         }, (folder: string) => folder)
                       }
@@ -2131,10 +2071,10 @@ struct Index {
                   }
 
                   if (this.previewItems.length > 8) {
-                    TextInput({ placeholder: '按文件名或目录筛选…', text: this.previewQuery })
-                      .width('100%').height(36).fontSize(12).fontColor(this.c().ink)
-                      .placeholderColor(this.c().muted).backgroundColor(this.c().background)
-                      .borderRadius(8).border({ width: 1, color: this.c().line })
+                    Search({ placeholder: '按文件名或目录筛选…', value: this.previewQuery })
+                      .width('100%').height(38).textFont({ size: 13 }).fontColor(this.c().ink)
+                      .placeholderColor(this.c().muted).borderRadius(19)
+                      .attributeModifier(new PanelSurface(this.c(), true))
                       .onChange((v: string) => { this.previewQuery = v; this.previewPage = 0; });
                   }
 
@@ -2142,13 +2082,10 @@ struct Index {
                     Column({ space: 6 }) {
                       ForEach(this.filteredPreviewItems().slice(this.previewPage * 200, (this.previewPage + 1) * 200), (item: TransferSpec) => {
                         Row({ space: 10 }) {
-                          Stack({ alignContent: Alignment.Center }) {
-                            if (this.isPreviewSelected(item.path)) {
-                              Text('✓').fontSize(12).fontWeight(FontWeight.Bold).fontColor(this.c().onSolid);
-                            }
-                          }.width(20).height(20).borderRadius(6)
-                            .backgroundColor(this.isPreviewSelected(item.path) ? this.c().accent : Color.Transparent)
-                            .border({ width: 1.5, color: this.isPreviewSelected(item.path) ? this.c().accent : this.c().muted });
+                          Checkbox().select(this.isPreviewSelected(item.path))
+                            .selectedColor(this.c().accent).unselectedColor(this.c().muted)
+                            .width(20).height(20).margin(0)
+                            .hitTestBehavior(HitTestMode.None).focusable(false).accessibilityLevel('no');
                           Column({ space: 2 }) {
                             Text(this.specBaseName(item.path))
                               .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.c().ink)
@@ -2161,6 +2098,7 @@ struct Index {
                           .backgroundColor(this.isPreviewSelected(item.path) ? this.c().progress : this.c().background)
                           .borderRadius(8)
                           .border({ width: 1, color: this.isPreviewSelected(item.path) ? this.c().accent : this.c().line })
+                          .accessibilityGroup(true).accessibilityChecked(this.isPreviewSelected(item.path))
                           .onClick(() => { this.togglePreviewItem(item.path); });
                       }, (item: TransferSpec) => item.path + ':' + (this.isPreviewSelected(item.path) ? '1' : '0'))
                     }.width('100%')
@@ -2168,12 +2106,12 @@ struct Index {
                     .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
                   if (this.filteredPreviewItems().length > 200) {
                     Row({ space: 12 }) {
-                      Button('上一页').fontSize(12).height(32).enabled(this.previewPage > 0)
+                      Button('上一页').fontSize(12).height(32).enabled(this.previewPage > 0).attributeModifier(new ControlSurface(this.c().primaryBtn, this.c())).fontColor(this.c().primaryBtnInk)
                         .onClick(() => { this.previewPage--; });
                       Text(`${this.previewPage + 1} / ${Math.ceil(this.filteredPreviewItems().length / 200)}`)
                         .fontSize(12).fontColor(this.c().muted);
                       Button('下一页').fontSize(12).height(32)
-                        .enabled((this.previewPage + 1) * 200 < this.filteredPreviewItems().length)
+                        .enabled((this.previewPage + 1) * 200 < this.filteredPreviewItems().length).attributeModifier(new ControlSurface(this.c().primaryBtn, this.c())).fontColor(this.c().primaryBtnInk)
                         .onClick(() => { this.previewPage++; });
                     }.width('100%').justifyContent(FlexAlign.Center);
                   }
@@ -2213,9 +2151,7 @@ struct Index {
             }.width('100%').padding({ top: 4 });
           }
         }.alignItems(HorizontalAlign.Start).padding(T.padding).width('100%')
-          .backgroundColor(this.c().surface).borderRadius(T.radius)
-          .border({ width: 1, color: this.c().cardBorder })
-          .shadow({ radius: 24, color: this.c().cardShadow, offsetX: 0, offsetY: 8 });
+          .borderRadius(T.radius).attributeModifier(new PanelSurface(this.c()));
 
         if (this.wide) {
           Row({ space: T.gap }) {
@@ -2269,9 +2205,7 @@ struct Index {
             }, (item: DownloadTask) => item.id + ':' + item.status + ':' + item.received.toString() + ':' + item.total.toString() + ':' + item.speedBps.toString())
           }
         }.alignItems(HorizontalAlign.Start).padding(T.padding).width('100%')
-          .backgroundColor(this.c().surface).borderRadius(T.radius)
-          .border({ width: 1, color: this.c().cardBorder })
-          .shadow({ radius: 20, color: this.c().cardShadow, offsetX: 0, offsetY: 6 });
+          .borderRadius(T.radius).attributeModifier(new PanelSurface(this.c()));
 
         Text(`系统托管引擎 · 当前 ${this.maxThreads} 线程并发 · ${this.autoClipOn ? '已开启剪贴板自动识别' : '可点击右上角粘贴并识别'}`)
           .fontSize(12).fontColor(this.c().muted).padding({ left: 4, bottom: 8 });
@@ -2285,7 +2219,7 @@ struct Index {
         .fontSize(13)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.c().onSolid)
-        .backgroundColor(this.c().error)
+        .attributeModifier(new ControlSurface(this.c().error, this.c()))
         .width(76)
         .height('100%')
         .borderRadius(T.radiusMd)
@@ -2326,27 +2260,22 @@ struct Index {
                     .padding({ left: 8, right: 8, top: 4, bottom: 4 })
                     .backgroundColor(this.c().progress).borderRadius(8);
                 } else if (t.albumError && !t.savedToAlbum) {
-                  Button('存相册').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().progress).fontColor(this.c().accentInk)
-                    .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+                  Button('存相册').fontSize(12).height(36).borderRadius(10).attributeModifier(new ControlSurface(this.c().progress, this.c())).fontColor(this.c().accentInk)
                     .onClick(() => { this.retryAlbumForTask(t.id); });
                 }
-                Button('另存').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
-                  .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+                Button('另存').fontSize(12).height(36).borderRadius(10).attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().ink)
                   .onClick(() => { this.exportFile(t.id); });
-                Button('删除').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().errorBg).fontColor(this.c().error)
-                  .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+                Button('删除').fontSize(12).height(36).borderRadius(10).attributeModifier(new ControlSurface(this.c().errorBg, this.c())).fontColor(this.c().error)
                   .onClick(() => { this.deleteFile(t.id); });
               }
             }
           } else if (t.status === TaskState.Failed) {
-            Button('重试').fontSize(13).height(38).borderRadius(10).backgroundColor(this.c().error).fontColor(this.c().onSolid)
-              .lightBtn(true, this.c().cardBorder, this.c().cardShadow)
+            Button('重试').fontSize(13).height(38).borderRadius(10).attributeModifier(new ControlSurface(this.c().error, this.c())).fontColor(this.c().onSolid)
               .onClick(() => { this.retry(t.id); });
           } else if (t.status === TaskState.Pending || t.status === TaskState.Paused || t.status === TaskState.Running || t.status === TaskState.Waiting) {
             Button(t.status === TaskState.Paused ? '继续' : '暂停').fontSize(13).height(38).borderRadius(10)
-              .backgroundColor(t.status === TaskState.Paused ? this.c().accent : this.c().surfaceAlt)
+              .attributeModifier(new ControlSurface(t.status === TaskState.Paused ? this.c().accent : this.c().surfaceAlt, this.c()))
               .fontColor(t.status === TaskState.Paused ? this.c().onSolid : this.c().ink)
-              .lightBtn(t.status === TaskState.Paused, this.c().cardBorder, this.c().accentShadow)
               .onClick(() => { this.toggle(t.id); });
           }
         }.width('100%').alignItems(VerticalAlign.Center);
@@ -2390,11 +2319,8 @@ struct Index {
       }
     }
     .width('100%')
-    .backgroundColor(this.c().surface)
-    .borderRadius(T.radiusMd)
-    .clip(true)
-    .border({ width: 1, color: this.c().cardBorder })
-    .shadow({ radius: 14, color: this.c().cardShadow, offsetX: 0, offsetY: 4 })
+    .borderRadius(T.radiusMd).clip(true)
+    .attributeModifier(new PanelSurface(this.c()))
   }
 
   @Builder fileRow(t: DownloadTask) {
@@ -2408,28 +2334,22 @@ struct Index {
           Text(`${this.formatBytes(t.total)} · 来源 ${t.provider}`).fontSize(12).fontColor(this.c().muted);
         }.alignItems(HorizontalAlign.Start).layoutWeight(1);
         Row({ space: 8 }) {
-          Button('另存').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
-            .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+          Button('另存').fontSize(12).height(36).borderRadius(10).attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().ink)
             .onClick(() => { this.exportFile(t.id); });
-          Button('删除').fontSize(12).height(36).borderRadius(10).backgroundColor(this.c().errorBg).fontColor(this.c().error)
-            .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+          Button('删除').fontSize(12).height(36).borderRadius(10).attributeModifier(new ControlSurface(this.c().errorBg, this.c())).fontColor(this.c().error)
             .onClick(() => { this.confirmDeleteId = this.confirmDeleteId === t.id ? '' : t.id; });
         }
       }.width('100%');
       if (this.confirmDeleteId === t.id) {
         Row({ space: 8 }) {
           Text('将从磁盘永久删除此文件，记录会保留在下载历史中。').fontSize(12).fontColor(this.c().error).layoutWeight(1);
-          Button('取消').fontSize(12).height(32).borderRadius(8).backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
-            .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+          Button('取消').fontSize(12).height(32).borderRadius(8).attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().ink)
             .onClick(() => { this.confirmDeleteId = ''; });
-          Button('确认删除').fontSize(12).height(32).borderRadius(8).backgroundColor(this.c().error).fontColor(this.c().onSolid)
-            .lightBtn(true, this.c().cardBorder, this.c().cardShadow)
+          Button('确认删除').fontSize(12).height(32).borderRadius(8).attributeModifier(new ControlSurface(this.c().error, this.c())).fontColor(this.c().onSolid)
             .onClick(() => { this.deleteFile(t.id); });
         }.width('100%').padding(10).backgroundColor(this.c().errorBg).borderRadius(10);
       }
-    }.width('100%').padding(14).backgroundColor(this.c().surface).borderRadius(T.radiusMd)
-      .border({ width: 1, color: this.c().cardBorder })
-      .shadow({ radius: 14, color: this.c().cardShadow, offsetX: 0, offsetY: 4 })
+    }.width('100%').padding(14).borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()))
   }
 
   @Builder historyRow(h: HistoryEntry) {
@@ -2444,22 +2364,18 @@ struct Index {
         Text(`${h.status === 'deleted' ? '文件已删' : (h.status === 'album' ? '已存相册' : '已完成')} · ${this.formatBytes(h.size)} · ${h.provider} · ${this.formatTime(h.finishedAt)}`)
           .fontSize(12).fontColor(this.c().muted).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.alignItems(HorizontalAlign.Start).layoutWeight(1);
-      Button('移除').fontSize(12).height(34).borderRadius(8).backgroundColor(this.c().surfaceAlt).fontColor(this.c().muted)
-        .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+      Button('移除').fontSize(12).height(34).borderRadius(8).attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().muted)
         .onClick(() => { this.removeHistoryRow(h.id); });
-    }.width('100%').padding(14).backgroundColor(this.c().surface).borderRadius(T.radiusMd)
-      .border({ width: 1, color: this.c().cardBorder })
+    }.width('100%').padding(14).borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()))
   }
 
   @Builder pagination(count: number) {
     if (count > 50) {
       Row({ space: 12 }) {
-        Button('上一页').height(38).borderRadius(10).backgroundColor(this.c().surface).fontColor(this.c().ink)
-          .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+        Button('上一页').height(38).borderRadius(10).attributeModifier(new ControlSurface(this.c().surface, this.c())).fontColor(this.c().ink)
           .enabled(this.page > 0).onClick(() => { this.page--; });
         Text(`${this.page + 1} / ${Math.max(1, Math.ceil(count / 50))}`).fontSize(13).fontColor(this.c().muted);
-        Button('下一页').height(38).borderRadius(10).backgroundColor(this.c().surface).fontColor(this.c().ink)
-          .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+        Button('下一页').height(38).borderRadius(10).attributeModifier(new ControlSurface(this.c().surface, this.c())).fontColor(this.c().ink)
           .enabled((this.page + 1) * 50 < count).onClick(() => { this.page++; });
       }.width('100%').justifyContent(FlexAlign.Center).padding({ top: 4 })
     }
@@ -2472,14 +2388,12 @@ struct Index {
         Blank()
         if (this.tab === 1 && this.batch !== '') {
           Button('全部批次').fontSize(13).height(36).borderRadius(10)
-            .backgroundColor(this.c().surface).fontColor(this.c().ink)
-            .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+            .attributeModifier(new ControlSurface(this.c().surface, this.c())).fontColor(this.c().ink)
             .onClick(() => { this.batch = ''; this.page = 0; });
         }
         if (this.tab === 2 && this.fileSubTab === 1 && this.historyList.length > 0) {
           Button('清空历史').fontSize(12).height(34).borderRadius(10)
-            .backgroundColor(this.c().errorBg).fontColor(this.c().error)
-            .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+            .attributeModifier(new ControlSurface(this.c().errorBg, this.c())).fontColor(this.c().error)
             .onClick(() => { this.clearAllHistory(); });
         }
       }.width('100%').alignItems(VerticalAlign.Center);
@@ -2489,9 +2403,8 @@ struct Index {
           Row({ space: 8 }) {
             ForEach(['全部', '未完成', '完成', '失败'], (label: string, index: number) => {
               Button(label).fontSize(12).height(34).borderRadius(999)
-                .backgroundColor(this.filter === index ? this.c().primaryBtn : this.c().background)
+                .attributeModifier(new ControlSurface(this.filter === index ? this.c().primaryBtn : this.c().background, this.c()))
                 .fontColor(this.filter === index ? this.c().primaryBtnInk : this.c().ink)
-                .lightBtn(this.filter === index, this.c().cardBorder, this.c().cardShadow)
                 .onClick(() => {
                   animateTo({ duration: T.motionFast, curve: Curve.EaseOut }, () => {
                     this.filter = index;
@@ -2512,12 +2425,12 @@ struct Index {
             Scroll() {
               Row({ space: 6 }) {
                 Button('全部批次').fontSize(11).height(28).borderRadius(999)
-                  .backgroundColor(this.batch === '' ? this.c().accent : this.c().background)
+                  .attributeModifier(new ControlSurface(this.batch === '' ? this.c().accent : this.c().background, this.c()))
                   .fontColor(this.batch === '' ? this.c().onSolid : this.c().muted)
                   .onClick(() => { this.batch = ''; this.page = 0; });
                 ForEach(this.batches.slice(0, 15), (b: BatchSummary) => {
                   Button(`${b.title} (${b.stats.total})`).fontSize(11).height(28).borderRadius(999)
-                    .backgroundColor(this.batch === b.id ? this.c().accent : this.c().background)
+                    .attributeModifier(new ControlSurface(this.batch === b.id ? this.c().accent : this.c().background, this.c()))
                     .fontColor(this.batch === b.id ? this.c().onSolid : this.c().muted)
                     .onClick(() => { this.batch = b.id; this.page = 0; });
                 }, (b: BatchSummary) => b.id + ':' + b.stats.total.toString());
@@ -2525,9 +2438,7 @@ struct Index {
             }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
               .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true });
           }
-        }.padding(14).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
-          .border({ width: 1, color: this.c().cardBorder })
-          .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
+        }.padding(14).width('100%').borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()));
       } else {
         // 文件页：存储位置 + 已下载/下载历史切换
         Column({ space: 10 }) {
@@ -2537,29 +2448,24 @@ struct Index {
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
             if (!this.systemDirReady) {
               Button('授权系统下载目录').fontSize(11).height(30).borderRadius(8)
-                .backgroundColor(this.c().accent).fontColor(this.c().onSolid)
-                .lightBtn(true, this.c().cardBorder, this.c().accentShadow)
+                .attributeModifier(new ControlSurface(this.c().accent, this.c())).fontColor(this.c().onSolid)
                 .onClick(() => { this.requestDownloadDir(); });
             }
           }.width('100%');
           Row({ space: 8 }) {
             Button(`已下载文件 (${this.localFileCount()})`).fontSize(13).height(38).borderRadius(999).layoutWeight(1)
-              .backgroundColor(this.fileSubTab === 0 ? this.c().primaryBtn : this.c().background)
+              .attributeModifier(new ControlSurface(this.fileSubTab === 0 ? this.c().primaryBtn : this.c().background, this.c()))
               .fontColor(this.fileSubTab === 0 ? this.c().primaryBtnInk : this.c().ink)
-              .lightBtn(this.fileSubTab === 0, this.c().cardBorder, this.c().cardShadow)
               .onClick(() => { this.fileSubTab = 0; this.page = 0; });
             Button(`下载历史 (${this.historyList.length})`).fontSize(13).height(38).borderRadius(999).layoutWeight(1)
-              .backgroundColor(this.fileSubTab === 1 ? this.c().primaryBtn : this.c().background)
+              .attributeModifier(new ControlSurface(this.fileSubTab === 1 ? this.c().primaryBtn : this.c().background, this.c()))
               .fontColor(this.fileSubTab === 1 ? this.c().primaryBtnInk : this.c().ink)
-              .lightBtn(this.fileSubTab === 1, this.c().cardBorder, this.c().cardShadow)
               .onClick(() => { this.fileSubTab = 1; this.page = 0; });
           }.width('100%');
           if (this.fileSubTab === 0) {
             Text(`当前列表总计 ${this.formatBytes(this.completedBytes())}`).fontSize(12).fontColor(this.c().muted);
           }
-        }.padding(14).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
-          .border({ width: 1, color: this.c().cardBorder })
-          .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
+        }.padding(14).width('100%').borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()));
       }
 
       if (this.tab === 2 && this.fileSubTab === 1) {
@@ -2568,8 +2474,7 @@ struct Index {
             Text('暂无下载历史').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
             Text('完成下载或登录后同步的历史记录会显示在这里。').fontSize(13).fontColor(this.c().muted);
           }.alignItems(HorizontalAlign.Center).justifyContent(FlexAlign.Center)
-            .width('100%').layoutWeight(1).backgroundColor(this.c().surface).borderRadius(T.radius)
-            .border({ width: 1, color: this.c().cardBorder });
+            .width('100%').layoutWeight(1).borderRadius(T.radius).attributeModifier(new PanelSurface(this.c()));
         } else {
           List({ space: 10 }) {
             ForEach(this.historyList.slice(this.page * 50, (this.page + 1) * 50), (h: HistoryEntry) => {
@@ -2581,12 +2486,10 @@ struct Index {
       } else if (this.visible().length === 0) {
         Column({ space: 12 }) {
           Text(this.tab === 2 ? '还没有已完成的文件' : '当前筛选下没有任务').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
-          Button('新建下载').height(44).borderRadius(T.radiusSm).backgroundColor(this.c().primaryBtn).fontColor(this.c().primaryBtnInk)
-            .lightBtn(true, this.c().cardBorder, this.c().cardShadow)
+          Button('新建下载').height(44).borderRadius(T.radiusSm).attributeModifier(new ControlSurface(this.c().primaryBtn, this.c())).fontColor(this.c().primaryBtnInk)
             .onClick(() => { this.tab = 0; });
         }.alignItems(HorizontalAlign.Center).justifyContent(FlexAlign.Center)
-          .width('100%').layoutWeight(1).backgroundColor(this.c().surface).borderRadius(T.radius)
-          .border({ width: 1, color: this.c().cardBorder });
+          .width('100%').layoutWeight(1).borderRadius(T.radius).attributeModifier(new PanelSurface(this.c()));
       } else if (this.tab === 2) {
         List({ space: 10 }) {
           ForEach(this.visible().slice(this.page * 50, (this.page + 1) * 50), (task: DownloadTask) => {
@@ -2896,9 +2799,7 @@ struct Index {
                 });
               }
             }
-          }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
-            .border({ width: 1, color: this.c().cardBorder })
-            .shadow({ radius: 16, color: this.c().cardShadow, offsetX: 0, offsetY: 5 })
+          }.alignItems(HorizontalAlign.Start).padding(18).width('100%').borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()))
         }, (opt: AccountOption) => opt.key + ':' + this.accountVersion.toString())
       }.alignItems(HorizontalAlign.Start).padding(this.contentPadding()).width('100%')
     }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
@@ -2927,6 +2828,75 @@ struct Index {
         }).layoutWeight(1);
       }, (n: number) => n.toString() + (this.darkMode ? '-dark' : '-light'))
     }.width('100%')
+  }
+
+  @State private changingSetting: string = '';
+  @State private pendingSetting: boolean = false;
+
+  private switchValue(key: string): boolean {
+    if (this.changingSetting === key) return this.pendingSetting;
+    if (key === 'album') return this.autoSaveAlbumOn;
+    if (key === 'clipboard') return this.autoClipOn;
+    return this.liveOn;
+  }
+
+  private async changeSetting(key: string, value: boolean): Promise<void> {
+    if (this.changingSetting || this.busy) return;
+    this.pendingSetting = value;
+    this.changingSetting = key;
+    try {
+      if (key === 'album') await this.toggleAutoSaveAlbum();
+      else if (key === 'clipboard') await this.toggleAutoClipboard();
+      else await this.toggleLiveProgress();
+    } catch (_) {
+      this.setNotice('设置未保存，请检查系统权限后重试', true);
+    } finally {
+      this.changingSetting = '';
+    }
+  }
+
+  @Builder settingSwitch(title: string, key: string) {
+    if (canIUse('SystemCapability.UIDesign.HDSComponent.Full')) {
+      HdsListItemCard({
+        textItem: { primaryText: { text: title, modifier: new TextModifier().fontColor(this.c().ink) } },
+        suffixItem: new SuffixSwitch({
+          isCheck: this.switchValue(key),
+          selectColor: this.c().accent,
+          enable: !this.busy && !this.changingSetting,
+          onChange: (value: boolean) => {
+            if (this.switchValue(key) !== value) this.changeSetting(key, value);
+          }
+        }),
+        cardBackgroundColor: Color.Transparent, cardWidth: '100%', cardPrefixMargin: 0, cardSuffixMargin: 0
+      })
+    } else {
+      Row({ space: 8 }) {
+        Text(title).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink).layoutWeight(1);
+        Toggle({ type: ToggleType.Switch, isOn: this.switchValue(key) })
+          .accessibilityText(title).selectedColor(this.c().accent).enabled(!this.busy && !this.changingSetting)
+          .onChange((value: boolean) => { if (this.switchValue(key) !== value) this.changeSetting(key, value); });
+      }.width('100%')
+    }
+  }
+
+  @Builder settingLink(title: string, detail: string, action: () => void) {
+    if (canIUse('SystemCapability.UIDesign.HDSComponent.Full')) {
+      HdsListItemCard({
+        textItem: {
+          primaryText: { text: title, modifier: new TextModifier().fontColor(this.c().ink) },
+          secondaryText: { text: detail, modifier: new TextModifier().fontColor(this.c().muted) }
+        },
+        suffixItem: new SuffixArrow({ color: this.c().controlMuted }),
+        cardBackgroundColor: Color.Transparent, cardBorderRadius: T.radiusMd, cardWidth: '100%',
+        onClick: action
+      }).borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()))
+    } else {
+      Row({ space: 8 }) {
+        Text(title).fontSize(16).fontColor(this.c().ink).layoutWeight(1);
+        Text(detail).fontSize(12).fontColor(this.c().muted);
+      }.width('100%').padding(18).borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()))
+        .onClick(action)
+    }
   }
 
   @Builder settings() {
@@ -3050,20 +3020,17 @@ struct Index {
               onTap: () => { this.requestHuaweiLogin(); }
             });
           }
-        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radius)
-          .border({ width: 1, color: this.c().cardBorder })
-          .shadow({ radius: 22, color: this.c().cardShadow, offsetX: 0, offsetY: 6 });
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').borderRadius(T.radius).attributeModifier(new PanelSurface(this.c()));
 
         Row({ space: 8 }) {
           Text('背景颜色').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
           Select([{ value: '深色' }, { value: '白色' }, { value: '跟随系统' }])
-            .attributeModifier(new MenuSurface())
+            .attributeModifier(new MenuSurface(this.c()))
             .selected(this.appearance)
             .value(this.appearance === 2 ? '跟随系统' : (this.appearance === 1 ? '白色' : '深色'))
-            .fontColor(this.c().ink).backgroundColor(this.c().surfaceAlt).borderRadius(10)
+            .fontColor(this.c().ink).borderRadius(10)
             .onSelect((index: number) => { selectAppearance(index); });
-        }.width('100%').padding(18).backgroundColor(this.c().surface).borderRadius(T.radiusMd)
-          .border({ width: 1, color: this.c().line });
+        }.width('100%').padding(18).borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()));
 
         // 2. 下载线程数设置
         Column({ space: 12 }) {
@@ -3076,9 +3043,7 @@ struct Index {
             .fontSize(12).fontColor(this.c().muted).lineHeight(18);
           this.threadRow([1, 2, 4, 8, 16]);
           this.threadRow([32, 64, 128, 256, 512]);
-        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
-          .border({ width: 1, color: this.c().cardBorder })
-          .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()));
 
         // 3. 存储目录设置
         Column({ space: 10 }) {
@@ -3094,39 +3059,16 @@ struct Index {
           Text(this.storagePath).fontSize(12).fontColor(this.c().muted);
           if (!this.systemDirReady) {
             Button('授权系统下载目录').fontSize(13).height(38).borderRadius(10)
-              .backgroundColor(this.c().accent).fontColor(this.c().onSolid)
-              .lightBtn(true, this.c().cardBorder, this.c().accentShadow)
+              .attributeModifier(new ControlSurface(this.c().accent, this.c())).fontColor(this.c().onSolid)
               .onClick(() => { this.requestDownloadDir(); });
           }
-        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
-          .border({ width: 1, color: this.c().cardBorder })
-          .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()));
 
         // 4. 下载进度与完成通知
         Column({ space: 10 }) {
-          Row({ space: 8 }) {
-            Text('下载进度与完成通知').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
-            Text(this.liveOn ? '已开启' : '已关闭')
-              .fontSize(11).fontWeight(FontWeight.Medium)
-              .fontColor(this.liveOn ? this.c().accent : this.c().muted)
-              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-              .backgroundColor(this.liveOn ? this.c().progress : this.c().surfaceAlt)
-              .borderRadius(999);
-          }.width('100%');
+          this.settingSwitch('下载进度与完成通知', 'notifications');
           Text(this.liveLabel).fontSize(12).fontColor(this.c().muted).lineHeight(18);
           Flex({ wrap: FlexWrap.Wrap }) {
-            LiquidButton({
-              label: this.liveOn ? '关闭通知' : '开启通知',
-              bgColor: this.liveOn ? this.c().surfaceAlt : this.c().primaryBtn,
-              fgColor: this.liveOn ? this.c().ink : this.c().primaryBtnInk,
-              rimColor: this.c().cardBorder,
-              shadowColor: this.c().cardShadow,
-              primary: !this.liveOn,
-              btnHeight: 38,
-              btnRadius: 10,
-              fontSize: 13,
-              onTap: () => { this.toggleLiveProgress(); }
-            }).margin({ right: 8, bottom: 8 });
             if (DOWNLOAD_LIVE_VIEW_ENABLED) {
               LiquidButton({
                 label: '检查实况窗',
@@ -3165,57 +3107,23 @@ struct Index {
               onTap: () => { this.openNotifySettings(); }
             }).margin({ bottom: 8 });
           }.width('100%')
-        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
-          .border({ width: 1, color: this.c().cardBorder })
-          .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()));
 
-        Row({ space: 12 }) {
-          Column({ space: 5 }) {
-            Text('错误日志').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
-            Text('仅在本机保留最近 100 条记录').fontSize(12).fontColor(this.c().muted);
-          }.alignItems(HorizontalAlign.Start).layoutWeight(1);
-          Button('查看日志').fontSize(13).height(38).borderRadius(10)
-            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().accentInk)
-            .onClick(() => { this.showErrorHistory(); });
-        }.padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
-          .border({ width: 1, color: this.c().cardBorder });
+        this.settingLink('错误日志', '仅在本机保留最近 100 条记录', () => { this.showErrorHistory(); });
 
         // 4.5 自动存入系统相册开关（默认关闭，开启时申请 WRITE_IMAGEVIDEO 权限）
         Column({ space: 10 }) {
-          Row({ space: 8 }) {
-            Text('自动存入系统相册').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
-            Text(this.autoSaveAlbumOn ? '已开启' : '已关闭')
-              .fontSize(11).fontWeight(FontWeight.Medium)
-              .fontColor(this.autoSaveAlbumOn ? this.c().success : this.c().muted)
-              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-              .backgroundColor(this.autoSaveAlbumOn ? this.c().successBg : this.c().surfaceAlt)
-              .borderRadius(999);
-          }.width('100%');
+          this.settingSwitch('自动存入系统相册', 'album');
           Text('开启后，下载的图片与视频（含 WebP 自动兼容转换）将自动保存到系统相册，确认保存成功后自动清理下载目录副本；保存失败或未获授权时保留原文件。')
             .fontSize(12).fontColor(this.c().muted).lineHeight(18);
-          LiquidButton({
-            label: this.autoSaveAlbumOn ? '关闭自动存相册' : '开启自动存相册',
-            bgColor: this.autoSaveAlbumOn ? this.c().surfaceAlt : this.c().primaryBtn,
-            fgColor: this.autoSaveAlbumOn ? this.c().ink : this.c().primaryBtnInk,
-            rimColor: this.c().cardBorder,
-            shadowColor: this.c().cardShadow,
-            primary: !this.autoSaveAlbumOn,
-            disabled: this.busy,
-            btnHeight: 38,
-            btnRadius: 10,
-            fontSize: 13,
-            onTap: () => { this.toggleAutoSaveAlbum(); }
-          });
-        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
-          .border({ width: 1, color: this.c().cardBorder })
-          .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()));
 
         // 4.6 视频清晰度选择（下拉菜单，默认最高）
         Column({ space: 10 }) {
           Row({ space: 8 }) {
             Text('视频清晰度').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
             Select(this.qualitySelectOptions())
-              .attributeModifier(new MenuSurface())
+              .attributeModifier(new MenuSurface(this.c()))
               .selected(this.qualityIndex())
               .value(this.qualityLabel(this.videoQuality))
               .font({ size: 13, weight: FontWeight.Medium })
@@ -3224,7 +3132,6 @@ struct Index {
               .selectedOptionFontColor(this.c().accent)
               .optionFont({ size: 13, weight: FontWeight.Regular })
               .optionFontColor(this.c().ink)
-              .backgroundColor(this.c().surfaceAlt)
               .borderRadius(10)
               .onSelect((index: number) => {
                 this.updateVideoQuality(index);
@@ -3232,38 +3139,14 @@ struct Index {
           }.width('100%').alignItems(VerticalAlign.Center);
           Text('默认优先选择平台提供的最高可用清晰度；对提供多档清晰度的视频来源（如抖音、哔哩哔哩）可按所选上限解析下载。')
             .fontSize(12).fontColor(this.c().muted).lineHeight(18);
-        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
-          .border({ width: 1, color: this.c().cardBorder })
-          .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()));
 
         // 4.7 剪贴板自动识别开关（默认关闭，用户主动开启时才申请读取剪贴板权限）
         Column({ space: 10 }) {
-          Row({ space: 8 }) {
-            Text('剪贴板自动识别').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1);
-            Text(this.autoClipOn ? '已开启' : '已关闭')
-              .fontSize(11).fontWeight(FontWeight.Medium)
-              .fontColor(this.autoClipOn ? this.c().accent : this.c().muted)
-              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-              .backgroundColor(this.autoClipOn ? this.c().progress : this.c().surfaceAlt)
-              .borderRadius(999);
-          }.width('100%');
+          this.settingSwitch('剪贴板自动识别', 'clipboard');
           Text('开启后，切回 FlowGet 时将自动检测剪贴板中的分享链接并弹窗引导下载；关闭时仅在点击首页「粘贴并识别」时读取。')
             .fontSize(12).fontColor(this.c().muted).lineHeight(18);
-          LiquidButton({
-            label: this.autoClipOn ? '关闭自动识别' : '开启自动识别',
-            bgColor: this.autoClipOn ? this.c().surfaceAlt : this.c().primaryBtn,
-            fgColor: this.autoClipOn ? this.c().ink : this.c().primaryBtnInk,
-            rimColor: this.c().cardBorder,
-            shadowColor: this.c().cardShadow,
-            primary: !this.autoClipOn,
-            btnHeight: 38,
-            btnRadius: 10,
-            fontSize: 13,
-            onTap: () => { this.toggleAutoClipboard(); }
-          });
-        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
-          .border({ width: 1, color: this.c().cardBorder })
-          .shadow({ radius: 18, color: this.c().cardShadow, offsetX: 0, offsetY: 5 });
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()));
 
         // 5. 关于
         Column({ space: 10 }) {
@@ -3288,23 +3171,9 @@ struct Index {
             fontSize: 13,
             onTap: () => { this.checkAppUpdate(true); }
           });
-        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').backgroundColor(this.c().surface).borderRadius(T.radiusMd)
-          .border({ width: 1, color: this.c().cardBorder });
+        }.alignItems(HorizontalAlign.Start).padding(18).width('100%').borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()));
 
-        // 6. 联系作者
-        Row() {
-          Text('联系作者').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
-          Blank()
-          Text('查看 ›').fontSize(13).fontColor(this.c().accent);
-        }
-        .width('100%')
-        .padding(18)
-        .backgroundColor(this.c().surface)
-        .borderRadius(T.radiusMd)
-        .border({ width: 1, color: this.c().cardBorder })
-        .hoverEffect(HoverEffect.Highlight)
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
-        .onClick(() => { this.enqueueModal('contact'); });
+        this.settingLink('联系作者', '邮箱与交流群', () => { this.enqueueModal('contact'); });
       }.alignItems(HorizontalAlign.Start).padding(this.contentPadding()).width('100%')
     }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
@@ -3313,20 +3182,18 @@ struct Index {
     Column() {
       Row({ space: 6 }) {
         Button('取消').fontSize(12).height(34).borderRadius(10).padding({ left: 10, right: 10 })
-          .backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
-          .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+          .attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().ink)
           .onClick(() => { this.closePlatformLogin(); });
         Button('后退').fontSize(12).height(34).borderRadius(10).padding({ left: 8, right: 8 })
-          .backgroundColor(this.c().surfaceAlt).fontColor(this.c().muted)
+          .attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().muted)
           .onClick(() => { try { if (this.loginController.accessBackward()) this.loginController.backward(); } catch (_) {} });
         Button('刷新').fontSize(12).height(34).borderRadius(10).padding({ left: 8, right: 8 })
-          .backgroundColor(this.c().surfaceAlt).fontColor(this.c().muted)
+          .attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().muted)
           .onClick(() => { try { this.loginController.refresh(); } catch (_) {} });
         Text(`登录 ${this.loginLabel}`).fontSize(15).minFontSize(11).maxFontSize(15).fontWeight(FontWeight.Bold).fontColor(this.c().ink)
           .layoutWeight(1).textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         Button('保存').fontSize(12).height(34).borderRadius(10).padding({ left: 10, right: 10 })
-          .backgroundColor(this.c().accent).fontColor(this.c().onSolid)
-          .lightBtn(true, this.c().cardBorder, this.c().accentShadow)
+          .attributeModifier(new ControlSurface(this.c().accent, this.c())).fontColor(this.c().onSolid)
           .onClick(() => { this.capturePlatformCookie(); });
       }.width('100%').padding({ left: 10, right: 10, top: 10 + this.safeTop(), bottom: 10 })
         .backgroundBlurStyle(BlurStyle.COMPONENT_THICK, this.blurOptions())
@@ -3383,7 +3250,9 @@ struct Index {
         Text(`确认后将打开 ${this.authTargetLabel} 官方登录页面，完成登录后自动保存授权会话。`)
           .fontSize(14).fontColor(this.c().muted).lineHeight(20);
         Row({ space: 12 }) {
-          Button(this.optionalBiliLogin ? '游客解析' : '取消').layoutWeight(1).height(44).onClick(() => {
+          Button(this.optionalBiliLogin ? '游客解析' : '取消').layoutWeight(1).height(44)
+            .attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().ink)
+            .onClick(() => {
             const guest = this.optionalBiliLogin && this.resumeAuthInput === this.input;
             const autoDownload = this.resumeShareDownload;
             this.resumeShareDownload = false;
@@ -3394,7 +3263,7 @@ struct Index {
               this.preview(autoDownload);
             }
           });
-          Button('确认').layoutWeight(1).height(44).backgroundColor(this.c().accent).fontColor(this.c().onSolid)
+          Button('确认').layoutWeight(1).height(44).attributeModifier(new ControlSurface(this.c().accent, this.c())).fontColor(this.c().onSolid)
             .onClick(() => { this.confirmPlatformAuthorization(); });
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 420 })
@@ -3410,7 +3279,7 @@ struct Index {
         Scroll() {
           Text(this.announcementBody).fontSize(14).fontColor(this.c().ink).lineHeight(21).width('100%');
         }.constraintSize({ maxHeight: 320 }).width('100%');
-        Button('确认').height(44).width('100%').backgroundColor(this.c().accent).fontColor(this.c().onSolid)
+        Button('确认').height(44).width('100%').attributeModifier(new ControlSurface(this.c().accent, this.c())).fontColor(this.c().onSolid)
           .onClick(() => { this.confirmAnnouncement(); });
       }.alignItems(HorizontalAlign.Start).padding(22).width('88%').constraintSize({ maxWidth: 440 })
         .dialogPanel(this.c());
@@ -3487,8 +3356,7 @@ struct Index {
             Text('1140143559').fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.c().accent);
           }.alignItems(HorizontalAlign.Start).layoutWeight(1);
           Button('复制').fontSize(12).height(32).borderRadius(8)
-            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().accentInk)
-            .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+            .attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().accentInk)
             .onClick(() => { this.copyContact('1140143559', '官方交流 QQ 群'); });
         }.width('100%').padding(12).backgroundColor(this.c().background).borderRadius(T.radiusSm)
           .border({ width: 1, color: this.c().line });
@@ -3499,8 +3367,7 @@ struct Index {
             Text('ygq8@outlook.com').fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
           }.alignItems(HorizontalAlign.Start).layoutWeight(1);
           Button('复制').fontSize(12).height(32).borderRadius(8)
-            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().accentInk)
-            .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+            .attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().accentInk)
             .onClick(() => { this.copyContact('ygq8@outlook.com', '邮箱'); });
         }.width('100%').padding(12).backgroundColor(this.c().background).borderRadius(T.radiusSm)
           .border({ width: 1, color: this.c().line });
@@ -3511,8 +3378,7 @@ struct Index {
             Text('2710920337').fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
           }.alignItems(HorizontalAlign.Start).layoutWeight(1);
           Button('复制').fontSize(12).height(32).borderRadius(8)
-            .backgroundColor(this.c().surfaceAlt).fontColor(this.c().accentInk)
-            .lightBtn(false, this.c().cardBorder, this.c().cardShadow)
+            .attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().accentInk)
             .onClick(() => { this.copyContact('2710920337', 'QQ'); });
         }.width('100%').padding(12).backgroundColor(this.c().background).borderRadius(T.radiusSm)
           .border({ width: 1, color: this.c().line });
@@ -3547,9 +3413,11 @@ struct Index {
         if (this.updateCheckHint) {
           Text(this.updateCheckHint).fontSize(13).fontColor(this.c().muted);
         }
-        Button('立即更新').width('100%').height(46).onClick(() => { this.jumpToUpdatePage(); });
+        Button('立即更新').width('100%').height(46).attributeModifier(new ControlSurface(this.c().primaryBtn, this.c())).fontColor(this.c().primaryBtnInk)
+          .onClick(() => { this.jumpToUpdatePage(); });
         Button(this.updateChecking ? '正在检查…' : '重新检查版本').width('100%').height(42)
-          .enabled(!this.updateChecking).onClick(() => { this.checkAppUpdate(true); });
+          .enabled(!this.updateChecking).attributeModifier(new ControlSurface(this.c().primaryBtn, this.c())).fontColor(this.c().primaryBtnInk)
+          .onClick(() => { this.checkAppUpdate(true); });
       }.width('90%').constraintSize({ maxWidth: 520 }).padding(22)
         .backgroundColor(this.c().surface).borderRadius(T.radius);
     }.width('100%').height('100%').padding({ top: this.safeTop() + 20, bottom: this.safeBottom() + 20 });
@@ -3804,7 +3672,7 @@ struct Index {
                     Text(this.errorTime(row.at) + (row.count > 1 ? ' · ' + row.count + ' 次' : ''))
                       .fontSize(12).fontColor(this.c().muted);
                     Button(this.copiedCode === row.code ? '已复制' : '复制错误码').fontSize(12).height(32)
-                      .fontColor(this.c().accent).backgroundColor(this.c().surface)
+                      .fontColor(this.c().accent).attributeModifier(new ControlSurface(this.c().surface, this.c()))
                       .onClick(() => { this.copyErrorCode(row.code); });
                   }.width('100%');
                 }.alignItems(HorizontalAlign.Start).width('100%').padding(12)
@@ -3819,11 +3687,11 @@ struct Index {
         Row({ space: 10 }) {
           if (!this.errorHistory) {
             Button('查看日志').fontSize(14).height(42).layoutWeight(1).borderRadius(T.radiusSm)
-              .backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
+              .attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().ink)
               .onClick(() => { this.showErrorHistory(); });
           } else if (this.errorRows.length > 0) {
             Button(this.confirmLogClear ? '确认清空' : '清空日志').fontSize(14).height(42).layoutWeight(1)
-              .borderRadius(T.radiusSm).backgroundColor(this.c().errorBg).fontColor(this.c().error)
+              .borderRadius(T.radiusSm).attributeModifier(new ControlSurface(this.c().errorBg, this.c())).fontColor(this.c().error)
               .onClick(() => {
                 if (!this.confirmLogClear) { this.confirmLogClear = true; return; }
                 appLog.clear();
@@ -3832,7 +3700,7 @@ struct Index {
               });
           }
           Button(this.errorHistory ? '关闭' : '知道了').fontSize(14).height(42).layoutWeight(1)
-            .borderRadius(T.radiusSm).backgroundColor(this.c().accent).fontColor(this.c().onSolid)
+            .borderRadius(T.radiusSm).attributeModifier(new ControlSurface(this.c().accent, this.c())).fontColor(this.c().onSolid)
             .onClick(() => { this.closeErrors(); });
         }.width('100%');
       }.alignItems(HorizontalAlign.Start).padding(20).width('90%').constraintSize({ maxWidth: 440 })
@@ -4015,7 +3883,6 @@ struct Index {
       .onAreaChange((_oldArea: Area, newArea: Area) => {
         const wide = Number(newArea.width) >= 720;
         if (this.wide !== wide) {
-          this.resetNavLight();
           this.wide = wide;
         }
       })

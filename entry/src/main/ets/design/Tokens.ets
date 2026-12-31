@@ -20,19 +20,12 @@ export class ThemePalette {
   skyGlow: string = '#D8E9FF';
   sideGlow: string = '#E7E5FF';
   navFill: string = '#EAF2FF';
-  navEdge: string = '#BCD4FC';
   dockSelected: string = '#007645';
   dockInk: string = '#222B33';
   dockLight: string = '#47C990';
   accentInk: string = '#164EBB';
   controlMuted: string = '#556277';
-  navGlow: string = '#23508FFF';
-  controlGlow: string = '#3272B3FF';
-  focusGlow: string = '#382563EB';
-  accentPress: string = '#350E328A';
-  accentHover: string = '#20113388';
-  restingGlow: string = '#204E90FF';
-  // 蓝色和警示色实底共用前景，浅底上有光晕的文字另用加深的色值。
+  // 蓝色和警示色实底共用前景。
   onSolid: string = '#FFFFFF';
   errorInk: string = '#A22018';
   threadFill: string = '#F1F5FC';
@@ -67,18 +60,11 @@ function buildDarkPalette(): ThemePalette {
   p.skyGlow = '#193360';
   p.sideGlow = '#272447';
   p.navFill = '#182943';
-  p.navEdge = '#345789';
   p.dockSelected = '#65E6A5';
   p.dockInk = '#EFF3F5';
   p.dockLight = '#63E4B3';
   p.accentInk = '#A1CEFF';
   p.controlMuted = '#B0BDD0';
-  p.navGlow = '#365EAAFF';
-  p.controlGlow = '#455AA9FF';
-  p.focusGlow = '#465193FF';
-  p.accentPress = '#45DDFAFF';
-  p.accentHover = '#28DDFAFF';
-  p.restingGlow = '#1C6BB2FF';
   p.onSolid = '#071932';
   p.errorInk = '#FFAAA4';
   p.cardBorder = '#22FFFFFF';
@@ -96,6 +82,11 @@ export function palette(dark: boolean): ThemePalette {
 // 主题色均为 #RRGGBB 或 #AARRGGBB。渐变终点保留色相并完全透明，避免边缘偏色。
 export function transparentTint(color: string): string {
   return '#00' + color.slice(-6);
+}
+
+// 保留语义色已有透明度，强调按钮使用更高的着色比例，确保浅色主题的白字可读。
+export function controlTint(fill: string, strong: boolean): string {
+  return fill.length === 7 ? (strong ? '#F5' : '#D9') + fill.slice(1) : fill;
 }
 
 export class Tokens {

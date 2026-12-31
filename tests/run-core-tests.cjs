@@ -19,8 +19,8 @@ async function main(){
   else cp.execFileSync(process.platform==='win32'?'tsc.cmd':'tsc',args,{stdio:'inherit',shell:process.platform==='win32'});
   const M=require(path.join(tmp,'out/core/Models')), P=require(path.join(tmp,'out/core/PathPolicy')), S=require(path.join(tmp,'out/core/Scheduler')), R=require(path.join(tmp,'out/core/Recovery')), V=require(path.join(tmp,'out/providers/Provider')), C=require(path.join(tmp,'out/providers/CloudScan'));
   let count=0; const test=async(name,fn)=>{await fn();console.log('PASS '+name);count++};
-  const {palette,transparentTint}=require(path.join(tmp,'out/design/Tokens'));
-  await test('light and dark controls keep text contrast at the edge and center of the glow',()=>{
+  const {palette,transparentTint,controlTint}=require(path.join(tmp,'out/design/Tokens'));
+  await test('light and dark controls keep contrast with system tint and solid fallback',()=>{
     // ArkUI uses #AARRGGBB. Composite the fill and highlight in sRGB before computing relative luminance.
     const rgb=hex=>hex.slice(-6).match(/../g).map(x=>parseInt(x,16));
     function blend(hex,base){
@@ -33,28 +33,27 @@ async function main(){
     }
     for(const dark of [false,true]){
       const c=palette(dark);
-      function check(fg,bg,...glows){
-        const fill=blend(c[bg],rgb(c.surface));
+      function check(fg,bg,strong=false){
         const ink=luminance(rgb(c[fg]));
-        for(const glow of [null,...glows]){
-          const surface=luminance(glow?blend(c[glow],fill):fill);
+        for(const color of [c[bg],controlTint(c[bg],strong)]){
+          const surface=luminance(blend(color,rgb(c.surface)));
           const ratio=(Math.max(ink,surface)+0.05)/(Math.min(ink,surface)+0.05);
-          assert.ok(ratio>=4.5,`${dark?'dark':'light'} ${fg}/${bg} ${glow||'idle'}: ${ratio.toFixed(2)}`);
+          assert.ok(ratio>=4.5,`${dark?'dark':'light'} ${fg}/${bg} ${color}: ${ratio.toFixed(2)}`);
         }
       }
-      check('accentInk','navFill','navGlow','controlGlow');
+      check('accentInk','navFill');
       check('dockSelected','surface');
       check('dockInk','surface');
       check('ink','surface');
       check('muted','surface');
-      check('onSolid','accent','accentHover','accentPress');
-      check('onSolid','error');
-      check('primaryBtnInk','primaryBtn','restingGlow','navGlow','controlGlow');
-      check('ink',dark?'background':'threadFill','navGlow','controlGlow');
-      check('accentInk','surfaceAlt','navGlow','controlGlow');
-      check('controlMuted','surfaceAlt','navGlow','controlGlow');
-      check('errorInk','errorBg','navGlow','controlGlow');
-      for(const color of [c.sideGlow,c.navGlow,c.controlGlow,c.accentPress]){
+      check('onSolid','accent',true);
+      check('onSolid','error',true);
+      check('primaryBtnInk','primaryBtn',true);
+      check('ink',dark?'background':'threadFill');
+      check('accentInk','surfaceAlt');
+      check('controlMuted','surfaceAlt');
+      check('errorInk','errorBg');
+      for(const color of [c.sideGlow,c.skyGlow,c.progress]){
         assert.equal(transparentTint(color),'#00'+color.slice(-6));
       }
     }
@@ -310,10 +309,12 @@ async function main(){
     assert.throws(()=>sharedLinkText([{utd:'general.plain-text',content:'没有链接'}]));
     assert.throws(()=>sharedLinkText(Array(101).fill({utd:'general.hyperlink',content:'https://example.test/a'})));
   });
+  let PageHandlers;
   await test('share page waits for readiness, serializes downloads and preserves auto mode for login',async()=>{
     // Exercise the real page handlers without ArkUI. Substitute only OS, network and storage dependencies.
     const page=fs.readFileSync(path.join(source,'pages/Index.ets'),'utf8');
-    const names=['canConsumeShare','consumeShare','preview','enqueueSelected','inputChanged','clearShareCodes','selectTab','setNotice'];
+    const names=['canConsumeShare','consumeShare','preview','enqueueSelected','inputChanged','clearShareCodes','selectTab','setNotice',
+      'switchValue','changeSetting'];
     const methods=names.map(name=>{
       const start=page.search(new RegExp('  private (?:async )?'+name+'\\('));
       assert.ok(start>=0,name);
@@ -338,6 +339,7 @@ async function main(){
     if(process.env.FLOWGET_TSC) cp.execFileSync(process.execPath,[process.env.FLOWGET_TSC,...args],{stdio:'inherit'});
     else cp.execFileSync(process.platform==='win32'?'tsc.cmd':'tsc',args,{stdio:'inherit',shell:process.platform==='win32'});
     const {Home,pending,queued}=require(path.join(tmp,'share-page.js'));
+    PageHandlers=Home;
     const h=new Home(), a='https://example.test/a', b='https://example.test/b';
     pending.push({text:a},{text:b});
     await h.consumeShare();
@@ -362,6 +364,21 @@ async function main(){
     await h.consumeShare();
     assert.equal(h.notice,'no link');
     assert.equal(queued.length,3);
+  });
+  await test('settings switches recover after denied permission and serialize changes',async()=>{
+    const h=new PageHandlers();
+    h.autoSaveAlbumOn=false;
+    h.autoClipOn=false;
+    h.toggleAutoSaveAlbum=async()=>{};
+    h.toggleAutoClipboard=async()=>{h.autoClipOn=true};
+    const denied=h.changeSetting('album',true);
+    assert.equal(h.switchValue('album'),true);
+    await h.changeSetting('clipboard',true);
+    await denied;
+    assert.equal(h.switchValue('album'),false);
+    assert.equal(h.switchValue('clipboard'),false);
+    await h.changeSetting('clipboard',true);
+    assert.equal(h.switchValue('clipboard'),true);
   });
   await test('Chinese share text extracts URL and code',()=>{const v=I.parseInputs('分享资料：https://pan.quark.cn/s/abc，提取码：a1B2');assert.equal(v.length,1);assert.equal(v[0].url,'https://pan.quark.cn/s/abc');assert.equal(v[0].code,'a1B2');});
   await test('multiple links in one line preserve signed query',()=>{const v=I.parseInputs('资料：https://example.test/a?sig=a%2Fb%3D&x=1；另一个：https://example.test/b');assert.equal(v.length,2);assert.equal(v[0].url,'https://example.test/a?sig=a%2Fb%3D&x=1');assert.equal(v[1].url,'https://example.test/b');});
