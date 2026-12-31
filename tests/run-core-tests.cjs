@@ -49,6 +49,12 @@ async function main(){
       check('onSolid','accent',true);
       check('onSolid','error',true);
       check('primaryBtnInk','primaryBtn',true);
+      check('primaryBtnInk','primaryLight',true);
+      check('primaryBtnInk','primaryPressed',true);
+      check('onSolid','accentLight',true);
+      check('onSolid','accentPressed',true);
+      check('ink','panelLight');
+      check('muted','panelLight');
       check('ink',dark?'background':'threadFill');
       check('accentInk','surfaceAlt');
       check('controlMuted','surfaceAlt');

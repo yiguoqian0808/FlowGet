@@ -14,11 +14,19 @@ export class ThemePalette {
   warningBg: string = '#FEF3C7';
   error: string = '#B42318';
   errorBg: string = '#FEE2E2';
-  primaryBtn: string = '#18181B';
+  primaryBtn: string = '#17243F';
+  primaryLight: string = '#304D7D';
+  primaryPressed: string = '#213C6C';
+  accentLight: string = '#3069DE';
+  accentPressed: string = '#164EBB';
+  rimLight: string = '#CEDFF7';
+  panelLight: string = '#F7FAFF';
+  focusGlow: string = '#332563EB';
+  keyShadow: string = '#40234685';
   primaryBtnInk: string = '#FFFFFF';
   // 顶部环境光、导航选中态与交互光分开，避开文字的前景层。
-  skyGlow: string = '#D8E9FF';
-  sideGlow: string = '#E7E5FF';
+  skyGlow: string = '#CAE5FF';
+  sideGlow: string = '#E2DFFF';
   navFill: string = '#EAF2FF';
   dockSelected: string = '#007645';
   dockInk: string = '#222B33';
@@ -32,7 +40,7 @@ export class ThemePalette {
   threadRim: string = '#CEDAF0';
   threadSelectedRim: string = '#1D4ED8';
   cardBorder: string = '#E4E4E7';
-  cardShadow: string = '#1218181B';
+  cardShadow: string = '#18234273';
   accentShadow: string = '#362563EB';
 }
 
@@ -55,10 +63,18 @@ function buildDarkPalette(): ThemePalette {
   p.warningBg = '#26B45309';
   p.error = '#F87171';
   p.errorBg = '#28B42318';
-  p.primaryBtn = '#F4F4F5';
+  p.primaryBtn = '#D9E8FF';
+  p.primaryLight = '#F5FBFF';
+  p.primaryPressed = '#ADCEFF';
+  p.accentLight = '#8CCBFF';
+  p.accentPressed = '#5298EA';
+  p.rimLight = '#465D779C';
+  p.panelLight = '#222B3A';
+  p.focusGlow = '#4060A5FA';
+  p.keyShadow = '#386495ED';
   p.primaryBtnInk = '#101114';
-  p.skyGlow = '#193360';
-  p.sideGlow = '#272447';
+  p.skyGlow = '#193E6B';
+  p.sideGlow = '#302654';
   p.navFill = '#182943';
   p.dockSelected = '#65E6A5';
   p.dockInk = '#EFF3F5';
