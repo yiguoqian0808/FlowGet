@@ -1,6 +1,7 @@
 import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { appLog } from '../platform/AppLog';
+import { receiveShare } from '../platform/IncomingShare';
 
 import { preferences } from '@kit.ArkData';
 
@@ -14,6 +15,10 @@ export default class EntryAbility extends UIAbility {
   private mainWin: window.Window | undefined = undefined;
 
   private applyWant(want: Want): void {
+    if (want.action === 'ohos.want.action.sendData' || want.action === 'ohos.want.action.sendMultipleData') {
+      receiveShare(want);
+      return;
+    }
     try {
       const params = want.parameters;
       if (params && params['targetTab'] !== undefined) {

@@ -37,6 +37,15 @@
             "actions": [
               "action.system.home"
             ]
+          },
+          {
+            "actions": ["ohos.want.action.sendData", "ohos.want.action.sendMultipleData"],
+            "uris": [
+              { "scheme": "file", "utd": "general.hyperlink", "maxFileSupported": 100 },
+              { "scheme": "file", "utd": "general.plain-text", "maxFileSupported": 100 },
+              { "type": "text/plain" },
+              { "type": "text/uri-list" }
+            ]
           }
         ]
       }

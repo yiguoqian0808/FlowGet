@@ -296,6 +296,73 @@ async function main(){
   await test('cloud repeated cursor and cancellation fail closed',async()=>{const provider={listFiles:async()=>({entries:[],nextCursor:'again'}),resolveDownload:async()=>{throw Error()}};await assert.rejects(C.scanCloud(provider,'s','root','资料',()=>false));await assert.rejects(C.scanCloud(provider,'s','root','资料',()=>true));});
   await test('cloud cycles fail while distinct same-name files retain their source identities',async()=>{const p={listFiles:async()=>({entries:[item('root','cycle',true)],nextCursor:''}),resolveDownload:async()=>{throw Error()}};await assert.rejects(C.scanCloud(p,'s','root','资料',()=>false));const q={...p,listFiles:async()=>({entries:[item('a','X'),item('b','x')],nextCursor:''})};assert.deepEqual((await C.scanCloud(q,'s','root','资料',()=>false)).map(f=>f.fileId),['a','b']);});
   const I=require(path.join(tmp,'out/core/ShareText'));
+  const {sharedLinkText}=require(path.join(tmp,'out/core/SharedLinks'));
+  await test('system share accepts hyperlinks and share text, keeping passwords and repeated requests',()=>{
+    const link={utd:'general.hyperlink',content:'https://example.test/a.mp4'};
+    const text=sharedLinkText([link,{utd:'general.plain-text',content:'分享 https://pan.quark.cn/s/abc\r\n提取码：abcd'},link]);
+    const items=I.parseInputs(text);
+    assert.deepEqual(items.map(i=>i.url),[link.content,'https://pan.quark.cn/s/abc',link.content]);
+    assert.equal(items[1].code,'abcd');
+    assert.equal(I.parseInputs(sharedLinkText([{...link,content:link.content+'\tother.mp4'}]))[0].name,'');
+  });
+  await test('system share ignores file metadata and rejects oversized or invalid requests',()=>{
+    assert.throws(()=>sharedLinkText([{utd:'general.image',title:'https://example.test/',uri:'file://test'}]));
+    assert.throws(()=>sharedLinkText([{utd:'general.plain-text',content:'没有链接'}]));
+    assert.throws(()=>sharedLinkText(Array(101).fill({utd:'general.hyperlink',content:'https://example.test/a'})));
+  });
+  await test('share page waits for readiness, serializes downloads and preserves auto mode for login',async()=>{
+    // Exercise the real page handlers without ArkUI. Substitute only OS, network and storage dependencies.
+    const page=fs.readFileSync(path.join(source,'pages/Index.ets'),'utf8');
+    const names=['canConsumeShare','consumeShare','preview','enqueueSelected','inputChanged','clearShareCodes','selectTab','setNotice'];
+    const methods=names.map(name=>{
+      const start=page.search(new RegExp('  private (?:async )?'+name+'\\('));
+      assert.ok(start>=0,name);
+      return page.slice(start,page.indexOf('\n  }',start)+4);
+    });
+    const harness=path.join(tmp,'share-page.ts');
+    fs.writeFileSync(harness,`// @ts-nocheck
+      import {parseInputs} from './out/core/ShareText';
+      import {platformLabel,isNetdisk,classifyLink} from './out/providers/Provider';
+      export const pending=[], queued=[];
+      const hasIncomingShare=()=>pending.length>0, takeIncomingShare=()=>pending.shift();
+      const resetLastPrompted=()=>{}, getHuaweiAccount=()=>({}), resolveInputBatch=async url=>[{url,path:'a.mp4'}];
+      const animateTo=(options,fn)=>fn(), T={}, Curve={};
+      export class Home {
+        input=''; pageVisible=true; ready=false; modalQueue=[]; needAuth=false;
+        service={preview:async candidates=>({candidates,conflicts:[]}),
+          enqueue:async candidates=>{queued.push(candidates[0].url);return {candidates}}};
+        syncLocalLists(){} async refreshFeatures(){} promptMissingAccount(){return this.needAuth}
+        ${methods.join('\n')}
+      }`);
+    const args=['--target','ES2020','--module','commonjs',harness];
+    if(process.env.FLOWGET_TSC) cp.execFileSync(process.execPath,[process.env.FLOWGET_TSC,...args],{stdio:'inherit'});
+    else cp.execFileSync(process.platform==='win32'?'tsc.cmd':'tsc',args,{stdio:'inherit',shell:process.platform==='win32'});
+    const {Home,pending,queued}=require(path.join(tmp,'share-page.js'));
+    const h=new Home(), a='https://example.test/a', b='https://example.test/b';
+    pending.push({text:a},{text:b});
+    await h.consumeShare();
+    assert.equal(pending.length,2);
+    h.ready=true; h.updateRequired=true;
+    await h.consumeShare();
+    assert.equal(pending.length,2);
+    h.updateRequired=false;
+    await Promise.all([h.consumeShare(),h.consumeShare()]);
+    assert.deepEqual(queued,[a]);
+    assert.equal(h.tab,1);
+    await h.consumeShare();
+    assert.deepEqual(queued,[a,b]);
+    h.needAuth=true; pending.push({text:a});
+    await h.consumeShare();
+    assert.equal(h.resumeShareDownload,true);
+    assert.equal(queued.length,2);
+    h.needAuth=false;
+    await h.preview(h.resumeShareDownload);
+    assert.deepEqual(queued,[a,b,a]);
+    pending.push({error:'no link'});
+    await h.consumeShare();
+    assert.equal(h.notice,'no link');
+    assert.equal(queued.length,3);
+  });
   await test('Chinese share text extracts URL and code',()=>{const v=I.parseInputs('分享资料：https://pan.quark.cn/s/abc，提取码：a1B2');assert.equal(v.length,1);assert.equal(v[0].url,'https://pan.quark.cn/s/abc');assert.equal(v[0].code,'a1B2');});
   await test('multiple links in one line preserve signed query',()=>{const v=I.parseInputs('资料：https://example.test/a?sig=a%2Fb%3D&x=1；另一个：https://example.test/b');assert.equal(v.length,2);assert.equal(v[0].url,'https://example.test/a?sig=a%2Fb%3D&x=1');assert.equal(v[1].url,'https://example.test/b');});
   await test('Markdown link and separate access code',()=>{const v=I.parseInputs('[文件](https://example.test/a)\n提取码：abc1');assert.equal(v[0].url,'https://example.test/a');assert.equal(v[0].code,'abc1');});

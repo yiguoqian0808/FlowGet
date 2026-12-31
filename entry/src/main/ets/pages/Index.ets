@@ -20,6 +20,7 @@ import { DownloadTask, HistoryEntry, TaskState, Snapshot, summarize, TransferSpe
 import { isLikelyAlbumMediaPath } from '../core/MediaFormat';
 import { resolveInputBatch } from '../platform/LinkResolver';
 import { parseInputs } from '../core/ShareText';
+import { hasIncomingShare, takeIncomingShare } from '../platform/IncomingShare';
 import { RecoveryPlan } from '../core/Recovery';
 import { Tokens as T, ThemePalette, palette, transparentTint } from '../design/Tokens';
 import { LiquidButton } from '../design/LiquidButton';
@@ -168,6 +169,8 @@ struct Index {
   @State optionalBiliLogin: boolean = false;
   private guestBiliInput: string = '';
   private resumeAuthInput: string = '';
+  private resumeShareDownload: boolean = false;
+  private readingShare: boolean = false;
   private pastedTextPending: boolean = false;
   @State authTargetLabel: string = '';
   @State announcementOpen: boolean = false;
@@ -444,10 +447,11 @@ struct Index {
   }
 
   private async checkClipboard(): Promise<void> {
+    if (hasIncomingShare() || this.readingShare) return;
     if (featureDisabled('clipboard-auto')) return;
     if (!this.hostContext || this.clipOpen || this.modalQueue.includes('clip') || this.busy) return;
     const match: ClipboardMatch | undefined = await detectClipboardLinks(this.hostContext);
-    if (!match || featureDisabled('clipboard-auto')) return;
+    if (!match || hasIncomingShare() || this.readingShare || featureDisabled('clipboard-auto')) return;
     this.clipText = match.text;
     this.clipCount = match.count;
     this.clipTags = match.platforms;
@@ -668,7 +672,10 @@ struct Index {
       reportActiveUser(getHuaweiAccount().unionId);
       this.checkAppUpdate(false);
       await this.refresh();
-      this.timer = setInterval(() => { this.refresh(); }, 1000);
+      this.timer = setInterval(() => {
+        this.consumeShare();
+        this.refresh();
+      }, 1000);
       this.autoSyncInterval = setInterval(() => {
         this.scheduleAutoSync(0, false);
         if (this.pageVisible) {
@@ -862,13 +869,45 @@ struct Index {
     } catch (_) {}
   }
 
-  private async preview(): Promise<void> {
+  private canConsumeShare(): boolean {
+    return this.pageVisible && this.ready && !!this.service && !this.busy && !this.loginOpen &&
+      !this.updateRequired && !this.updateChecking && !this.automaticUpdateChecking &&
+      (!this.activeModal || this.activeModal === 'clip') && !this.modalQueue.length;
+  }
+
+  private async consumeShare(): Promise<void> {
+    if (!hasIncomingShare() || this.readingShare || !this.canConsumeShare()) return;
+    this.readingShare = true;
+    try {
+      await this.refreshFeatures();
+      if (!this.canConsumeShare()) return;
+      const item = takeIncomingShare();
+      if (!item) return;
+      if (this.clipOpen) this.closeModal('clip');
+      if (item.error) {
+        this.setNotice(item.error, true);
+        return;
+      }
+      this.selectTab(0);
+      this.pastedTextPending = false;
+      resetLastPrompted(item.text);
+      this.inputChanged(item.text);
+      await this.preview(true);
+    } finally {
+      this.readingShare = false;
+    }
+  }
+
+  private async preview(autoDownload: boolean = false): Promise<void> {
     if (!this.pageVisible || !this.service || !this.ready || this.busy) return;
     if (!this.input.trim()) {
       this.setNotice('请先粘贴分享文案或下载链接', true);
       return;
     }
-    if (this.promptMissingAccount()) return;
+    if (this.promptMissingAccount()) {
+      this.resumeShareDownload = autoDownload;
+      return;
+    }
     this.busy = true;
     this.notice = '';
     this.previewOpen = false;
@@ -891,6 +930,10 @@ struct Index {
       if (changed()) return;
       this.specs = parsed;
       if (parsingAccount && getHuaweiAccount().unionId === parsingAccount) reportSuccessfulParse(parsingAccount);
+      if (autoDownload && !this.updateRequired && p.candidates.length && !p.conflicts.length) {
+        await this.enqueueSelected(p.candidates);
+        return;
+      }
       this.previewScanned = p.scanned;
       this.previewReady = p.candidates.length;
       this.previewRenamed = p.renamed;
@@ -919,7 +962,7 @@ struct Index {
       animateTo({ duration: T.motion, curve: Curve.EaseOut }, () => {
         this.previewOpen = true;
       });
-      if (shouldPromptClipboardAfterResolve()) {
+      if (!autoDownload && shouldPromptClipboardAfterResolve()) {
         this.enqueueModal('clipPerm');
       }
       if (!this.autoSaveAlbumOn && !this.albumPrompted &&
@@ -932,6 +975,7 @@ struct Index {
         const account = findAccountOption(e.key);
         if (account) {
           this.promptPlatformAuthorization(account);
+          this.resumeShareDownload = autoDownload;
           return;
         }
       }
@@ -962,6 +1006,7 @@ struct Index {
   }
 
   private promptPlatformAuthorization(opt: AccountOption, optional: boolean = false): void {
+    this.resumeShareDownload = false;
     this.optionalBiliLogin = optional;
     this.resumeAuthInput = this.input;
     this.authTargetKey = opt.key;
@@ -1062,6 +1107,11 @@ struct Index {
       this.setNotice('请至少勾选 1 个需要下载的文件', true);
       return;
     }
+    await this.enqueueSelected(chosen);
+  }
+
+  private async enqueueSelected(chosen: TransferSpec[]): Promise<void> {
+    if (!this.service || this.updateRequired) return;
     this.busy = true;
     try {
       const p: RecoveryPlan = await this.service.enqueue(chosen);
@@ -2584,6 +2634,7 @@ struct Index {
   }
 
   private closePlatformLogin(): void {
+    this.resumeShareDownload = false;
     this.stopLoginPoll();
     try { this.loginController.stop(); } catch (_) {}
     this.loginOpen = false;
@@ -2747,6 +2798,7 @@ struct Index {
       this.refreshAuthorizedAccounts();
       const label = opt.label;
       const resume = this.resumeAuthInput.length > 0 && this.input === this.resumeAuthInput;
+      const autoDownload = this.resumeShareDownload;
       this.closePlatformLogin();
       const uid = getHuaweiAccount().unionId;
       if (uid && this.service) {
@@ -2757,7 +2809,7 @@ struct Index {
         this.setNotice(`${label} 登录会话已保存（登录华为账号后可跨设备加密同步）`, false);
       }
       if (firstAuthorization && !isHuaweiSignedIn()) this.enqueueModal('hwLogin');
-      if (resume) this.preview();
+      if (resume) this.preview(autoDownload);
     } catch (e) {
       appLog.report(Issue.Session, e as Object);
       this.loginHint = (e as Error).message || '保存会话失败，请重新登录';
@@ -3333,11 +3385,13 @@ struct Index {
         Row({ space: 12 }) {
           Button(this.optionalBiliLogin ? '游客解析' : '取消').layoutWeight(1).height(44).onClick(() => {
             const guest = this.optionalBiliLogin && this.resumeAuthInput === this.input;
+            const autoDownload = this.resumeShareDownload;
+            this.resumeShareDownload = false;
             this.resumeAuthInput = '';
             this.closeModal('authPrompt');
             if (guest) {
               this.guestBiliInput = this.input;
-              this.preview();
+              this.preview(autoDownload);
             }
           });
           Button('确认').layoutWeight(1).height(44).backgroundColor(this.c().accent).fontColor(this.c().onSolid)
