@@ -137,7 +137,6 @@ struct Index {
   @State diskLabels: string[] = [];
   @State extractCodes: string[] = [];
   @State detectedCodes: string[] = [];
-  private codeRevision: number = 0;
   @State filter: number = 0;
   @State batch: string = '';
   @State page: number = 0;
@@ -459,7 +458,8 @@ struct Index {
     if (!this.pageVisible || this.activeModal !== 'clip' || this.busy) return;
     const text = this.clipText;
     this.closeModal('clip');
-    this.tab = 0;
+    this.selectTab(0);
+    this.pastedTextPending = false;
     this.inputChanged(text);
     this.preview();
   }
@@ -825,19 +825,21 @@ struct Index {
     this.diskPage = 0;
     this.extractCodes = [];
     this.detectedCodes = [];
-    this.codeRevision++;
   }
 
   private inputChanged(value: string): void {
-    if (this.input !== value) this.guestBiliInput = '';
-    this.input = value;
+    // 剪贴板回填后，文本框可能再次回报相同内容。不要重置提取码或关闭预览。
+    const normalized = value.replace(/\r\n?/g, '\n');
+    if (this.input === normalized) return;
+    this.guestBiliInput = '';
+    this.input = normalized;
     this.previewOpen = false;
     this.clearShareCodes();
     this.inputCount = 0;
     this.inputTags = [];
     if (!value.trim()) return;
     try {
-      const items = parseInputs(value);
+      const items = parseInputs(normalized);
       const labels: string[] = [];
       const indexes: number[] = [];
       const diskLabels: string[] = [];
@@ -871,15 +873,22 @@ struct Index {
     this.notice = '';
     this.previewOpen = false;
     const submitted = this.input;
-    const submittedCode = this.codeRevision;
+    const codes = this.extractCodes.slice();
+    const changed = (): boolean => {
+      if (this.input === submitted && codes.length === this.extractCodes.length &&
+        codes.every((code: string, index: number) => code === this.extractCodes[index])) return false;
+      this.setNotice('链接或提取码已更改，请重新解析', true);
+      return true;
+    };
     const parsingAccount = getHuaweiAccount().unionId;
     let checkingFiles = false;
     try {
-      const parsed = await resolveInputBatch(submitted, this.extractCodes.slice());
-      if (this.input !== submitted || this.codeRevision !== submittedCode) return;
+      const parsed = await resolveInputBatch(submitted, codes);
+      if (changed()) return;
+      if (!parsed.length) throw new Error('链接未返回可下载的文件，请检查链接或授权状态');
       checkingFiles = true;
       const p = await this.service.preview(parsed);
-      if (this.input !== submitted || this.codeRevision !== submittedCode) return;
+      if (changed()) return;
       this.specs = parsed;
       if (parsingAccount && getHuaweiAccount().unionId === parsingAccount) reportSuccessfulParse(parsingAccount);
       this.previewScanned = p.scanned;
@@ -918,7 +927,7 @@ struct Index {
         this.enqueueModal('albumPerm');
       }
     } catch (e) {
-      if (this.input !== submitted || this.codeRevision !== submittedCode) return;
+      if (changed()) return;
       if (e instanceof PlatformAuthError) {
         const account = findAccountOption(e.key);
         if (account) {
@@ -1970,8 +1979,8 @@ struct Index {
                     .placeholderColor(this.c().muted).backgroundColor(this.c().background)
                     .borderRadius(8).border({ width: 1, color: this.c().line }).maxLength(32)
                     .onChange((v: string) => {
+                      if (this.extractCodes[idx] === v) return;
                       this.extractCodes[idx] = v;
-                      this.codeRevision++;
                       this.previewOpen = false;
                     });
                   if (this.extractCodes[idx] && this.extractCodes[idx] === this.detectedCodes[idx]) {

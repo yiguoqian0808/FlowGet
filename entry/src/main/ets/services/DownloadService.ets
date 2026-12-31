@@ -288,6 +288,7 @@ export class DownloadService {
     return this.tasks.map((t: DownloadTask) => {
       const copy = JSON.parse(JSON.stringify(t)) as DownloadTask;
       copy.sourceUrl = '';
+      copy.audioUrl = '';
       copy.fileId = '';
       return copy;
     });

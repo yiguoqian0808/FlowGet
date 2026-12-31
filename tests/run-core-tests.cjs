@@ -242,6 +242,14 @@ async function main(){
   await test('concurrency bounded including preparing and unknown',()=>{const a=[task('1',M.TaskState.Running),task('2',M.TaskState.Unknown),task('3',M.TaskState.Preparing),task('4',M.TaskState.Pending)];assert.equal(S.nextTasks(a,3).length,0);assert.equal(S.nextTasks(a,4)[0].id,'4');});
   await test('range plans exactly cover file with no overlap',()=>{for(let n of [1,9,1048577,100000001,10000000001]){const seg=S.planSegments(n,32,1024);assert.equal(seg[0].start,0);assert.equal(seg.at(-1).end,n-1);assert.ok(seg.length<=32);for(let i=1;i<seg.length;i++)assert.equal(seg[i-1].end+1,seg[i].start);}assert.equal(S.planSegments(0,4).length,0);assert.throws(()=>S.planSegments(-1,4));});
   await test('strict Content-Range validation',()=>{assert.equal(S.validContentRange('bytes 0-99/100',0,99,100),true);assert.equal(S.validContentRange('bytes 0-99/100',0,98,100),false);assert.equal(S.validContentRange('bytes 0-99/99',0,99,99),false);});
+  await test('Bilibili DASH keeps the matching audio through preview, rename and enqueue',async()=>{
+    const file=Object.assign(spec('资料/video.mp4'),{provider:'bilibili',audioUrl:'https://example.org/audio.m4s'});
+    const preview=await R.planNewDownloads([file,file],[],missing);
+    const queued=await R.planNewDownloads([preview.candidates[1]],[],missing);
+    assert.equal(queued.candidates[0].audioUrl,file.audioUrl);
+    assert.equal(queued.candidates[0].url,file.url);
+    assert.equal(queued.candidates[0].path,'资料/video (1).mp4');
+  });
   await test('new downloads keep each identical request separate, while recovery remains strict',async()=>{
     const file=spec('资料/a.mp4');
     const plan=await R.planNewDownloads([file,file,file],[],missing);

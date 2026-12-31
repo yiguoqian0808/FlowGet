@@ -128,6 +128,7 @@ export async function planNewDownloads(specs: TransferSpec[], existing: Download
     copy.qualityLabel = spec.qualityLabel;
     copy.size = spec.size;
     copy.url = spec.url;
+    copy.audioUrl = spec.audioUrl;
     if (path !== copy.sourcePath) plan.renamed++;
     plan.candidates.push(copy);
   }
