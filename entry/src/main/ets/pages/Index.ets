@@ -10,9 +10,9 @@ import { featureDisabled, initRemoteFeatures, refreshRemoteFeatures } from '../p
 import { DOWNLOAD_LIVE_VIEW_ENABLED } from '../platform/LiveProgress';
 import { webview } from '@kit.ArkWeb';
 import { deviceInfo, pasteboard } from '@kit.BasicServicesKit';
-import { SymbolGlyphModifier, TextModifier } from '@kit.ArkUI';
+import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { preferences } from '@kit.ArkData';
-import { hdsEffect, hdsMaterial, HdsTabs, DividerMode, HdsListItemCard, SuffixSwitch, SuffixArrow, HdsSideMenu, HdsSideMenuMainItem } from '@kit.UIDesignKit';
+import { hdsEffect, hdsMaterial, HdsTabs, DividerMode, HdsSideMenu, HdsSideMenuMainItem } from '@kit.UIDesignKit';
 import { isNetdisk, classifyLink, platformLabel } from '../providers/Provider';
 import { common } from '@kit.AbilityKit';
 import { DownloadService } from '../services/DownloadService';
@@ -75,6 +75,7 @@ struct Index {
   @StorageLink('pendingTab') @Watch('onPendingTab') pendingTab: number = -1;
   @State tab: number = 0;
   @State wide: boolean = false;
+  @State private shortWindow: boolean = false;
   @StorageProp('portraitWindow') portrait: boolean = false;
   private readonly dockHeight: number = 62;
   private readonly dockIcons: Resource[] = [
@@ -1839,18 +1840,20 @@ struct Index {
   @Builder nav() {
     if (this.wide) {
       Column({ space: 8 }) {
-        Column({ space: 4 }) {
-          Text('FlowGet').fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
-          Text(this.displayVersion).fontSize(11).fontColor(this.c().accentInk)
-            .padding({ left: 8, right: 8, top: 2, bottom: 2 })
-            .backgroundColor(this.c().progress).borderRadius(999);
-        }.alignItems(HorizontalAlign.Start).width('100%').padding({ left: 12, top: 12, bottom: 16 })
-          .borderRadius(T.radiusSm)
-          .visualEffect(
-            new hdsEffect.HdsEffectBuilder()
-              .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
-              .buildEffect()
-          );
+        if (!this.shortWindow) {
+          Column({ space: 4 }) {
+            Text('FlowGet').fontSize(22).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
+            Text(this.displayVersion).fontSize(11).fontColor(this.c().accentInk)
+              .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+              .backgroundColor(this.c().progress).borderRadius(999);
+          }.alignItems(HorizontalAlign.Start).width('100%').padding({ left: 12, top: 12, bottom: 16 })
+            .borderRadius(T.radiusSm)
+            .visualEffect(
+              new hdsEffect.HdsEffectBuilder()
+                .pointLight({ illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER })
+                .buildEffect()
+            );
+        }
 
         if (canIUse('SystemCapability.UIDesign.HDSPattern.Standard')) {
           HdsSideMenu({
@@ -1863,8 +1866,10 @@ struct Index {
           }, (label: string) => label)
           Blank()
         }
-        Text(this.stats.active > 0 ? (this.totalSpeed > 0 ? `↓ ${this.formatSpeed(this.totalSpeed)}` : `${this.stats.active} 个下载中`) : '空闲')
-          .fontSize(12).fontColor(this.stats.active > 0 ? this.c().accent : this.c().muted).padding({ left: 12, bottom: 12 });
+        if (!this.shortWindow) {
+          Text(this.stats.active > 0 ? (this.totalSpeed > 0 ? `↓ ${this.formatSpeed(this.totalSpeed)}` : `${this.stats.active} 个下载中`) : '空闲')
+            .fontSize(12).fontColor(this.stats.active > 0 ? this.c().accent : this.c().muted).padding({ left: 12, bottom: 12 });
+        }
       }.alignItems(HorizontalAlign.Start)
         .padding({ left: 12, right: 12, top: 12 + this.safeTop(), bottom: 12 + this.safeBottom() })
         .attributeModifier(new PanelSurface(this.c())).width(176).height('100%')
@@ -1920,7 +1925,7 @@ struct Index {
           Row({ space: 10 }) {
             Text('新建下载').fontSize(20).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
             Blank()
-            Button('粘贴并识别', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
+            Button('粘贴并识别', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(36).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
               .padding({ left: 8, right: 6, top: 4, bottom: 4 })
               .onClick(() => { this.pasteFromClipboard(); });
             if (this.input.length > 0) {
@@ -2006,7 +2011,7 @@ struct Index {
             btnHeight: T.touchMin,
             btnRadius: T.radiusSm,
             fontSize: 15,
-            btnWidth: '100%',
+            btnWidth: this.wide ? 208 : '100%',
             onTap: () => { this.preview(); }
           });
 
@@ -2038,11 +2043,11 @@ struct Index {
                     Text(`已选 ${this.selectedPaths.length} / ${this.previewItems.length}` + (this.selectedPreviewBytes() > 0 ? ` · ${this.formatBytes(this.selectedPreviewBytes())}` : ''))
                       .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.c().accent)
                       .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
-                    Button('全选', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(12).fontColor(this.c().accent).padding({ left: 6, right: 6, top: 3, bottom: 3 })
+                    Button('全选', { buttonStyle: ButtonStyleMode.TEXTUAL }).width(40).height(32).fontSize(12).fontColor(this.c().accent).padding({ left: 6, right: 6, top: 3, bottom: 3 })
                       .onClick(() => { this.selectVisiblePreview(true); });
-                    Button('反选', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(12).fontColor(this.c().muted).padding({ left: 6, right: 6, top: 3, bottom: 3 })
+                    Button('反选', { buttonStyle: ButtonStyleMode.TEXTUAL }).width(40).height(32).fontSize(12).fontColor(this.c().muted).padding({ left: 6, right: 6, top: 3, bottom: 3 })
                       .onClick(() => { this.invertVisiblePreview(); });
-                    Button('清空', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(12).fontColor(this.c().muted).padding({ left: 6, right: 2, top: 3, bottom: 3 })
+                    Button('清空', { buttonStyle: ButtonStyleMode.TEXTUAL }).width(40).height(32).fontSize(12).fontColor(this.c().muted).padding({ left: 6, right: 2, top: 3, bottom: 3 })
                       .onClick(() => { this.selectVisiblePreview(false); });
                   }.width('100%').alignItems(VerticalAlign.Center);
 
@@ -2147,7 +2152,7 @@ struct Index {
                   btnWidth: '100%',
                   onTap: () => { this.confirm(); }
                 }).layoutWeight(2);
-              }.width('100%');
+              }.width('100%').constraintSize({ maxWidth: 480 });
             }.width('100%').padding({ top: 4 });
           }
         }.alignItems(HorizontalAlign.Start).padding(T.padding).width('100%')
@@ -2209,8 +2214,8 @@ struct Index {
 
         Text(`系统托管引擎 · 当前 ${this.maxThreads} 线程并发 · ${this.autoClipOn ? '已开启剪贴板自动识别' : '可点击右上角粘贴并识别'}`)
           .fontSize(12).fontColor(this.c().muted).padding({ left: 4, bottom: 8 });
-      }.alignItems(HorizontalAlign.Start).width('100%').padding(this.contentPadding())
-    }.layoutWeight(1).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+      }.alignItems(HorizontalAlign.Start).width('100%').constraintSize({ maxWidth: 1000 }).padding(this.contentPadding())
+    }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
   @Builder taskSwipeDelete(t: DownloadTask) {
@@ -2260,12 +2265,12 @@ struct Index {
                     .padding({ left: 8, right: 8, top: 4, bottom: 4 })
                     .backgroundColor(this.c().progress).borderRadius(8);
                 } else if (t.albumError && !t.savedToAlbum) {
-                  Button('存相册').fontSize(12).height(36).borderRadius(10).attributeModifier(new ControlSurface(this.c().progress, this.c())).fontColor(this.c().accentInk)
+                  Button('存相册').fontSize(12).height(36).padding({ left: 10, right: 10 }).borderRadius(10).attributeModifier(new ControlSurface(this.c().progress, this.c())).fontColor(this.c().accentInk)
                     .onClick(() => { this.retryAlbumForTask(t.id); });
                 }
-                Button('另存').fontSize(12).height(36).borderRadius(10).attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().ink)
+                Button('另存').fontSize(12).height(36).padding({ left: 10, right: 10 }).borderRadius(10).attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().ink)
                   .onClick(() => { this.exportFile(t.id); });
-                Button('删除').fontSize(12).height(36).borderRadius(10).attributeModifier(new ControlSurface(this.c().errorBg, this.c())).fontColor(this.c().error)
+                Button('删除').fontSize(12).height(36).padding({ left: 10, right: 10 }).borderRadius(10).attributeModifier(new ControlSurface(this.c().errorBg, this.c())).fontColor(this.c().error)
                   .onClick(() => { this.deleteFile(t.id); });
               }
             }
@@ -2334,9 +2339,9 @@ struct Index {
           Text(`${this.formatBytes(t.total)} · 来源 ${t.provider}`).fontSize(12).fontColor(this.c().muted);
         }.alignItems(HorizontalAlign.Start).layoutWeight(1);
         Row({ space: 8 }) {
-          Button('另存').fontSize(12).height(36).borderRadius(10).attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().ink)
+          Button('另存').fontSize(12).height(36).padding({ left: 10, right: 10 }).borderRadius(10).attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().ink)
             .onClick(() => { this.exportFile(t.id); });
-          Button('删除').fontSize(12).height(36).borderRadius(10).attributeModifier(new ControlSurface(this.c().errorBg, this.c())).fontColor(this.c().error)
+          Button('删除').fontSize(12).height(36).padding({ left: 10, right: 10 }).borderRadius(10).attributeModifier(new ControlSurface(this.c().errorBg, this.c())).fontColor(this.c().error)
             .onClick(() => { this.confirmDeleteId = this.confirmDeleteId === t.id ? '' : t.id; });
         }
       }.width('100%');
@@ -2402,7 +2407,8 @@ struct Index {
         Column({ space: 10 }) {
           Row({ space: 8 }) {
             ForEach(['全部', '未完成', '完成', '失败'], (label: string, index: number) => {
-              Button(label).fontSize(12).height(34).borderRadius(999)
+              Button(label).fontSize(13).height(36).padding({ left: 4, right: 4 }).layoutWeight(1).borderRadius(18)
+                .accessibilitySelected(this.filter === index)
                 .attributeModifier(new ControlSurface(this.filter === index ? this.c().primaryBtn : this.c().background, this.c()))
                 .fontColor(this.filter === index ? this.c().primaryBtnInk : this.c().ink)
                 .onClick(() => {
@@ -2412,14 +2418,15 @@ struct Index {
                   });
                 });
             }, (label: string) => label);
-            Blank();
+          }.width('100%').constraintSize({ maxWidth: 460 })
+          Row({ space: 8 }) {
             if (this.stats.active > 0) {
               Text(`↓ ${this.formatSpeed(this.totalSpeed)}`).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.c().accentInk)
                 .padding({ left: 8, right: 8, top: 3, bottom: 3 }).backgroundColor(this.c().progress).borderRadius(999);
             }
             Text(`${this.stats.completed}/${this.stats.total} 完成 · ${this.stats.active} 进行中 · ${this.stats.failed} 失败`)
-              .fontSize(12).fontColor(this.c().muted).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-          }.width('100%').alignItems(VerticalAlign.Center);
+              .flexShrink(1).fontSize(12).fontColor(this.c().muted).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          }.width('100%').justifyContent(FlexAlign.Center);
 
           if (this.batches.length > 1) {
             Scroll() {
@@ -2453,15 +2460,15 @@ struct Index {
             }
           }.width('100%');
           Row({ space: 8 }) {
-            Button(`已下载文件 (${this.localFileCount()})`).fontSize(13).height(38).borderRadius(999).layoutWeight(1)
+            Button(`已下载文件 (${this.localFileCount()})`).fontSize(13).height(38).borderRadius(19).padding({ left: 4, right: 4 }).layoutWeight(1)
               .attributeModifier(new ControlSurface(this.fileSubTab === 0 ? this.c().primaryBtn : this.c().background, this.c()))
               .fontColor(this.fileSubTab === 0 ? this.c().primaryBtnInk : this.c().ink)
               .onClick(() => { this.fileSubTab = 0; this.page = 0; });
-            Button(`下载历史 (${this.historyList.length})`).fontSize(13).height(38).borderRadius(999).layoutWeight(1)
+            Button(`下载历史 (${this.historyList.length})`).fontSize(13).height(38).borderRadius(19).padding({ left: 4, right: 4 }).layoutWeight(1)
               .attributeModifier(new ControlSurface(this.fileSubTab === 1 ? this.c().primaryBtn : this.c().background, this.c()))
               .fontColor(this.fileSubTab === 1 ? this.c().primaryBtnInk : this.c().ink)
               .onClick(() => { this.fileSubTab = 1; this.page = 0; });
-          }.width('100%');
+          }.width('100%').constraintSize({ maxWidth: 460 });
           if (this.fileSubTab === 0) {
             Text(`当前列表总计 ${this.formatBytes(this.completedBytes())}`).fontSize(12).fontColor(this.c().muted);
           }
@@ -2486,7 +2493,7 @@ struct Index {
       } else if (this.visible().length === 0) {
         Column({ space: 12 }) {
           Text(this.tab === 2 ? '还没有已完成的文件' : '当前筛选下没有任务').fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
-          Button('新建下载').height(44).borderRadius(T.radiusSm).attributeModifier(new ControlSurface(this.c().primaryBtn, this.c())).fontColor(this.c().primaryBtnInk)
+          Button('新建下载').height(44).padding({ left: 24, right: 24 }).borderRadius(T.radiusSm).attributeModifier(new ControlSurface(this.c().primaryBtn, this.c())).fontColor(this.c().primaryBtnInk)
             .onClick(() => { this.tab = 0; });
         }.alignItems(HorizontalAlign.Center).justifyContent(FlexAlign.Center)
           .width('100%').layoutWeight(1).borderRadius(T.radius).attributeModifier(new PanelSurface(this.c()));
@@ -2801,8 +2808,8 @@ struct Index {
             }
           }.alignItems(HorizontalAlign.Start).padding(18).width('100%').borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()))
         }, (opt: AccountOption) => opt.key + ':' + this.accountVersion.toString())
-      }.alignItems(HorizontalAlign.Start).padding(this.contentPadding()).width('100%')
-    }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+      }.alignItems(HorizontalAlign.Start).padding(this.contentPadding()).width('100%').constraintSize({ maxWidth: 1000 })
+    }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
   @Builder threadRow(options: number[]) {
@@ -2827,7 +2834,7 @@ struct Index {
           onTap: () => { this.updateThreads(n); }
         }).layoutWeight(1);
       }, (n: number) => n.toString() + (this.darkMode ? '-dark' : '-light'))
-    }.width('100%')
+    }.width('100%').constraintSize({ maxWidth: 560 })
   }
 
   @State private changingSetting: string = '';
@@ -2856,47 +2863,23 @@ struct Index {
   }
 
   @Builder settingSwitch(title: string, key: string) {
-    if (canIUse('SystemCapability.UIDesign.HDSComponent.Full')) {
-      HdsListItemCard({
-        textItem: { primaryText: { text: title, modifier: new TextModifier().fontColor(this.c().ink) } },
-        suffixItem: new SuffixSwitch({
-          isCheck: this.switchValue(key),
-          selectColor: this.c().accent,
-          enable: !this.busy && !this.changingSetting,
-          onChange: (value: boolean) => {
-            if (this.switchValue(key) !== value) this.changeSetting(key, value);
-          }
-        }),
-        cardBackgroundColor: Color.Transparent, cardWidth: '100%', cardPrefixMargin: 0, cardSuffixMargin: 0
-      })
-    } else {
-      Row({ space: 8 }) {
-        Text(title).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink).layoutWeight(1);
-        Toggle({ type: ToggleType.Switch, isOn: this.switchValue(key) })
-          .accessibilityText(title).selectedColor(this.c().accent).enabled(!this.busy && !this.changingSetting)
-          .onChange((value: boolean) => { if (this.switchValue(key) !== value) this.changeSetting(key, value); });
-      }.width('100%')
-    }
+    Row({ space: 12 }) {
+      Text(title).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink).layoutWeight(1);
+      Toggle({ type: ToggleType.Switch, isOn: this.switchValue(key) })
+        .accessibilityText(title).selectedColor(this.c().accent).enabled(!this.busy && !this.changingSetting)
+        .onChange((value: boolean) => { if (this.switchValue(key) !== value) this.changeSetting(key, value); });
+    }.width('100%').constraintSize({ minHeight: 40 })
   }
 
   @Builder settingLink(title: string, detail: string, action: () => void) {
-    if (canIUse('SystemCapability.UIDesign.HDSComponent.Full')) {
-      HdsListItemCard({
-        textItem: {
-          primaryText: { text: title, modifier: new TextModifier().fontColor(this.c().ink) },
-          secondaryText: { text: detail, modifier: new TextModifier().fontColor(this.c().muted) }
-        },
-        suffixItem: new SuffixArrow({ color: this.c().controlMuted }),
-        cardBackgroundColor: Color.Transparent, cardBorderRadius: T.radiusMd, cardWidth: '100%',
-        onClick: action
-      }).borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()))
-    } else {
-      Row({ space: 8 }) {
-        Text(title).fontSize(16).fontColor(this.c().ink).layoutWeight(1);
+    Row({ space: 12 }) {
+      Column({ space: 5 }) {
+        Text(title).fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.c().ink);
         Text(detail).fontSize(12).fontColor(this.c().muted);
-      }.width('100%').padding(18).borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()))
-        .onClick(action)
-    }
+      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+      Text('›').fontSize(24).fontColor(this.c().controlMuted)
+    }.width('100%').padding(18).borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()))
+      .accessibilityGroup(true).hoverEffect(HoverEffect.Highlight).onClick(action)
   }
 
   @Builder settings() {
@@ -2958,7 +2941,7 @@ struct Index {
                 btnHeight: 36,
                 btnRadius: 10,
                 fontSize: 12,
-                btnWidth: '100%',
+                btnWidth: this.wide ? 208 : '100%',
                 onTap: () => { this.requestHuaweiLogin(); }
               });
             }
@@ -3016,7 +2999,7 @@ struct Index {
               btnHeight: 44,
               btnRadius: T.radiusSm,
               fontSize: 14,
-              btnWidth: '100%',
+              btnWidth: this.wide ? 208 : '100%',
               onTap: () => { this.requestHuaweiLogin(); }
             });
           }
@@ -3038,7 +3021,7 @@ struct Index {
             Text('分片并发线程数').fontSize(16).fontWeight(FontWeight.Bold).fontColor(this.c().ink);
             Blank()
             Text(`当前 ${this.maxThreads} 线程`).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.c().accent);
-          }.width('100%');
+          }.width('100%').constraintSize({ maxWidth: 560 });
           Text('直接控制单文件 HTTP Range 多分片并发线程数（1 为单连接；2～512 按选定分片并发拉取，不支持 Range 时自动降级）。')
             .fontSize(12).fontColor(this.c().muted).lineHeight(18);
           this.threadRow([1, 2, 4, 8, 16]);
@@ -3174,8 +3157,8 @@ struct Index {
         }.alignItems(HorizontalAlign.Start).padding(18).width('100%').borderRadius(T.radiusMd).attributeModifier(new PanelSurface(this.c()));
 
         this.settingLink('联系作者', '邮箱与交流群', () => { this.enqueueModal('contact'); });
-      }.alignItems(HorizontalAlign.Start).padding(this.contentPadding()).width('100%')
-    }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+      }.alignItems(HorizontalAlign.Start).padding(this.contentPadding()).width('100%').constraintSize({ maxWidth: 1000 })
+    }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
   }
 
   @Builder loginSheet() {
@@ -3881,6 +3864,7 @@ struct Index {
       }
     }.width('100%').height('100%').backgroundColor(this.c().background)
       .onAreaChange((_oldArea: Area, newArea: Area) => {
+        this.shortWindow = Number(newArea.height) < 500;
         const wide = Number(newArea.width) >= 720;
         if (this.wide !== wide) {
           this.wide = wide;

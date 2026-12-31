@@ -16,7 +16,7 @@ export function supportsImmersiveMaterial(): boolean {
   return false;
 }
 
-// System material owns the fill, outline and shadow. Never layer those attributes over it.
+// 部分设备报告支持材质却忽略着色，只有中性按钮可安全使用系统默认底色。
 export class ControlSurface implements AttributeModifier<CommonAttribute> {
   private fill: string;
   private colors: ThemePalette;
@@ -34,21 +34,19 @@ export class ControlSurface implements AttributeModifier<CommonAttribute> {
   }
 
   applyNormalAttribute(node: CommonAttribute): void {
-    if (supportsImmersiveMaterial()) {
+    if (this.fill === this.colors.surfaceAlt && supportsImmersiveMaterial()) {
       if (deviceInfo.apiAvailable('26.0.0')) {
-        const strong = this.fill === this.colors.accent || this.fill === this.colors.primaryBtn ||
-          this.fill === this.colors.error;
         node.systemMaterial(new uiMaterial.ImmersiveMaterial({
           style: uiMaterial.ImmersiveStyle.REGULAR,
-          materialColor: controlTint(this.fill, strong),
+          materialColor: controlTint(this.fill, false),
           interactive: true,
-          lightEffect: { color: strong ? this.colors.onSolid : this.colors.accent },
+          lightEffect: { color: this.colors.accent },
           applyShadow: this.raised
         }));
         return;
       }
     }
-    node.backgroundColor(this.fill).border({ width: 1, color: this.edge || this.colors.cardBorder });
+    node.backgroundColor(this.fill).borderWidth(1).borderColor(this.edge || this.colors.cardBorder);
     node.shadow({ radius: this.raised ? 8 : 0, color: this.shadow || this.colors.cardShadow, offsetY: 3 });
   }
 }
@@ -66,17 +64,7 @@ export class PanelSurface implements AttributeModifier<CommonAttribute> {
 
   applyNormalAttribute(node: CommonAttribute): void {
     const fill = this.field ? this.colors.background : this.colors.surface;
-    if (supportsImmersiveMaterial()) {
-      if (deviceInfo.apiAvailable('26.0.0')) {
-        node.systemMaterial(new uiMaterial.ImmersiveMaterial({
-          style: this.field ? uiMaterial.ImmersiveStyle.REGULAR : uiMaterial.ImmersiveStyle.THICK,
-          materialColor: this.focused ? this.colors.navFill : '#DB' + fill.slice(1),
-          interactive: false, applyShadow: !this.field
-        }));
-        return;
-      }
-    }
-    node.backgroundColor(fill).border({ width: 1, color: this.focused ? this.colors.accent : this.colors.cardBorder });
+    node.backgroundColor(fill).borderWidth(1).borderColor(this.focused ? this.colors.accent : this.colors.cardBorder);
     if (!this.field) node.shadow({ radius: 16, color: this.colors.cardShadow, offsetY: 4 });
   }
 }
