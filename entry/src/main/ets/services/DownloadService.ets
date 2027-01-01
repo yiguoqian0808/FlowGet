@@ -445,7 +445,9 @@ export class DownloadService {
               const n = await this.files.finish(t.id, t.relativePath, finalExpected);
               t.received = n;
               t.total = n;
-              if (this.autoSaveAlbum && this.album) {
+              // Moving nested media to the flat system album would destroy the selected share tree.
+              const keepTree = (t.provider === 'quark-guest' || t.provider === 'uc-guest') && t.relativePath.includes('/');
+              if (this.autoSaveAlbum && this.album && !keepTree) {
                 try {
                   t.albumSourceIno = await this.files.fileInode(t.relativePath, sourceRoot);
                   t.albumPending = !!t.albumSourceIno;

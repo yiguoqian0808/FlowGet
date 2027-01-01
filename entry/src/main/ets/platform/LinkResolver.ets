@@ -1,7 +1,9 @@
+import { FeatureUnavailableError } from '../core/FeaturePolicy';
 import { PlatformAuthError, authFailureKey } from '../core/PlatformAuth';
 import { http } from '@kit.NetworkKit';
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { resolveGitHub } from './GitHubResolver';
+import { CloudPicker, CloudCanceled } from '../providers/CloudScan';
 import { resolveQuark } from './QuarkResolver';
 import { resolveYouTube, youtubeVideoId } from './YouTubeResolver';
 import { resolveLocalVideo } from './VideoResolver';
@@ -92,17 +94,17 @@ async function resolvePeerTube(input: LinkInput): Promise<TransferSpec> {
   }
 }
 
-async function resolveSingleEntry(entry: LinkInput, index: number): Promise<TransferSpec[]> {
+async function resolveSingleEntry(entry: LinkInput, index: number, picker?: CloudPicker, canceled?: () => boolean): Promise<TransferSpec[]> {
   try {
     const kind = classifyLink(entry.url);
     if (kind === LinkKind.Direct) {
       return [directSpec(entry.url, entry.name, entry.size)];
     } else if (kind === LinkKind.Quark) {
       if (!hasAccountCookie('quark')) throw new Error('夸克网盘需先登录账号，请前往「账号」页点击「官方网页登录」');
-      return await resolveQuark(entry, false);
+      return await resolveQuark(entry, false, undefined, picker, '夸克 · 链接 ' + (index + 1).toString(), canceled);
     } else if (kind === LinkKind.UC) {
       if (!hasAccountCookie('uc')) throw new Error('UC 网盘需先登录账号，请前往「账号」页点击「官方网页登录」');
-      return await resolveQuark(entry, true);
+      return await resolveQuark(entry, true, undefined, picker, 'UC · 链接 ' + (index + 1).toString(), canceled);
     } else if (kind === LinkKind.Baidu) {
       throw new Error('当前版本暂不支持百度网盘下载');
     } else if (kind === LinkKind.GitHub) {
@@ -122,6 +124,8 @@ async function resolveSingleEntry(entry: LinkInput, index: number): Promise<Tran
     }
   } catch (e) {
     if (e instanceof PlatformAuthError) throw e;
+    if (e instanceof CloudCanceled) throw e;
+    if (e instanceof FeatureUnavailableError) throw e;
     const auth = authFailureKey(entry.url, e instanceof Error ? e.message : '');
     if (auth) throw new PlatformAuthError(auth);
     // 不将服务器异常、签名地址或提取码写入日志和用户提示。
@@ -131,7 +135,7 @@ async function resolveSingleEntry(entry: LinkInput, index: number): Promise<Tran
   }
 }
 
-export async function resolveInputBatch(text: string, codes: string[] = []): Promise<TransferSpec[]> {
+export async function resolveInputBatch(text: string, codes: string[] = [], picker?: CloudPicker, canceled?: () => boolean): Promise<TransferSpec[]> {
   requireFeature('download', '下载');
   const entries = parseInputs(text);
   for (const entry of entries) {
@@ -143,6 +147,14 @@ export async function resolveInputBatch(text: string, codes: string[] = []): Pro
   const buckets: TransferSpec[][] = [];
   for (let i = 0; i < entries.length; i++) buckets.push([]);
 
+  // Serialize interactive shares before starting short-lived direct links.
+  for (let i = 0; i < entries.length; i++) {
+    const kind = classifyLink(entries[i].url);
+    if (kind === LinkKind.Quark || kind === LinkKind.UC) {
+      buckets[i] = await resolveSingleEntry(entries[i], i, picker, canceled);
+    }
+  }
+
   // 多链接并发解析（最多 4 路并行保持原顺序）；抖音链接共用单个隐藏 WebView，自动串行防冲突。
   const maxWorkers = Math.min(4, entries.length);
   let cursor = 0;
@@ -153,6 +165,7 @@ export async function resolveInputBatch(text: string, codes: string[] = []): Pro
   const runWorker = async (): Promise<void> => {
     while (cursor < entries.length && !firstError) {
       const idx = cursor++;
+      if (buckets[idx].length) continue;
       const entry = entries[idx];
       try {
         if (mediaSite(entry.url) === MediaSite.Douyin) {

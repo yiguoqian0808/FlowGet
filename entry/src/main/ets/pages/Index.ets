@@ -18,6 +18,7 @@ import { common } from '@kit.AbilityKit';
 import { DownloadService } from '../services/DownloadService';
 import { DownloadTask, HistoryEntry, TaskState, Snapshot, summarize, TransferSpec, BatchSummary, groupBatches } from '../core/Models';
 import { isLikelyAlbumMediaPath } from '../core/MediaFormat';
+import { CloudTree, CloudNode, CloudCanceled } from '../providers/CloudScan';
 import { resolveInputBatch } from '../platform/LinkResolver';
 import { parseInputs } from '../core/ShareText';
 import { hasIncomingShare, takeIncomingShare } from '../platform/IncomingShare';
@@ -100,6 +101,16 @@ struct Index {
   @State copiedCode: string = '';
   @State ready: boolean = false;
   @State busy: boolean = false;
+  @State cloudLabel: string = '';
+  @State cloudStack: CloudNode[] = [];
+  @State cloudRows: CloudNode[] = [];
+  @State cloudChosen: CloudNode[] = [];
+  @State cloudHint: string = '';
+  @State cloudPage: number = 0;
+  @State cloudLoading: boolean = false;
+  private cloudTree: CloudTree | undefined = undefined;
+  private cloudFinish: ((rows: CloudNode[]) => void) | undefined = undefined;
+  private cloudGeneration: number = 0;
   @State previewOpen: boolean = false;
   @State previewScanned: number = 0;
   @State previewReady: number = 0;
@@ -283,6 +294,8 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.cloudGeneration++;
+    this.closeCloud(false);
     this.onPageHide();
     this.service?.stopWatching();
     setDouyinExtractor(undefined);
@@ -875,6 +888,83 @@ struct Index {
     }
   }
 
+  private chooseCloud(tree: CloudTree, entries: CloudNode[], label: string): Promise<CloudNode[]> {
+    this.cloudTree = tree;
+    this.cloudStack = [tree.root];
+    this.cloudChosen = [];
+    this.cloudPage = 0;
+    this.cloudRows = entries;
+    this.cloudHint = '';
+    this.cloudLoading = false;
+    this.cloudLabel = label;
+    return new Promise<CloudNode[]>((resolve: (rows: CloudNode[]) => void) => {
+      this.cloudFinish = resolve;
+    });
+  }
+
+  private closeCloud(confirm: boolean): void {
+    const finish = this.cloudFinish;
+    this.cloudFinish = undefined;
+    this.cloudTree = undefined;
+    this.cloudLabel = '';
+    this.cloudRows = [];
+    this.cloudStack = [];
+    if (finish) finish(confirm ? this.cloudChosen.slice() : []);
+    this.cloudChosen = [];
+  }
+
+  private async browseCloud(stack: CloudNode[]): Promise<void> {
+    const tree = this.cloudTree;
+    if (!tree || this.cloudLoading) return;
+    this.cloudLoading = true;
+    this.cloudHint = '';
+    try {
+      const rows = await tree.list(stack[stack.length - 1]);
+      if (tree !== this.cloudTree) return;
+      this.cloudStack = stack;
+      this.cloudPage = 0;
+      this.cloudRows = rows;
+    } catch (error) {
+      if (tree !== this.cloudTree) return;
+      const message = (error as Error).message || '';
+      if (error instanceof FeatureUnavailableError) {
+        this.cloudHint = error.message;
+        return;
+      }
+      this.cloudHint = /登录|授权|会话/.test(message) ? '授权可能已失效，请取消后重新授权' : '目录读取失败，请重试或重新解析分享';
+    } finally {
+      if (tree === this.cloudTree) this.cloudLoading = false;
+    }
+  }
+
+  onBackPress(): boolean {
+    if (!this.cloudLabel || this.activeModal || this.updateRequired) return false;
+    if (this.cloudLoading) return true;
+    if (this.cloudStack.length <= 1) this.closeCloud(false);
+    else this.browseCloud(this.cloudStack.slice(0, -1));
+    return true;
+  }
+
+  private toggleCloud(rows: CloudNode[], checked: boolean): void {
+    const ids = new Set<string>(rows.map((row: CloudNode) => row.fileId));
+    const next = this.cloudChosen.filter((row: CloudNode) => !ids.has(row.fileId) &&
+      (!checked || !row.ancestors.some((id: string) => ids.has(id))));
+    this.cloudChosen = checked ? next.concat(rows) : next;
+  }
+
+  private cloudCovered(): boolean {
+    return this.cloudStack.some((dir: CloudNode) => this.cloudChosen.some((row: CloudNode) => row.fileId === dir.fileId));
+  }
+
+  private cloudChecked(row: CloudNode): boolean {
+    return this.cloudCovered() || this.cloudChosen.some((item: CloudNode) => item.fileId === row.fileId);
+  }
+
+  private cloudAll(): boolean {
+    const ids = new Set<string>(this.cloudChosen.map((row: CloudNode) => row.fileId));
+    return this.cloudRows.length > 0 && this.cloudRows.every((row: CloudNode) => ids.has(row.fileId));
+  }
+
   private async preview(autoDownload: boolean = false): Promise<void> {
     if (!this.pageVisible || !this.service || !this.ready || this.busy) return;
     if (!this.input.trim()) {
@@ -899,7 +989,15 @@ struct Index {
     const parsingAccount = getHuaweiAccount().unionId;
     let checkingFiles = false;
     try {
-      const parsed = await resolveInputBatch(submitted, codes);
+      const generation = this.cloudGeneration;
+      const canceled = (): boolean => generation !== this.cloudGeneration || this.updateRequired || changed();
+      const parsed = await resolveInputBatch(submitted, codes,
+        (tree: CloudTree, rows: CloudNode[], label: string): Promise<CloudNode[]> => {
+          // Mixed inputs still need a preview before unrelated links are queued.
+          if (this.inputCount === 1) autoDownload = true;
+          return this.chooseCloud(tree, rows, label);
+        }, canceled);
+      if (generation !== this.cloudGeneration || this.updateRequired) return;
       if (changed()) return;
       if (!parsed.length) throw new Error('链接未返回可下载的文件，请检查链接或授权状态');
       checkingFiles = true;
@@ -947,7 +1045,7 @@ struct Index {
         this.enqueueModal('albumPerm');
       }
     } catch (e) {
-      if (changed()) return;
+      if (e instanceof CloudCanceled || changed()) return;
       if (e instanceof PlatformAuthError) {
         const account = findAccountOption(e.key);
         if (account) {
@@ -3821,6 +3919,88 @@ struct Index {
       .width('100%').height('100%').opacity(0).hitTestBehavior(HitTestMode.None)
   }
 
+  @Builder
+  cloudManager() {
+    Column({ space: this.shortWindow ? 4 : 12 }) {
+      Row({ space: 10 }) {
+        Text(this.shortWindow ? this.cloudLabel + ' / ' + (this.cloudStack[this.cloudStack.length - 1]?.path || '根目录') : '网盘文件')
+          .fontSize(this.shortWindow ? 15 : 22).fontWeight(FontWeight.Bold).fontColor(this.c().ink).layoutWeight(1)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Button('取消').height(36).fontSize(14).backgroundColor(this.c().surfaceAlt).fontColor(this.c().ink)
+          .onClick(() => this.closeCloud(false))
+      }.width('100%')
+      if (!this.shortWindow) {
+        Text(this.cloudLabel + '  /  ' + (this.cloudStack[this.cloudStack.length - 1]?.path || '根目录'))
+          .width('100%').fontSize(14).fontColor(this.c().muted).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      Row({ space: 8 }) {
+        if (this.cloudStack.length > 1) {
+          Button('上一级').fontSize(13).height(34).backgroundColor(this.c().surface).fontColor(this.c().accent)
+            .enabled(!this.cloudLoading).onClick(() => this.browseCloud(this.cloudStack.slice(0, -1)))
+        }
+        Text(this.cloudRows.length + ' 项').layoutWeight(1).fontSize(13).fontColor(this.c().muted)
+        Button(this.cloudAll() ? '取消本层全选' : '全选本层').fontSize(13).height(34)
+          .backgroundColor(this.c().surface).fontColor(this.c().accent)
+          .enabled(!this.cloudLoading && !this.cloudCovered() && this.cloudRows.length > 0)
+          .onClick(() => this.toggleCloud(this.cloudRows, !this.cloudAll()))
+      }.width('100%')
+      if (this.cloudHint) {
+        Text(this.cloudHint).fontSize(13).fontColor(this.c().error)
+      }
+      if (this.cloudLoading || !this.cloudRows.length) {
+        Text(this.cloudLoading ? '正在读取目录…' : '此文件夹为空').layoutWeight(1).fontColor(this.c().muted)
+      } else {
+        List() {
+          ForEach(this.cloudRows.slice(this.cloudPage * 80, this.cloudPage * 80 + 80), (row: CloudNode) => {
+            ListItem() {
+              Row({ space: 6 }) {
+                Checkbox().select(this.cloudChecked(row)).selectedColor(this.c().accent).unselectedColor(this.c().muted)
+                  .enabled(!this.cloudCovered()).accessibilityText('选择 ' + row.name)
+                  .onChange((value: boolean) => {
+                    if (!this.cloudCovered() && value !== this.cloudChecked(row)) this.toggleCloud([row], value);
+                  })
+                Row({ space: 10 }) {
+                  SymbolGlyph(row.directory ? $r('sys.symbol.folder') : $r('sys.symbol.doc'))
+                    .fontSize(22).fontColor([row.directory ? this.c().accent : this.c().muted])
+                  Text(row.name).layoutWeight(1).fontSize(15).fontColor(this.c().ink)
+                    .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  if (row.directory) {
+                    if (this.cloudChosen.some((item: CloudNode) => item.ancestors.includes(row.fileId))) {
+                      Text('部分已选').fontSize(11).fontColor(this.c().accent)
+                    }
+                    Text('›').fontSize(23).fontColor(this.c().muted)
+                  }
+                }.layoutWeight(1).constraintSize({ minHeight: 56 }).padding({ top: 8, bottom: 8 })
+                  .onClick(() => {
+                    if (row.directory) this.browseCloud(this.cloudStack.concat([row]));
+                    else if (!this.cloudCovered()) this.toggleCloud([row], !this.cloudChecked(row));
+                  })
+              }.width('100%')
+            }
+          }, (row: CloudNode) => row.fileId)
+        }.width('100%').layoutWeight(1).padding({ left: 6, right: 14 })
+          .divider({ strokeWidth: 0.5, color: this.c().line, startMargin: 44 })
+          .borderRadius(18).attributeModifier(new PanelSurface(this.c(), true))
+      }
+      if (this.cloudRows.length > 80 && !this.cloudLoading) {
+        Row({ space: 14 }) {
+          Button('上一页').height(32).fontSize(13).enabled(this.cloudPage > 0).onClick(() => { this.cloudPage--; })
+          Text((this.cloudPage + 1) + ' / ' + Math.ceil(this.cloudRows.length / 80)).fontColor(this.c().muted)
+          Button('下一页').height(32).fontSize(13).enabled((this.cloudPage + 1) * 80 < this.cloudRows.length)
+            .onClick(() => { this.cloudPage++; })
+        }
+      }
+      if (!this.shortWindow || this.cloudCovered()) {
+        Text(this.cloudCovered() ? '已选中上级文件夹，返回上级取消后可单独选择' : '点文件夹进入，勾选可下载整个目录。子目录文件保留在下载目录。')
+        .fontSize(12).fontColor(this.c().muted).width('100%')
+      }
+      Button((this.inputCount > 1 ? '开始解析（' : '开始解析并下载（') + this.cloudChosen.length + ' 项）').width('100%').height(46)
+        .attributeModifier(new ControlSurface(this.c().primaryBtn, this.c())).fontColor(this.c().primaryBtnInk)
+        .enabled(!this.cloudLoading && this.cloudChosen.length > 0).onClick(() => this.closeCloud(true))
+    }.width('100%').height('100%').padding({ left: 16, right: 16, top: this.safeTop() + (this.shortWindow ? 2 : 12),
+      bottom: this.safeBottom() + (this.shortWindow ? 2 : 12) })
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       // 两处光源只覆盖窗口顶部。透明端与底色衔接，避免混合不同透明度时出现横向亮带。
@@ -3849,7 +4029,9 @@ struct Index {
       if (this.updateRequired) {
         this.requiredUpdatePage();
       } else {
-        if (this.portrait) {
+        if (this.cloudLabel) {
+          this.cloudManager();
+        } else if (this.portrait) {
           if (canIUse('SystemCapability.UIDesign.HDSComponent.Core')) {
             this.portraitTabs();
           } else {

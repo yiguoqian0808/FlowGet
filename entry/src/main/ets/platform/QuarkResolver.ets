@@ -1,3 +1,4 @@
+import { requireFeature } from './RemoteFeatures';
 import { quarkResponseCookies } from '../core/QuarkCookies';
 import { http } from '@kit.NetworkKit';
 import { DownloadTask, TransferSpec } from '../core/Models';
@@ -5,7 +6,7 @@ import { sameShareFile } from '../core/Recovery';
 import { LinkInput } from '../core/ShareText';
 import { safeRelativePath, validateDirectUrl } from '../core/PathPolicy';
 import { CloudProvider, CloudItem, FilePage, LinkLease } from '../providers/Provider';
-import { scanCloud } from '../providers/CloudScan';
+import { CloudTree, CloudPicker, CloudCanceled } from '../providers/CloudScan';
 import { getAccountCookie, mergeCookieStrings, UA_QUARK_PC, UA_UC_WEB } from './AccountStore';
 
 // Normal guest share flow. No client impersonation, account pool, speed-limit evasion or cloud mutation.
@@ -126,6 +127,8 @@ class GuestSession implements CloudProvider {
   entries: Map<string, ShareEntry> = new Map<string, ShareEntry>();
 
   async listFiles(sessionId: string, folderId: string, cursor: string): Promise<FilePage> {
+    requireFeature('download', '下载');
+    requireFeature(this.uc ? 'uc' : 'quark', this.uc ? 'UC 网盘' : '夸克网盘');
     if (sessionId !== this.id || !this.token) throw new Error('夸克分享会话无效');
     const page = cursor ? Number(cursor) : 1;
     if (!Number.isSafeInteger(page) || page < 1 || page > 1000) throw new Error('夸克分页异常');
@@ -260,7 +263,8 @@ class GuestSession implements CloudProvider {
   }
 }
 
-export async function resolveQuark(input: LinkInput, uc: boolean = false, retry?: DownloadTask): Promise<TransferSpec[]> {
+export async function resolveQuark(input: LinkInput, uc: boolean = false, retry?: DownloadTask,
+  picker?: CloudPicker, label: string = '', canceled: () => boolean = () => false): Promise<TransferSpec[]> {
   const match = uc
     ? /^https?:\/\/(?:drive|fast)\.uc\.cn\/s\/([A-Za-z0-9_-]+)(?:[/?#]|$)/i.exec(input.url)
     : /^https?:\/\/pan\.quark\.cn\/s\/([A-Za-z0-9_-]+)(?:[/?#]|$)/i.exec(input.url);
@@ -276,7 +280,15 @@ export async function resolveQuark(input: LinkInput, uc: boolean = false, retry?
   assertSuccess(reply.status, reply.code, uc ? 'UC 网盘' : '夸克');
   if (!reply.data || typeof reply.data.stoken !== 'string' || !reply.data.stoken) throw new Error('夸克分享未返回访问授权');
   const session = new GuestSession(); session.id = match[1]; session.uc = uc; session.token = reply.data.stoken;
-  const scanned = await scanCloud(session, session.id, '0', input.name || '', () => false);
+  const tree = new CloudTree(session, session.id, '0', input.name || '', canceled);
+  const root = await tree.list(tree.root);
+  let selected = root;
+  if (!retry && (root.length > 1 || root[0]?.directory)) {
+    if (!picker) throw new CloudCanceled();
+    selected = await picker(tree, root, label);
+    if (!selected.length) throw new CloudCanceled();
+  }
+  const scanned = await tree.collect(selected);
   if (!scanned.length) throw new Error('分享中没有文件');
   const result: TransferSpec[] = [];
   const leases = new Map<string, GuestFile>();
@@ -292,6 +304,9 @@ export async function resolveQuark(input: LinkInput, uc: boolean = false, retry?
     result.push(spec);
     leases.set(spec.fileId, new GuestFile(session, entry));
   }
+  // Only selected entries need to live as long as the pending transfer leases.
+  session.entries.clear();
+  leases.forEach((file: GuestFile) => { session.entries.set(file.entry.fid, file.entry); });
   const additions = result.filter((spec: TransferSpec) => !pending.has(spec.fileId)).length;
   if (pending.size + additions > 20000) throw new Error('本次会话的待解析文件过多，请重新打开应用');
   leases.forEach((file: GuestFile, id: string) => { pending.set(id, file); });

@@ -298,6 +298,24 @@ async function main(){
   await test('different directories with same basename stay distinct',async()=>{const p=await R.planRecovery([spec('a/x'),spec('b/x')],[],missing);assert.equal(p.candidates.length,2);});
   await test('10000 file preflight bounded without duplicates',async()=>{const p=await R.planRecovery(Array.from({length:10000},(_,i)=>spec('资料/'+i)),[],missing);assert.equal(p.candidates.length,10000);});
   const item=(id,name,directory=false)=>Object.assign(new V.CloudItem(),{id,name,directory,size:3});
+  await test('share browser loads one level, expands only selected branches and preserves paths',async()=>{
+    const requests=[];
+    const provider={listFiles:async(s,id,c)=>{
+      requests.push(id+c);
+      const entries={root:[item('a','资料',true),item('b','其他',true)],a:[item('x','文件.txt'),item('d','下层',true)],d:[item('y','视频.mp4')]};
+      return {entries:entries[id],nextCursor:''};
+    },resolveDownload:async()=>assert.fail('unexpected lease')};
+    const tree=new C.CloudTree(provider,'s','root','',()=>false);
+    const root=await tree.list(tree.root);
+    assert.deepEqual(requests,['root']);
+    const rows=await tree.list(root[0]);
+    assert.deepEqual(requests,['root','a']);
+    assert.deepEqual((await tree.collect([rows[0]])).map(x=>x.path),['资料/文件.txt']);
+    assert.deepEqual(requests,['root','a']);
+    assert.deepEqual((await tree.collect([rows[0],root[0],rows[1]])).map(x=>x.path),['资料/文件.txt','资料/下层/视频.mp4']);
+    assert.deepEqual(requests,['root','a','d']);
+    await assert.rejects(tree.collect([{fileId:'unknown'}]));
+  });
   await test('cloud scan pagination, repeated entries, no download-link calls',async()=>{let links=0;const provider={listFiles:async(s,f,c)=>f==='root'?{entries:[item('d','folder',true),item('d','folder',true)],nextCursor:''}:c===''?{entries:[item('x','a')],nextCursor:'2'}:{entries:[item('x','a'),item('y','b')],nextCursor:''},resolveDownload:async()=>{links++;throw Error()}};const v=await C.scanCloud(provider,'s','root','资料',()=>false);assert.equal(v.length,2);assert.equal(links,0);});
   await test('cloud repeated cursor and cancellation fail closed',async()=>{const provider={listFiles:async()=>({entries:[],nextCursor:'again'}),resolveDownload:async()=>{throw Error()}};await assert.rejects(C.scanCloud(provider,'s','root','资料',()=>false));await assert.rejects(C.scanCloud(provider,'s','root','资料',()=>true));});
   await test('cloud cycles fail while distinct same-name files retain their source identities',async()=>{const p={listFiles:async()=>({entries:[item('root','cycle',true)],nextCursor:''}),resolveDownload:async()=>{throw Error()}};await assert.rejects(C.scanCloud(p,'s','root','资料',()=>false));const q={...p,listFiles:async()=>({entries:[item('a','X'),item('b','x')],nextCursor:''})};assert.deepEqual((await C.scanCloud(q,'s','root','资料',()=>false)).map(f=>f.fileId),['a','b']);});
@@ -321,6 +339,7 @@ async function main(){
     // Exercise the real page handlers without ArkUI. Substitute only OS, network and storage dependencies.
     const page=fs.readFileSync(path.join(source,'pages/Index.ets'),'utf8');
     const names=['canConsumeShare','consumeShare','preview','enqueueSelected','inputChanged','clearShareCodes','selectTab','setNotice',
+      'chooseCloud','closeCloud','browseCloud','toggleCloud','cloudCovered','cloudChecked','cloudAll',
       'switchValue','changeSetting','visible','isSavedOnlyInAlbum'];
     const methods=names.map(name=>{
       const start=page.search(new RegExp('  private (?:async )?'+name+'\\('));
@@ -372,6 +391,30 @@ async function main(){
     await h.consumeShare();
     assert.equal(h.notice,'no link');
     assert.equal(queued.length,3);
+  });
+  await test('picker keeps cross-directory choices, collapses parent selection and ignores late results',async()=>{
+    const h=new PageHandlers();
+    const dir={fileId:'d',ancestors:['root'],directory:true}, sibling={fileId:'s',ancestors:['root']};
+    const child={fileId:'f',ancestors:['root','d']};
+    const tree={root:{fileId:'root'},list:async node=>node===dir?[child]:[dir,sibling]};
+    const result=h.chooseCloud(tree,[dir,sibling],'test');
+    h.toggleCloud([sibling],true);
+    await h.browseCloud([tree.root,dir]);
+    h.toggleCloud([child],true);
+    assert.ok(h.cloudAll());
+    await h.browseCloud([tree.root]);
+    assert.ok(h.cloudChecked(sibling));
+    h.toggleCloud([dir],true);
+    await h.browseCloud([tree.root,dir]);
+    assert.ok(h.cloudCovered() && h.cloudChecked(child));
+    h.closeCloud(true);
+    assert.deepEqual(await result,[sibling,dir]);
+    const canceled=h.chooseCloud(tree,[dir],'test');
+    const late=h.browseCloud([tree.root,dir]);
+    h.closeCloud(false);
+    await late;
+    assert.deepEqual(await canceled,[]);
+    assert.deepEqual(h.cloudRows,[]);
   });
   await test('new downloads appear first before pagination without changing queue or file order',()=>{
     const h=new PageHandlers();

@@ -1,5 +1,5 @@
 import { CloudProvider } from './Provider';
-import { safeRelativePath, targetKey } from '../core/PathPolicy';
+import { safeRelativePath } from '../core/PathPolicy';
 
 export class ScannedFile {
   fileId: string = '';
@@ -7,74 +7,105 @@ export class ScannedFile {
   size: number = -1;
 }
 
-class Folder {
-  id: string = '';
-  path: string = '';
-  depth: number = 0;
+export class CloudNode extends ScannedFile {
+  name: string = '';
+  directory: boolean = false;
+  ancestors: string[] = [];
 }
 
-export async function scanCloud(
-  provider: CloudProvider,
-  session: string,
-  rootId: string,
-  rootPath: string,
-  canceled: () => boolean
-): Promise<ScannedFile[]> {
-  const root = new Folder();
-  root.id = rootId;
-  root.path = rootPath.trim() ? safeRelativePath(rootPath) : '';
-  const queue: Folder[] = [root];
-  const visited = new Map<string, string>();
-  visited.set(rootId, root.path);
-  const files = new Map<string, ScannedFile>();
+export class CloudCanceled extends Error {
+  constructor() { super('已取消网盘解析'); }
+}
 
-  for (let i = 0; i < queue.length; i++) {
-    const folder = queue[i];
+export type CloudPicker = (tree: CloudTree, entries: CloudNode[], label: string) => Promise<CloudNode[]>;
+
+// One instance per share. The directory API never leases URLs or saves files to a drive.
+export class CloudTree {
+  root: CloudNode = new CloudNode();
+  private provider: CloudProvider;
+  private session: string;
+  private cache: Map<string, CloudNode[]> = new Map<string, CloudNode[]>();
+  private known: Map<string, CloudNode> = new Map<string, CloudNode>();
+  private canceled: () => boolean;
+
+  constructor(provider: CloudProvider, session: string, rootId: string, rootPath: string, canceled: () => boolean) {
+    this.provider = provider;
+    this.session = session;
+    this.canceled = canceled;
+    this.root.fileId = rootId;
+    this.root.directory = true;
+    this.root.path = rootPath.trim() ? safeRelativePath(rootPath) : '';
+    this.known.set(rootId, this.root);
+  }
+
+  async list(folder: CloudNode): Promise<CloudNode[]> {
+    if (this.canceled()) throw new CloudCanceled();
+    if (!folder.directory || this.known.get(folder.fileId)?.path !== folder.path) throw new Error('目录身份异常');
+    const cached = this.cache.get(folder.fileId);
+    if (cached) return cached;
     let cursor = '';
     const cursors = new Set<string>();
+    const rows = new Map<string, CloudNode>();
+    const ancestors = folder.ancestors.concat([folder.fileId]);
     for (let page = 0; ; page++) {
-      if (canceled()) throw new Error('扫描已取消');
       if (page >= 1000 || cursors.has(cursor)) throw new Error('目录分页异常');
       cursors.add(cursor);
-      const result = await provider.listFiles(session, folder.id, cursor);
-      if (canceled()) throw new Error('扫描已取消');
+      const result = await this.provider.listFiles(this.session, folder.fileId, cursor);
+      if (this.canceled()) throw new CloudCanceled();
       for (const item of result.entries) {
         const name = safeRelativePath(item.name);
-        if (name.includes('/') || !item.id) throw new Error('网盘文件身份或名称异常');
-        const path = safeRelativePath(folder.path ? (folder.path + '/' + name) : name);
-        if (item.directory) {
-          const old = visited.get(item.id);
-          if (old !== undefined) {
-            if (old !== path) throw new Error('重复目录身份或循环');
-            continue;
-          }
-          const next = new Folder();
-          next.id = item.id;
-          next.path = path;
-          next.depth = folder.depth + 1;
-          if (next.depth > 64 || queue.length >= 10000) throw new Error('目录超过安全上限');
-          visited.set(item.id, path);
-          queue.push(next);
-        } else {
-          const key = targetKey(path) + '\u0000' + item.id;
-          const old = files.get(key);
-          if (old !== undefined) {
-            if (old.fileId !== item.id || old.path !== path || old.size !== item.size) {
-              throw new Error('多个文件映射到相同目标');
-            }
-            continue;
-          }
-          const f = new ScannedFile();
-          f.fileId = item.id;
-          f.path = path;
-          f.size = item.size;
-          files.set(key, f);
-          if (files.size > 10000) throw new Error('文件数超过安全上限');
+        if (name.includes('/') || !item.id || (item.parentId && item.parentId !== folder.fileId)) {
+          throw new Error('网盘文件身份或名称异常');
         }
+        const path = safeRelativePath(folder.path ? folder.path + '/' + name : name);
+        const old = rows.get(item.id);
+        if (old && old.path === path && old.directory === item.directory && old.size === item.size) continue;
+        if (old || this.known.has(item.id)) throw new Error('重复文件身份或目录循环');
+        if (item.directory && ancestors.length > 64) throw new Error('目录超过安全上限');
+        const node = new CloudNode();
+        node.fileId = item.id;
+        node.name = name;
+        node.path = path;
+        node.directory = item.directory;
+        node.size = item.size;
+        node.ancestors = ancestors;
+        rows.set(item.id, node);
+        if (this.known.size + rows.size > 20000) throw new Error('目录超过安全上限');
       }
       if (!result.nextCursor) break;
       cursor = result.nextCursor;
     }
+    const entries = Array.from(rows.values());
+    for (const entry of entries) this.known.set(entry.fileId, entry);
+    this.cache.set(folder.fileId, entries);
+    return entries;
   }
-  return Array.from(files.values());
+
+  async collect(selected: CloudNode[]): Promise<ScannedFile[]> {
+    const ids = new Set<string>(selected.map((node: CloudNode) => node.fileId));
+    const queue: CloudNode[] = [];
+    ids.forEach((id: string) => {
+      const node = this.known.get(id);
+      if (!node) throw new Error('选择已失效');
+      if (!node.ancestors.some((parent: string) => ids.has(parent))) queue.push(node);
+    });
+    const files: ScannedFile[] = [];
+    for (let i = 0; i < queue.length; i++) {
+      if (this.canceled()) throw new CloudCanceled();
+      const node = queue[i];
+      if (node.directory) {
+        for (const child of await this.list(node)) queue.push(child);
+      } else {
+        files.push(node);
+        if (files.length > 10000) throw new Error('文件数超过安全上限');
+      }
+    }
+    return files;
+  }
+}
+
+export async function scanCloud(provider: CloudProvider, session: string, rootId: string,
+  rootPath: string, canceled: () => boolean): Promise<ScannedFile[]> {
+  const tree = new CloudTree(provider, session, rootId, rootPath, canceled);
+  return tree.collect([tree.root]);
 }
