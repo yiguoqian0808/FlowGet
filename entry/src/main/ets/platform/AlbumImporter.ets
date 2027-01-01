@@ -95,7 +95,7 @@ export class AlbumImporter {
     try {
       request = photoAccessHelper.MediaAssetChangeRequest.createAssetRequest(this.context, type, format.extension, { title });
     } catch (error) {
-      if (!/displayname/i.test((error as Error).message || '')) throw error;
+      if (!/displayname/i.test((error as Error).message || '')) throw error as Error;
       // Only retry request construction, never a submitted library transaction.
       request = photoAccessHelper.MediaAssetChangeRequest.createAssetRequest(this.context, type, format.extension);
     }
