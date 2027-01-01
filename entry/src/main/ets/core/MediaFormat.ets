@@ -10,6 +10,13 @@ export class MediaFormat {
   }
 }
 
+// Keep a short extension-free title. Even 64 three-byte characters leave space for the suffix.
+export function albumTitle(leaf: string): string {
+  const base = leaf.replace(/\.[a-zA-Z0-9]{1,8}$/, '');
+  return base.replace(/[^a-zA-Z0-9\u3400-\u9fff_-]+/g, '_')
+    .replace(/^[_-]+/, '').slice(0, 64).replace(/[_-]+$/, '') || 'FlowGet';
+}
+
 function ascii(bytes: Uint8Array, start: number, length: number): string {
   let out = '';
   for (let i = start; i < start + length && i < bytes.length; i++) out += String.fromCharCode(bytes[i]);

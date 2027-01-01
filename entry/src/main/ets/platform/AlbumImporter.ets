@@ -2,7 +2,7 @@ import { abilityAccessCtrl, bundleManager, common } from '@kit.AbilityKit';
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { image } from '@kit.ImageKit';
-import { MediaFormat, identifyMedia } from '../core/MediaFormat';
+import { MediaFormat, identifyMedia, albumTitle } from '../core/MediaFormat';
 
 const WRITE_PERMISSION = 'ohos.permission.WRITE_IMAGEVIDEO';
 
@@ -91,7 +91,14 @@ export class AlbumImporter {
     const type = format.kind === 'image' ? photoAccessHelper.PhotoType.IMAGE : photoAccessHelper.PhotoType.VIDEO;
     const resource = format.kind === 'image' ? photoAccessHelper.ResourceType.IMAGE_RESOURCE :
       photoAccessHelper.ResourceType.VIDEO_RESOURCE;
-    const request = photoAccessHelper.MediaAssetChangeRequest.createAssetRequest(this.context, type, format.extension, { title });
+    let request: photoAccessHelper.MediaAssetChangeRequest;
+    try {
+      request = photoAccessHelper.MediaAssetChangeRequest.createAssetRequest(this.context, type, format.extension, { title });
+    } catch (error) {
+      if (!/displayname/i.test((error as Error).message || '')) throw error;
+      // Only retry request construction, never a submitted library transaction.
+      request = photoAccessHelper.MediaAssetChangeRequest.createAssetRequest(this.context, type, format.extension);
+    }
     request.addResource(resource, fileUri.getUriFromPath(source));
     await this.helper.applyChanges(request);
     const asset = request.getAsset();
@@ -109,7 +116,7 @@ export class AlbumImporter {
     const stat = await fs.stat(source);
     if (!stat.isFile() || stat.size <= 0) throw new Error('本地媒体文件无效');
     const leaf = relativePath.substring(relativePath.lastIndexOf('/') + 1);
-    const title = (leaf.replace(/\.[^.]+$/, '').replace(/[\\/:*?"'`<>{}\[\]|]/g, '_').slice(0, 120) || 'FlowGet');
+    const title = albumTitle(leaf);
     const stageDir = this.context.cacheDir + '/FlowGetAlbum';
     if (!await fs.access(stageDir)) await fs.mkdir(stageDir, true);
     let stage = '';

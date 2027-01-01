@@ -505,6 +505,13 @@ async function main(){
   const MF=require(path.join(tmp,'out/core/MediaFormat'));
   const bytes=(arr)=>new Uint8Array(arr);
   const strBytes=(s)=>Uint8Array.from([...s].map(c=>c.charCodeAt(0)));
+  await test('album title is short, readable and extension free',()=>{
+    const title=MF.albumTitle('资料 1.2.3 | 🎬'+ '中文'.repeat(56)+'.mp4');
+    assert.ok(title.startsWith('资料_1_2_3_中文'));
+    assert.ok(Buffer.byteLength(title+'.mp4')<255);
+    assert.equal(MF.albumTitle('...\x01🎬.webp'),'FlowGet');
+    assert.equal(MF.albumTitle('旅行.jpg'),'旅行');
+  });
   const fmt=(k,e,a=false)=>new MF.MediaFormat(k,e,a);
   await test('media signatures identify JPEG, PNG, GIF, static/animated WebP, AVIF, HEIC, MP4, MOV, WebM and reject unknown',()=>{
     assert.deepEqual(MF.identifyMedia(bytes([0xFF,0xD8,0xFF,0xE0,0,0,0,0,0,0,0,0])),fmt('image','jpg'));
