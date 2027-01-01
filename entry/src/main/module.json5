@@ -41,8 +41,19 @@
           {
             "actions": ["ohos.want.action.sendData", "ohos.want.action.sendMultipleData"],
             "uris": [
-              { "scheme": "file", "utd": "general.hyperlink", "maxFileSupported": 100 },
-              { "scheme": "file", "utd": "general.plain-text", "maxFileSupported": 100 },
+              { "scheme": "file", "utd": "general.hyperlink", "maxFileSupported": 100 }
+            ]
+          },
+          {
+            "actions": ["ohos.want.action.sendData", "ohos.want.action.sendMultipleData"],
+            "uris": [
+              { "scheme": "file", "utd": "general.text", "maxFileSupported": 100 },
+              { "scheme": "file", "utd": "general.plain-text", "maxFileSupported": 100 }
+            ]
+          },
+          {
+            "actions": ["ohos.want.action.sendData", "ohos.want.action.sendMultipleData"],
+            "uris": [
               { "type": "text/plain" },
               { "type": "text/uri-list" }
             ]

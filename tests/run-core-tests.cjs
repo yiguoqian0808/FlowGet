@@ -321,6 +321,20 @@ async function main(){
   await test('cloud cycles fail while distinct same-name files retain their source identities',async()=>{const p={listFiles:async()=>({entries:[item('root','cycle',true)],nextCursor:''}),resolveDownload:async()=>{throw Error()}};await assert.rejects(C.scanCloud(p,'s','root','资料',()=>false));const q={...p,listFiles:async()=>({entries:[item('a','X'),item('b','x')],nextCursor:''})};assert.deepEqual((await C.scanCloud(q,'s','root','资料',()=>false)).map(f=>f.fileId),['a','b']);});
   const I=require(path.join(tmp,'out/core/ShareText'));
   const {sharedLinkText}=require(path.join(tmp,'out/core/SharedLinks'));
+  await test('share panel registers text and hyperlink targets separately for single and multiple shares',()=>{
+    const manifest=JSON.parse(fs.readFileSync(path.join(source,'../module.json5'),'utf8'));
+    const entry=manifest.module.abilities.find(a=>a.name==='EntryAbility');
+    assert.equal(entry.exported,true);
+    for(const action of ['ohos.want.action.sendData','ohos.want.action.sendMultipleData']){
+      const skills=entry.skills.filter(s=>s.actions.includes(action));
+      for(const utd of ['general.hyperlink','general.text','general.plain-text']){
+        assert.ok(skills.some(s=>s.uris.some(u=>u.scheme==='file' && u.utd===utd && u.maxFileSupported>=100)
+          && s.uris.every(u=>u.utd && (u.utd==='general.hyperlink')===(utd==='general.hyperlink'))));
+        const content='https://example.test/fixture.mp4';
+        assert.equal(sharedLinkText([{utd,content}]),content);
+      }
+    }
+  });
   await test('system share accepts hyperlinks and share text, keeping passwords and repeated requests',()=>{
     const link={utd:'general.hyperlink',content:'https://example.test/a.mp4'};
     const text=sharedLinkText([link,{utd:'general.plain-text',content:'分享 https://pan.quark.cn/s/abc\r\n提取码：abcd'},link]);
