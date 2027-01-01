@@ -134,6 +134,25 @@ function testLogLifecycle() {
 
 async function main() {
   testLogLifecycle();
+  let clears = 0, warnings = 0;
+  const ability = load('entryability/EntryAbility', {
+    '@kit.AbilityKit': { UIAbility: class {} },
+    '@kit.NotificationKit': { notificationManager: { cancelAll: async () => {
+      if (++clears === 2) throw Error('service unavailable');
+    } } },
+    '@kit.PerformanceAnalysisKit': { hilog: { warn: () => warnings++ } },
+    '../platform/AppLog': { appLog: { setForeground() {} } }
+  }, Date);
+  const entry = new ability.default();
+  entry.onForeground();
+  entry.onBackground();
+  assert.equal(clears, 1);
+  entry.onForeground();
+  await Promise.resolve();
+  assert.equal(warnings, 1);
+  entry.onForeground();
+  assert.equal(clears, 3);
+  console.log('PASS clear only on foreground and retry after notification service failure');
   const policyModule = load('core/FeaturePolicy', {}, Date);
   let savedPolicy = '{"revision":3,"disabled":["quark"]}';
   let remotePolicy;

@@ -1,4 +1,6 @@
 import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { notificationManager } from '@kit.NotificationKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { appLog } from '../platform/AppLog';
 import { receiveShare } from '../platform/IncomingShare';
@@ -89,6 +91,16 @@ export default class EntryAbility extends UIAbility {
 
   onForeground(): void {
     appLog.setForeground(true);
+    this.clearNotifications();
+  }
+
+  private async clearNotifications(): Promise<void> {
+    // 只清除本应用已发出的通知，不停止正在执行的下载或后台长时任务。
+    try {
+      await notificationManager.cancelAll();
+    } catch (_) {
+      hilog.warn(0, 'FlowGetLog', 'Cannot clear app notifications');
+    }
   }
 
   onBackground(): void {
