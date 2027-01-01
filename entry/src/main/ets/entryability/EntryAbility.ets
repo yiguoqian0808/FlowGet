@@ -30,7 +30,7 @@ export default class EntryAbility extends UIAbility {
     } catch (_) {}
   }
 
-  private appearance: number = 0;
+  private appearance: number = 2; // 未设置时跟随系统
 
   changeAppearance(index: number): void {
     if (index < 0 || index > 2) return;
@@ -79,8 +79,8 @@ export default class EntryAbility extends UIAbility {
     appLog.initialize(this.context);
     activeAbility = this;
     try {
-      const mode = preferences.getPreferencesSync(this.context, { name: 'appearance' }).getSync('mode', 0);
-      if (mode === 1 || mode === 2) this.appearance = mode;
+      const mode = preferences.getPreferencesSync(this.context, { name: 'appearance' }).getSync('mode', this.appearance);
+      if (mode === 0 || mode === 1 || mode === 2) this.appearance = mode;
     } catch (_) {}
     AppStorage.setOrCreate('appearance', this.appearance);
     this.applyBars(this.context.config);

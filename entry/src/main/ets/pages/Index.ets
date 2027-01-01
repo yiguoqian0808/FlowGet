@@ -69,7 +69,7 @@ function dialogPanel(colors: ThemePalette) {
 @Entry
 @Component
 struct Index {
-  @StorageProp('appearance') appearance: number = 0;
+  @StorageProp('appearance') appearance: number = 2;
   @StorageProp('darkMode') darkMode: boolean = true;
   @StorageProp('safeTopPx') safeTopPx: number = 0;
   @StorageProp('safeBottomPx') safeBottomPx: number = 0;
