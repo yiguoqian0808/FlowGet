@@ -1662,7 +1662,7 @@ struct Index {
   }
 
   private visible(): DownloadTask[] {
-    return this.rows.filter((t: DownloadTask) => this.tab === 2
+    const matches = this.rows.filter((t: DownloadTask) => this.tab === 2
       ? (t.status === TaskState.Completed && !this.isSavedOnlyInAlbum(t))
       : (this.batch === '' || t.batchId === this.batch) && (
         this.filter === 0
@@ -1670,6 +1670,8 @@ struct Index {
         || (this.filter === 2 && t.status === TaskState.Completed)
         || (this.filter === 3 && t.status === TaskState.Failed)
       ));
+    // 任务按创建时间升序加载，新任务追加到末尾。只反转筛选副本，分页前让最新任务排在首位。
+    return this.tab === 1 ? matches.reverse() : matches;
   }
 
   private recentTasks(): DownloadTask[] {
@@ -2232,6 +2234,13 @@ struct Index {
     }.padding({ left: 8 }).height('100%').alignItems(VerticalAlign.Center);
   }
 
+  @Builder saveAsButton(id: string) {
+    Button('另存', { type: ButtonType.Normal })
+      .fontSize(13).fontWeight(FontWeight.Medium).height(36).padding({ left: 12, right: 12 })
+      .borderRadius(10).backgroundColor(this.c().saveAsBlue).fontColor(Color.White)
+      .onClick(() => { this.exportFile(id); });
+  }
+
   @Builder taskRow(t: DownloadTask) {
     Column({ space: 0 }) {
       Column({ space: 10 }) {
@@ -2264,12 +2273,8 @@ struct Index {
                   Text('存相册中…').fontSize(11).fontColor(this.c().accentInk)
                     .padding({ left: 8, right: 8, top: 4, bottom: 4 })
                     .backgroundColor(this.c().progress).borderRadius(8);
-                } else if (t.albumError && !t.savedToAlbum) {
-                  Button('存相册').fontSize(12).height(36).padding({ left: 10, right: 10 }).borderRadius(10).attributeModifier(new ControlSurface(this.c().progress, this.c())).fontColor(this.c().accentInk)
-                    .onClick(() => { this.retryAlbumForTask(t.id); });
                 }
-                Button('另存').fontSize(12).height(36).padding({ left: 10, right: 10 }).borderRadius(10).attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().ink)
-                  .onClick(() => { this.exportFile(t.id); });
+                this.saveAsButton(t.id);
                 Button('删除').fontSize(12).height(36).padding({ left: 10, right: 10 }).borderRadius(10).attributeModifier(new ControlSurface(this.c().errorBg, this.c())).fontColor(this.c().error)
                   .onClick(() => { this.deleteFile(t.id); });
               }
@@ -2294,8 +2299,17 @@ struct Index {
 
         if (t.error) {
           Text(t.error).fontSize(12).fontColor(this.c().error).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
-        } else if (t.albumError) {
-          Text(t.albumError).fontSize(12).fontColor(this.c().warning).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+        }
+        if (t.albumError && !t.albumPending) {
+          Row({ space: 8 }) {
+            Text(t.albumError).fontSize(12).fontColor(this.c().warning).maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1);
+            if (t.status === TaskState.Completed && !t.savedToAlbum) {
+              Button('重试存相册', { buttonStyle: ButtonStyleMode.TEXTUAL })
+                .fontSize(12).height(34).padding({ left: 8, right: 8 }).fontColor(this.c().accentInk)
+                .onClick(() => { this.retryAlbumForTask(t.id); });
+            }
+          }.width('100%')
         }
       }
       .padding({ left: 12, right: 14, top: 14, bottom: 14 })
@@ -2339,8 +2353,7 @@ struct Index {
           Text(`${this.formatBytes(t.total)} · 来源 ${t.provider}`).fontSize(12).fontColor(this.c().muted);
         }.alignItems(HorizontalAlign.Start).layoutWeight(1);
         Row({ space: 8 }) {
-          Button('另存').fontSize(12).height(36).padding({ left: 10, right: 10 }).borderRadius(10).attributeModifier(new ControlSurface(this.c().surfaceAlt, this.c())).fontColor(this.c().ink)
-            .onClick(() => { this.exportFile(t.id); });
+          this.saveAsButton(t.id);
           Button('删除').fontSize(12).height(36).padding({ left: 10, right: 10 }).borderRadius(10).attributeModifier(new ControlSurface(this.c().errorBg, this.c())).fontColor(this.c().error)
             .onClick(() => { this.confirmDeleteId = this.confirmDeleteId === t.id ? '' : t.id; });
         }

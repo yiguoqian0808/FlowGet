@@ -7,6 +7,7 @@ export class ThemePalette {
   muted: string = '#71717A';
   line: string = '#E4E4E7';
   accent: string = '#2563EB';
+  saveAsBlue: string = '#1D4ED8';
   progress: string = '#E4EDFF';
   success: string = '#15803D';
   successBg: string = '#DCFCE7';

@@ -47,6 +47,7 @@ async function main(){
       check('ink','surface');
       check('muted','surface');
       check('onSolid','accent',true);
+      assert.ok(1.05/(luminance(rgb(c.saveAsBlue))+0.05)>=4.5);
       check('onSolid','error',true);
       check('primaryBtnInk','primaryBtn',true);
       check('primaryBtnInk','primaryLight',true);
@@ -320,7 +321,7 @@ async function main(){
     // Exercise the real page handlers without ArkUI. Substitute only OS, network and storage dependencies.
     const page=fs.readFileSync(path.join(source,'pages/Index.ets'),'utf8');
     const names=['canConsumeShare','consumeShare','preview','enqueueSelected','inputChanged','clearShareCodes','selectTab','setNotice',
-      'switchValue','changeSetting'];
+      'switchValue','changeSetting','visible','isSavedOnlyInAlbum'];
     const methods=names.map(name=>{
       const start=page.search(new RegExp('  private (?:async )?'+name+'\\('));
       assert.ok(start>=0,name);
@@ -329,6 +330,7 @@ async function main(){
     const harness=path.join(tmp,'share-page.ts');
     fs.writeFileSync(harness,`// @ts-nocheck
       import {parseInputs} from './out/core/ShareText';
+      import {TaskState} from './out/core/Models';
       import {platformLabel,isNetdisk,classifyLink} from './out/providers/Provider';
       export const pending=[], queued=[];
       const hasIncomingShare=()=>pending.length>0, takeIncomingShare=()=>pending.shift();
@@ -370,6 +372,20 @@ async function main(){
     await h.consumeShare();
     assert.equal(h.notice,'no link');
     assert.equal(queued.length,3);
+  });
+  await test('new downloads appear first before pagination without changing queue or file order',()=>{
+    const h=new PageHandlers();
+    h.tab=1; h.filter=0; h.batch='';
+    h.rows=Array.from({length:52},(_,i)=>Object.assign(task(String(i),M.TaskState.Completed,i<50?'old':'new'),{createdAt:i,updatedAt:100-i}));
+    h.rows[51].status=M.TaskState.Pending;
+    assert.deepEqual(h.visible().slice(0,50).map(t=>t.id),Array.from({length:50},(_,i)=>String(51-i)));
+    h.filter=2; h.batch='new';
+    assert.deepEqual(h.visible().map(t=>t.id),['50']);
+    h.filter=0;
+    assert.deepEqual(h.visible().map(t=>t.id),['51','50']);
+    assert.equal(h.rows[0].id,'0');
+    h.tab=2;
+    assert.equal(h.visible()[0].id,'0');
   });
   await test('settings switches recover after denied permission and serialize changes',async()=>{
     const h=new PageHandlers();
